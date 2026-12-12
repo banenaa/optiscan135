@@ -465,6 +465,19 @@ class StripWithoutIdleMoves(unittest.TestCase):
         self.assertEqual([(p["frame"], bool(p.get("here"))) for p in third], [(2, False)])  # a move from home
         self.assertNotIn("stay", passes[3])  # the pass before it lets the chip bring the holder home
 
+    def test_frames_whose_margins_overlap_and_a_last_one_past_the_far_end(self):
+        # the plan of a preview: each window with its margins, so neighbours overlap and the sixth ends past the pass
+        frames_ = [{"first_line": 24600, "lines": 6000, "sweep": [3], "number": 5},
+                   {"first_line": 30300, "lines": 6000, "sweep": [3], "number": 6}]
+        passes = framescan.from_far_end(frames_)
+        self.assertEqual([p["frame"] for p in passes], [2, 1])
+        self.assertEqual(passes[0]["first_line"], session.pass_lines(3600))
+        self.assertEqual(passes[1]["first_line"], passes[0]["at_line"])  # they meet half way between the frames
+        self.assertEqual(passes[0]["at_line"], (30600 + 30300) // 2 - framescan.FAR_END_EARLY)
+        with self.assertRaises(ValueError):
+            framescan.from_far_end(frames_[::-1])
+
+
 
 class DarkLinesBetween(unittest.TestCase):
     def test_an_exposure_without_dark_lines_lies_between_its_neighbours(self):

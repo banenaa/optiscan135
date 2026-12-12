@@ -131,6 +131,32 @@ BUTTON_LOOK_SECONDS = 0.3
 EJECT_PRESSED = "cancelled; Eject pressed on the scanner"
 
 
+def whole_pass(raw: Path, preview: dict) -> None:
+    """pass.raw of a preview that ran backward (framescan.strip_preview_back; its lines from the far end, 5184
+    pixels) made into the lines of a whole pass at 300 dpi: turned round and put where its picture lies, which is
+    framescan.FAR_END_EARLY lines of 3600 dpi later than the lines it was sent over (measured at 3600); black where
+    the pass did not go. pass.json beside it is told the lines."""
+    import numpy as np
+    size = session.LINE_BYTES
+    per_line = 3600 // preview["dpi"]
+    whole = session.pass_lines(preview["dpi"])
+    got = np.fromfile(raw, dtype="u1")
+    got = got[: len(got) // size * size].reshape(-1, size)[::-1]
+    first = min(max(0, round((preview["at_line"] + framescan.FAR_END_EARLY) / per_line)), whole)
+    got = got[: whole - first]
+    with open(raw, "wb") as f:
+        f.write(bytes(first * size))
+        f.write(got.tobytes())
+        f.write(bytes((whole - first - len(got)) * size))
+    side = raw.with_suffix(".json")
+    try:
+        about = json.loads(side.read_text())
+    except (OSError, ValueError):
+        about = {}
+    about.update({"lines": whole, "first_line": first, "lines_scanned": int(len(got))})
+    side.write_text(json.dumps(about, indent=1))
+
+
 class Driver:
     def __init__(self, report=None, open_io=UsbIo.open, app_running=vendor_app_running, sleep=time.sleep,
                  clock=time.monotonic):
@@ -546,7 +572,7 @@ class Driver:
         """The holder stands at the far end after strip_preview: strip_frames or strip_home follows."""
         return self._strip is not None and self._strip[0].open
 
-    def _strip_part(self, out: Path, run, do, captured: list, lines: int, first: int = 0):
+    def _strip_part(self, out: Path, run, do, captured: list, lines: int, first: int = 0, on_data=None):
         """One part of a strip's run (`do`), its data into the files `captured` (of the passes numbered from `first`);
         the still lines of the calibration into `out`. Returns (result, lines got); raises Stopped as scan_frames does, and the run is then given up."""
         files = [open(path, "wb") for path in captured]
@@ -555,7 +581,10 @@ class Driver:
         def sink(number: int, data: bytes) -> None:
             nonlocal got
             files[number - first].write(data)
+            files[number - first].flush()  # the application reads the passes while they come
             got += len(data)
+            if on_data:
+                on_data(data)
             self._emit("scan", "data", got=got, total=total)
             if self._cancel.is_set():
                 raise Cancelled("cancelled")
@@ -581,34 +610,58 @@ class Driver:
                           lines, home=isinstance(stopped, Cancelled) and getattr(run, "home", False)) from stopped
         return r, got // widescan.LINE_BYTES
 
-    def strip_preview(self, out: Path, after_pass: bool = False) -> dict:
-        """The preview of a strip that is then scanned from the far end: the calibration of a scan with both rows of
-        the sensor (dark lines at the vendor's and at the longest exposure, open light), then the whole pass at 300
-        dpi from the home sensor, after which the holder stays where the pass ended. pass.raw in `out` is the
-        preview as `prescan` gives it (lines of 5184 pixels, the two rows averaged), made by
-        optiscan/picture/wide.py. strip_frames goes on from there with the same calibration; strip_home brings the
-        holder home without a scan. Until one of them the scanner is in no state anything else starts from."""
+    def strip_preview(self, out: Path, after_pass: bool = False, on_data=None) -> dict:
+        """The preview of a strip scanned without idle moves, from where the holder stands. At the home sensor: the
+        calibration of a scan with both rows of the sensor (dark lines at the vendor's and at the longest exposure,
+        open light), then the whole pass at 300 dpi, after which the holder stays where the pass ended ("away" true
+        in the result); strip_frames goes on from there with the same calibration, strip_home brings the holder
+        home without a scan, and until one of them the scanner is in no state anything else starts from. At the far
+        end (strip_open): the pass at 300 dpi backward with the calibration of the preview before, and the chip
+        brings the holder home ("away" false; framescan.strip_preview_back, not run on the scanner). pass.raw in
+        `out` is the preview as `prescan` gives it (the lines of a whole pass at 300 dpi, 5184 pixels, the two rows
+        averaged), made by optiscan/picture/wide.py. `on_data(data)`: the sensor's lines as they come (both rows; a
+        backward pass gives the far end first)."""
         self._enter(True)
         try:
             io, rq = self.io, start_seq.BREQUEST
-            state = tuple(io.read_reg(reg, rq) for reg in calibrate.AFTER_LOAD_REGS)
-            reg03, status = io.read_reg(0x03, rq), io.read_reg(0x101, rq)
-            reason = (calibrate.after_pass_problem if after_pass else calibrate.after_load_problem)(state, reg03, status)
-            if reason:
-                raise Refused(reason)
-            preview = framescan.strip_preview()
-            run = self._wide_frames_class(io, None, [preview], sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30,
-                                          after_pass=after_pass, dpi=3600, open_end=True)
-            io.join()
-            out.mkdir(parents=True, exist_ok=True)
-            self._strip = None
-            r, lines = self._strip_part(out, run, run.run, [out / "sensor.raw"], preview["lines"])
-            self._strip = (run, out)
+            out = Path(out)
+            if self.strip_open:
+                run, _ = self._strip
+                status = io.read_reg(0x101, rq)
+                if status & (LOADER | MOTORENB):
+                    raise Refused("reg 0x101 reads %02x: the holder is not where the preview left it" % status)
+                preview = framescan.strip_preview_back()
+                try:
+                    run._checked([preview], run.passes[-1])
+                except ValueError as e:
+                    raise Refused(str(e)) from e
+                out.mkdir(parents=True, exist_ok=True)
+                r, lines = self._strip_part(out, run, lambda: run.more([preview]), [out / "sensor.raw"], preview["lines"],
+                                            len(run.passes), on_data)
+                self._strip = None  # the chip brought the holder home
+            else:
+                state = tuple(io.read_reg(reg, rq) for reg in calibrate.AFTER_LOAD_REGS)
+                reg03, status = io.read_reg(0x03, rq), io.read_reg(0x101, rq)
+                reason = (calibrate.after_pass_problem if after_pass else calibrate.after_load_problem)(state, reg03, status)
+                if reason:
+                    raise Refused(reason)
+                preview = framescan.strip_preview()
+                run = self._wide_frames_class(io, None, [preview], sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30,
+                                              after_pass=after_pass, dpi=3600, open_end=True)
+                io.join()
+                out.mkdir(parents=True, exist_ok=True)
+                self._strip = None
+                r, lines = self._strip_part(out, run, run.run, [out / "sensor.raw"], preview["lines"], 0, on_data)
+                self._strip = (run, out)
+            back = bool(preview.get("reverse"))
             from .picture import wide
             (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
             self._emit("scan", "develop")
-            raw = wide.develop(out, report=lambda text: None, exposure=preview["exposure"], average=True, dpi=preview["dpi"])
+            raw = wide.develop(out, report=lambda text: None, exposure=preview["exposure"], average=True, dpi=preview["dpi"],
+                               reverse=back)
             (out / "sensor.raw").unlink()
+            if back:
+                whole_pass(raw, preview)
             # the white line of the front end as a pass of 5184 pixels has it, for optiscan/meter.py
             line = out / "white-line.bin"
             if line.exists() and line.stat().st_size == widescan.LINE_BYTES:
@@ -616,7 +669,8 @@ class Driver:
                 pairs = np.frombuffer(line.read_bytes(), dtype="<u2").reshape(-1, 2, 3).astype(np.float32)
                 line.write_bytes(np.rint(pairs.mean(axis=1)).astype("<u2").tobytes())
             self._emit("scan", "done")
-            return {**r, "raw": raw, "lines": lines, "of_lines": preview["lines"], "position": framescan.far_end(),
+            return {**r, "raw": raw, "lines": lines, "of_lines": preview["lines"], "away": not back,
+                    "position": framescan.far_end() if not back else 0,
                     "after": self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))}
         finally:
             self._lock.release()
@@ -644,7 +698,7 @@ class Driver:
             r, lines = self._strip_part(out, run, lambda: run.more(passes), captured, of_lines, len(run.passes))
             if not run.open:
                 self._strip = None
-            (out / "passes.json").write_text(json.dumps({"dpi": 3600, "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
+            (out / "passes.json").write_text(json.dumps({"dpi": passes[0].get("dpi", 3600), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
                                                          "table_level": list(scan_seq.FLAT[1]), "sensor_speed": 1, "averaged": average,
                                                          "from_far_end": True}, indent=1) + "\n")
             self._develop_frames(out, run, passes, captured, paths, average)
@@ -679,7 +733,7 @@ class Driver:
         self._emit("scan", "develop")
         for p, source, path in zip(passes, captured, paths):
             wide.develop(out, report=lambda text: None, sensor=source.name, out=path.name, exposure=p["exposure"], average=average,
-                         reverse=bool(p.get("reverse")))
+                         reverse=bool(p.get("reverse")), dpi=p.get("dpi"))
             if average:
                 source.unlink()
 

@@ -250,13 +250,25 @@ def strip_preview(exposure: float = 1) -> dict:
             "home": True, "stay": True, "at_line": 0, "preview": True}
 
 
+def strip_preview_back(position: int | None = None) -> dict:
+    """The preview of a strip whose holder stands at the far end (after `strip_preview`), at line `position`: the
+    pass at 300 dpi backward from there down to the first line a pass may have, after which the chip brings the
+    holder home. "at_line": the first line of the whole pass (of 3600 dpi) it covers. Written 2026-12-12, not run
+    on the scanner: no backward pass at 300 dpi has."""
+    position = min(session.pass_lines(3600), far_end() if position is None else position)
+    per_line = 3600 // PREVIEW_DPI
+    lines = (position - LEAST_FIRST_LINE) // per_line
+    return {"first_line": position, "lines": lines, "exposure": 1, "dpi": PREVIEW_DPI, "here": True, "reverse": True,
+            "at_line": position - lines * per_line, "preview": True}
+
+
 def far_end() -> int:
     """Where the holder stands after `strip_preview`, in lines of a whole pass at 3600 dpi (the arithmetic; where
     the pictures of the passes from there lie is found from the pictures)."""
     return session.pass_lines(PREVIEW_DPI) * (3600 // PREVIEW_DPI)
 
 
-def from_far_end(frames, position: int | None = None) -> list:
+def from_far_end(frames, position: int | None = None, dpi: int = 3600) -> list:
     """The passes of `frames` ("first_line", "lines", "sweep", "pixels", "number" as for there_and_back) for a
     holder that stands at the far end after `strip_preview`, at line `position`: the first exposures backward, from
     the far end over the frames from the last to the first, each pass ending half way to the frame before it; the
@@ -267,13 +279,19 @@ def from_far_end(frames, position: int | None = None) -> list:
     skip it yet. Once the frames that have a further exposure are not all of them, the pass before brings the
     holder home and the rest is there_and_back's. Every pass has "frame" (place in `frames`, from 1),
     "pass_of_frame" and "at_line" (the first line of the strip it covers). Ran on the scanner 2026-12-12 (one frame,
-    one and three exposures)."""
+    one and three exposures). `dpi` 300: the frames' preview from the far end, every pass at 300 dpi ("lines" and
+    "at_line" in lines of a whole pass at 300 dpi, "first_line" of 3600 as ever); written 2026-12-12, not run."""
+    if dpi not in (3600, PREVIEW_DPI):
+        raise ValueError("the passes from the far end are made at 3600 dpi, or at %d for a preview" % PREVIEW_DPI)
+    per = 3600 // dpi
     end = session.pass_lines(3600)
     position = min(end, far_end() if position is None else position)
     if not frames:
         return []
     spans = [(f["first_line"], f["first_line"] + f["lines"]) for f in frames]
-    if any(b[0] < a[1] for a, b in zip(spans, spans[1:])) or spans[-1][1] > position:
+    # the windows of neighbours overlap by their margins and the last may reach past the far end: the passes meet
+    # half way between two frames and the first one begins where the holder stands
+    if any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(spans, spans[1:])) or spans[-1][0] >= position:
         raise ValueError("the frames must be in their order along the holder, before line %d" % position)
     for number, f in enumerate(frames, 1):
         if not f["sweep"]:
@@ -288,9 +306,12 @@ def from_far_end(frames, position: int | None = None) -> list:
         hi = early((spans[k][1] + spans[k + 1][0]) // 2) if k + 1 < len(frames) else position
         bounds.append((lo, hi))
     out, backward, tail = [], True, None  # tail: the last pass of the chain from the far end
+    where = None  # the line the holder stands at after the pass before
     for i in range(max(len(f["sweep"]) for f in frames)):
         have = [k for k, f in enumerate(frames) if len(f["sweep"]) > i]
         if len(have) < len(frames):  # the holder comes home and the frames that go on are passed from there
+            if dpi != 3600:
+                raise ValueError("a preview from the far end has as many exposures for every frame")
             rest = there_and_back([{**frames[k], "sweep": frames[k]["sweep"][i:]} for k in have])
             for p in rest:
                 p["frame"], p["pass_of_frame"] = have[p["frame"] - 1] + 1, p["pass_of_frame"] + i
@@ -298,8 +319,19 @@ def from_far_end(frames, position: int | None = None) -> list:
             break
         for k in (reversed(range(len(frames))) if backward else range(len(frames))):
             lo, hi = bounds[k]
-            p = {"first_line": hi if backward else lo, "lines": hi - lo, "exposure": frames[k]["sweep"][i],
-                 "frame": k + 1, "pass_of_frame": i, "at_line": lo, "here": True, "stay": True}
+            # whole lines of the pass, from where the pass before stopped (the bounds are those of 3600 dpi)
+            if backward:
+                hi = where if where is not None else hi
+                lines = (hi - lo) // per
+                lo = where = hi - lines * per
+            else:
+                lo = where if where is not None else lo
+                lines = (hi - lo) // per
+                where = lo + lines * per
+            p = {"first_line": hi if backward else lo, "lines": lines, "exposure": frames[k]["sweep"][i],
+                 "frame": k + 1, "pass_of_frame": i, "at_line": lo // per, "here": True, "stay": True}
+            if dpi != 3600:
+                p["dpi"] = dpi
             if backward:
                 p["reverse"] = True
             if "pixels" in frames[k]:
@@ -370,10 +402,10 @@ class FramePasses(Scan):
             elif not p.get("here", False):
                 feed_steps(p["first_line"])
             if p.get("reverse", False):
-                if dpi != 3600:
-                    raise ValueError("a backward pass is made at 3600 dpi")
-                # a backward pass covers the lines first_line - lines .. first_line
-                if p["lines"] < 1 or p["first_line"] > end or p["first_line"] - p["lines"] < LEAST_FIRST_LINE:
+                if dpi not in (3600, PREVIEW_DPI):
+                    raise ValueError("a backward pass is made at 3600 dpi, or at %d for the preview" % PREVIEW_DPI)
+                # a backward pass covers the lines first_line - lines .. first_line (of 3600 dpi)
+                if p["lines"] < 1 or p["first_line"] > end or p["first_line"] - p["lines"] * per_line < LEAST_FIRST_LINE:
                     raise ValueError("a backward pass must lie within lines %d to %d of the whole pass" % (LEAST_FIRST_LINE, end))
             elif p["lines"] < 1 or (p["first_line"] + p["lines"] * per_line > end
                                     # the vendor's whole pass at a lower dpi ends a few lines of 3600 dpi later
@@ -454,7 +486,7 @@ class FramePasses(Scan):
             raise ValueError("the run is not open: the holder is at the home sensor")
         last = self.passes[-1]
         per_line = 3600 // last.get("dpi", self.run_dpi) if last.get("dpi", self.run_dpi) <= 3600 else 1
-        at = last["first_line"] - last["lines"] if last.get("reverse") else last["first_line"] + last["lines"] * per_line
+        at = last["first_line"] - last["lines"] * per_line if last.get("reverse") else last["first_line"] + last["lines"] * per_line
         at = min(session.pass_lines(3600), max(LEAST_FIRST_LINE + HOME_LINES, at))
         # backward: forward from the far end there may be no way left, and a backward pass with AGOHOME brought
         # the holder home on the scanner (2026-12-07)

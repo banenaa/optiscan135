@@ -625,6 +625,36 @@ class FrameByFrame(Base):
         self.assertEqual(station._driver.state, "out")
         self.assertTrue(any("Holder home" in line for line in s["log"]), s["log"])
 
+    def test_a_second_preview_runs_backward_and_leaves_the_holder_home(self):
+        station = self.previewed()
+        before = (Path(station.snapshot()["last_scan"]) / "pass.raw").read_bytes()
+        station.scan(OPTS); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertIn("holder is home", s["message"])
+        self.assertFalse(station._driver.strip_open)
+        self.assertFalse(any("Holder home" in line for line in s["log"]), s["log"])  # no way home before it
+        self.assertEqual((Path(s["last_scan"]) / "pass.raw").read_bytes(), before)  # the same strip, the right way round
+        self.assertEqual(s["pass"]["rows"], s["pass"]["of_rows"])
+        station.scan(OPTS); s = wait(station)  # and the third forward again
+        self.assertIn("far end", s["message"])
+
+    def test_a_preview_of_the_frames_runs_backward_from_the_far_end(self):
+        station = self.previewed()
+        calls = []
+        frames_ = station._driver.strip_frames
+        station._driver.strip_frames = lambda out, passes, **more: calls.append(passes) or frames_(out, passes, **more)
+        self.assertTrue(station.scan_frames({"name": "preview", "exposures": [3, 0, 2], "mirror": False, "preview": True}))
+        s = wait(station)
+        self.assertIsNone(s["error"])
+        passes = calls[0]
+        self.assertTrue(all(p["dpi"] == 300 and p["reverse"] and p["here"] for p in passes))
+        self.assertEqual([p["frame"] for p in passes], [2, 1])  # the last frame first
+        self.assertNotIn("stay", passes[-1])  # the chip brings the holder home
+        self.assertFalse(any("Holder home" in line for line in s["log"]), s["log"])  # no way home before it
+        self.assertFalse(station._driver.strip_open)
+        self.assertEqual(station._driver.state, "scanned")
+        self.assertTrue((Path(s["last_scan"]) / "pass.raw").exists())
+
     def test_a_holder_left_waiting_too_long_goes_home(self):
         station = self.previewed()
         station._strip_since = time.monotonic() - scanner.STRIP_WAIT_SECONDS - 1

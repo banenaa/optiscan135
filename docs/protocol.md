@@ -4166,6 +4166,25 @@ frames, the calibration) brings the holder home first (`strip_home`); so does a 
 `STRIP_WAIT_SECONDS` = 600 s after the preview and the closing of the app. Not run on the scanner: the editor's own
 path, more than one frame in a chain, frames with different numbers of exposures, the wait limit.
 
+
+### A preview from where the holder stands (written 2026-12-12, not run on the scanner)
+
+The editor's second Preview (the frames at their own exposures) used to bring the holder home first. Now a pass
+starts from where the holder is and only the direction changes:
+
+- `framescan.from_far_end(frames, position, 300)`: the frames' preview from the far end, every pass backward at
+  300 dpi ("dpi" 300, "reverse", "here"), each starting at the line the pass before stopped at; the last one has no
+  "stay", so the chip brings the holder home. `Driver.strip_frames` develops them at 300 dpi. Frames with different
+  numbers of exposures are previewed from the home sensor as before.
+- `framescan.strip_preview_back` and `Driver.strip_preview` with a strip open: the whole preview backward from the
+  far end, turned round and laid `FAR_END_EARLY` lines later into a whole pass of 3019 lines (`driver.whole_pass`).
+- `_checked` allows a backward pass at 300 dpi; no backward pass at 300 dpi has run on the scanner, and the 110
+  lines by which a backward picture lies later were measured at 3600 only.
+- The editor draws the strip and the line of the pass while a preview with both rows runs (`on_data` of
+  `Driver.strip_preview`); before, the picture came only when the pass was over.
+- `from_far_end` took the windows of the editor's plan (neighbours overlap by their margins, the sixth may end
+  past the pass) for frames out of order; only the order of their first lines is checked now.
+
 ## Sharpness of a frame joined in the editor against one pass (measured 2026-12-12, no new scanner run)
 
 The author's impression: a frame scanned with OptiScan looks less sharp. Checked on what the editor kept
