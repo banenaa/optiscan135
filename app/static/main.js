@@ -433,7 +433,7 @@ function buildKeys() {
   window.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.plain && !document.querySelector("dialog[open]")) setPlain(false); });
 }
 
-// ---------- which way a correction lies: a name on every cell, the wheel of the colours ----------
+// ---------- which way a correction lies: a dot of its colour on every cell, the wheel of the colours ----------
 const LETTER = { "1,0,0": "R", "-1,0,0": "C", "0,1,0": "G", "0,-1,0": "M", "0,0,1": "B", "0,0,-1": "Y" };
 const WHEEL_FULL = 60;  // CC of correction that puts the dot on the rim of the wheel
 let guidesFor = "";
@@ -448,14 +448,12 @@ function updateGuides(s) {
   if (key !== guidesFor) {
     guidesFor = key;
     if (geom.tiles) {
-      const tag = (o, text, dot) => {
-        const el = document.createElement("span");
-        if (dot) el.append(Object.assign(document.createElement("i"), { style: `background:${dot}` })); else el.className = "now";
-        el.append(text);
-        Object.assign(el.style, { left: `${geom.sc[0] + o[0] - geom.tw / 2 + 6}px`, top: `${geom.sc[1] + o[1] - geom.th / 2 + 6}px` });
+      const dot = (o, fill) => {
+        const el = document.createElement("i");
+        Object.assign(el.style, { background: fill, left: `${geom.sc[0] + o[0] - geom.tw / 2 + 7}px`, top: `${geom.sc[1] + o[1] - geom.th / 2 + 7}px` });
         return el;
       };
-      tags.replaceChildren(tag([0, 0], "Now"), ...secs.map((sec, k) => tag(geom.off[k], sec.name[0].toUpperCase() + sec.name.slice(1), hue(sec))));
+      tags.replaceChildren(...secs.map((sec, k) => dot(geom.off[k], hue(sec))));
     }
     if (colour) {
       const at = (deg, r) => [r * Math.cos((deg * Math.PI) / 180), -r * Math.sin((deg * Math.PI) / 180)].map((v) => v.toFixed(1));

@@ -408,10 +408,8 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #frames-cut .row button { white-space: nowrap; }
 /* parts being tried, off in the settings (settings.js applyTrials) */
 .no-grain .slider:has(#grain), .no-dust #tabs button[data-tab="dust"] { display: none; }
-/* the name of its correction on every cell, and the wheel of the colours in the corner: which way each colour lies */
-#cell-tags span { position: absolute; display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px 2px; border-radius: 9px; background: rgba(0, 0, 0, .62); color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none; }
-#cell-tags span i { width: 8px; height: 8px; border-radius: 50%; }
-#cell-tags span.now { background: var(--accent); color: #1a1a1a; font-weight: 600; }
+/* a dot of its correction's colour in the corner of every cell, and the wheel of the colours in the corner: which way each colour lies */
+#cell-tags i { position: absolute; width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid rgba(0, 0, 0, .7); box-shadow: 0 0 0 1px rgba(255, 255, 255, .55); pointer-events: none; }
 #compass { position: absolute; right: 10px; bottom: 10px; width: 132px; height: 132px; pointer-events: none; }
 #compass path { stroke: var(--bg); stroke-width: 1.5; opacity: .8; }
 #compass path.on { opacity: 1; stroke: #fff; }
