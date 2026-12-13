@@ -1,0 +1,106 @@
+"""What the editor asks of the operating system, on macOS, Linux and Windows: a dialog to choose a folder, a folder or
+file shown in the file manager, a text file opened, and where the log and the settings of the application live.
+
+The application (packaging/optiscan_app.py) sets CHOOSER to the dialog of its own window, which works on every system;
+the editor run from a checkout has no window of its own and falls back on what the system offers (AppleScript on
+macOS, zenity or kdialog on Linux, PowerShell on Windows).
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+MAC, WINDOWS = sys.platform == "darwin", sys.platform == "win32"
+NAME = "OptiScan 135"
+FILE_MANAGER = "Finder" if MAC else "Explorer" if WINDOWS else "the file manager"
+
+# A function (prompt) -> str | None of the application's window: the folder picked, None when the dialog was closed.
+CHOOSER = None
+
+
+class NoDialog(Exception):
+    """This system offers no dialog to choose a folder (a Linux without zenity or kdialog, and no application window)."""
+
+
+def choose_folder(prompt: str) -> Path | None:
+    """The folder the person picks in a dialog, None when they close it."""
+    if CHOOSER is not None:
+        picked = CHOOSER(prompt)
+    elif MAC:
+        done = subprocess.run(["osascript", "-e", f'POSIX path of (choose folder with prompt "{prompt}")'],
+                              capture_output=True, text=True)
+        picked = done.stdout.strip() if done.returncode == 0 else None
+    elif WINDOWS:
+        script = ("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                  f"$d.Description = '{prompt}'; if ($d.ShowDialog() -eq 'OK') {{ $d.SelectedPath }}")
+        done = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", script], capture_output=True, text=True)
+        picked = done.stdout.strip() if done.returncode == 0 else None
+    elif shutil.which("zenity"):
+        done = subprocess.run(["zenity", "--file-selection", "--directory", f"--title={prompt}"], capture_output=True, text=True)
+        picked = done.stdout.strip() if done.returncode == 0 else None
+    elif shutil.which("kdialog"):
+        done = subprocess.run(["kdialog", "--getexistingdirectory", str(Path.home()), "--title", prompt], capture_output=True, text=True)
+        picked = done.stdout.strip() if done.returncode == 0 else None
+    else:
+        raise NoDialog("No dialog to choose a folder here: install zenity, or type the path")
+    if not picked:
+        return None
+    return Path(picked.rstrip("/\\") or "/")
+
+
+def _start(target: str) -> None:
+    if WINDOWS:
+        os.startfile(target)  # noqa: S606 (a folder or file of the person's own)
+    else:
+        subprocess.run(["open" if MAC else "xdg-open", target], check=False)
+
+
+def show_folder(path: Path) -> None:
+    """Open a folder in the file manager."""
+    _start(str(path))
+
+
+def show_file(path: Path) -> None:
+    """Show a file in its folder, selected where the file manager can do that."""
+    if MAC:
+        subprocess.run(["open", "-R", str(path)], check=False)
+    elif WINDOWS:
+        subprocess.run(["explorer", f"/select,{path}"], check=False)
+    else:
+        _start(str(Path(path).parent))
+
+
+def open_text(path: Path) -> None:
+    """Open a text file in the system's text editor."""
+    if MAC:
+        subprocess.run(["open", "-e", str(path)], check=False)
+    else:
+        _start(str(path))
+
+
+def logs_dir() -> Path:
+    """~/Library/Logs/OptiScan 135, %LOCALAPPDATA%/OptiScan 135/Logs, $XDG_STATE_HOME/optiscan-135/logs."""
+    if MAC:
+        return Path.home() / "Library" / "Logs" / NAME
+    if WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / NAME / "Logs"
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "optiscan-135" / "logs"
+
+
+def settings_dir() -> Path:
+    """~/Library/Application Support/OptiScan 135, %APPDATA%/OptiScan 135, $XDG_CONFIG_HOME/optiscan-135."""
+    if MAC:
+        return Path.home() / "Library" / "Application Support" / NAME
+    if WINDOWS:
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / NAME
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "optiscan-135"
+
+
+def web_storage_dir() -> Path:
+    """Where the window keeps the page's storage (macOS: as before, ~/Library/Application Support/OptiScan)."""
+    if MAC:
+        return Path.home() / "Library" / "Application Support" / "OptiScan"
+    return settings_dir() / "web"

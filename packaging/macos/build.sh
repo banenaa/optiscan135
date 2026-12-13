@@ -18,7 +18,7 @@ $PY -c "import onnxruntime" || { echo "onnxruntime is missing: $PY -m pip instal
 ls local/models/lama_fp32.onnx local/models/dust-finder.onnx local/models/orientation_model_*.onnx >/dev/null
 # the licences of everything the application carries (Help > Open Source Licences)
 mkdir -p local/appbuild
-$PY packaging/macos/notices.py local/appbuild/THIRD-PARTY-NOTICES.txt
+$PY packaging/notices.py local/appbuild/THIRD-PARTY-NOTICES.txt
 $PY -m PyInstaller --noconfirm --clean --windowed \
   --name "OptiScan 135" \
   --icon "$PWD/packaging/macos/OptiScan.icns" \
@@ -33,7 +33,7 @@ $PY -m PyInstaller --noconfirm --clean --windowed \
   --exclude-module tkinter --exclude-module curses --exclude-module _curses \
   --add-data "$PWD/local/appbuild/THIRD-PARTY-NOTICES.txt:." \
   --distpath local/appbuild/dist --workpath local/appbuild/work --specpath local/appbuild \
-  packaging/macos/optiscan_app.py
+  packaging/optiscan_app.py
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "local/appbuild/dist/OptiScan 135.app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :NSHumanReadableCopyright string 'NordicLab OptiScan 135, MIT licence. Not affiliated with Plustek.'" "local/appbuild/dist/OptiScan 135.app/Contents/Info.plist"
 codesign --force --deep --sign - "local/appbuild/dist/OptiScan 135.app"  # the Info.plist changed after PyInstaller signed it

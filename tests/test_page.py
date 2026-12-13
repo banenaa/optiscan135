@@ -556,7 +556,7 @@ class FitTests(unittest.TestCase):
 
     def window_size(self, free):
         """window_size() from the app's source with AppKit stubbed: pywebview is not needed."""
-        src = (ROOT / "packaging" / "macos" / "optiscan_app.py").read_text(encoding="utf-8")
+        src = (ROOT / "packaging" / "optiscan_app.py").read_text(encoding="utf-8")
         mod = ast.parse(src)
         keep = [n for n in mod.body
                 if (isinstance(n, ast.FunctionDef) and n.name == "window_size")

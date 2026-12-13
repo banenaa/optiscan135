@@ -223,7 +223,7 @@ async function reportProblem() {
   try { out = await fetch("/api/report", { method: "POST", body: "{}" }).then((r) => r.json()); } catch { alert("The editor did not answer"); return; }
   if (out.error) { alert(out.error); return; }
   await link("issue");
-  alert(`${out.name} is shown in the Finder (${out.path}).\nAttach it to the report that opened in the browser, and say what you did and what happened.`);
+  alert(`${out.name} is shown in its folder (${out.path}).\nAttach it to the report that opened in the browser, and say what you did and what happened.`);
 }
 $("set-report").onclick = reportProblem;
 if (pref("updates", true) !== false) checkUpdate(false);

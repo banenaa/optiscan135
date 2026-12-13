@@ -43,6 +43,7 @@ from optiscan.picture import chain, colour, crop, defects, detail, develop, fill
 import dust  # noqa: E402  (app/dust.py)
 import orient  # noqa: E402  (app/orient.py)
 import scanner  # noqa: E402  (app/scanner.py)
+import desktop  # noqa: E402  (app/desktop.py)
 import support  # noqa: E402  (app/support.py)
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -1484,7 +1485,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(scan_list())
         if parts[1:] == ["scans", "folder"] and method == "GET":
             scan_list()
-            return self.json({"path": folder_text(SCANS), "full": str(SCANS), "reveal": sys.platform == "darwin", "problem": LIST_PROBLEM,
+            return self.json({"path": folder_text(SCANS), "full": str(SCANS), "reveal": True, "manager": desktop.FILE_MANAGER, "problem": LIST_PROBLEM,
                               "default": folder_text(DEFAULT_SCANS) if DEFAULT_SCANS else None, "kept": SETTINGS_FILE is not None})
         if parts[1:] == ["scans", "folder"] and method == "POST":
             return self.scans_folder(self.body())
@@ -1748,13 +1749,12 @@ class Handler(BaseHTTPRequestHandler):
         elif body.get("path"):
             folder = Path(str(body["path"])).expanduser()
         else:
-            if sys.platform != "darwin":
-                return self.json({"error": "Choosing a folder works on macOS only"}, 501)
-            done = subprocess.run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Folder for the scans")'],
-                                  capture_output=True, text=True)
-            if done.returncode != 0 or not done.stdout.strip():
+            try:
+                folder = desktop.choose_folder("Folder for the scans")
+            except desktop.NoDialog as e:
+                return self.json({"error": str(e)}, 501)
+            if folder is None:
                 return self.json({"cancelled": True})
-            folder = Path(done.stdout.strip().rstrip("/") or "/")
         if not folder.is_absolute():
             return self.json({"error": "not a folder: " + str(folder)}, 400)
         try:
@@ -1791,9 +1791,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.json({"path": folder_text(folder), "full": str(folder), "kept": kept, "not_copied": missed})
 
     def reveal(self, body: dict | None = None):
-        """Shows a folder in the Finder (macOS only): body["path"] (a scan, a folder of the export), else the scans folder."""
-        if sys.platform != "darwin":
-            return self.json({"error": "Show in Finder works on macOS only"}, 501)
+        """Shows a folder in the file manager: body["path"] (a scan, a folder of the export), else the scans folder."""
         if (body or {}).get("path"):
             d = Path(str(body["path"])).expanduser()
             if not d.is_absolute() or not d.is_dir():
@@ -1804,7 +1802,7 @@ class Handler(BaseHTTPRequestHandler):
             d = SCANS
             if not d.is_dir():
                 return self.json({"error": "the scans folder does not exist yet"}, 404)
-        subprocess.run(["open", str(d)], check=False)
+        desktop.show_folder(d)
         return self.json({"path": folder_text(d)})
 
     def calibration(self) -> dict:
@@ -1881,27 +1879,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def open_folder(self, body: dict):
         """Opens a folder that need not be in the scans folder: the one in body["path"], or, without it, the one the person picks
-        in the dialog of macOS (a cancelled dialog is a quiet answer, not an error)."""
+        in a dialog (a cancelled dialog is a quiet answer, not an error)."""
         if not body.get("path"):
-            if sys.platform != "darwin":
-                return self.json({"error": "Open folder works on macOS only"}, 501)
-            done = subprocess.run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Folder of a scan (with pass.raw)")'],
-                                  capture_output=True, text=True)
-            if done.returncode != 0 or not done.stdout.strip():
+            try:
+                picked = desktop.choose_folder("Folder of a scan (with pass.raw)")
+            except desktop.NoDialog as e:
+                return self.json({"error": str(e)}, 501)
+            if picked is None:
                 return self.json({"cancelled": True})
-            body = {**body, "path": done.stdout.strip()}
+            body = {**body, "path": str(picked)}
         return self.open(body)
 
     def export_folder(self, body: dict):
-        """The dialog of macOS for choosing a folder for the exports: {"path", "text"} of the folder picked,
+        """A dialog for choosing a folder for the exports: {"path", "text"} of the folder picked,
         {"cancelled": true} when the dialog was closed."""
-        if sys.platform != "darwin":
-            return self.json({"error": "Choosing a folder works on macOS only"}, 501)
-        done = subprocess.run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Folder for the exported frames")'],
-                              capture_output=True, text=True)
-        if done.returncode != 0 or not done.stdout.strip():
+        try:
+            d = desktop.choose_folder("Folder for the exported frames")
+        except desktop.NoDialog as e:
+            return self.json({"error": str(e)}, 501)
+        if d is None:
             return self.json({"cancelled": True})
-        d = Path(done.stdout.strip().rstrip("/") or "/")
         return self.json({"path": str(d), "text": folder_text(d)})
 
     def open(self, body: dict):

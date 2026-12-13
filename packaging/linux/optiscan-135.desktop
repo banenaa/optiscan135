@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OptiScan 135
+GenericName=Film scanner
+Comment=Scan 35 mm film with the Plustek OpticFilm 135
+Exec="@DIR@/OptiScan 135"
+Icon=@DIR@/optiscan.png
+Categories=Graphics;Scanning;Photography;
+Terminal=false
+StartupWMClass=OptiScan 135

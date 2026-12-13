@@ -1,16 +1,14 @@
-"""The film editor as a Mac application: the server of app/server.py on a
-free local port and a window of its own (pywebview) that shows it.
+"""The film editor as a desktop application: the server of app/server.py on a free local port and a window of its
+own (pywebview) that shows it. On macOS (built by packaging/macos/build.sh), Linux and Windows (packaging/build.py,
+the builds of .github/workflows/release.yml), all with PyInstaller. Nothing is sent to the scanner until Connect is
+pressed in the window.
 
-Built by packaging/macos/build.sh with PyInstaller. Nothing is sent to the
-scanner until Connect is pressed in the window.
-
-Scans are kept in ~/Documents/OptiScan, or in the folder chosen in the
-Settings menu (kept in ~/Library/Application Support/OptiScan 135/
-settings.json); OPTISCAN_SCANS names another folder over both. The Settings
-menu of the menu bar opens the editor's settings and chooses or shows the
-scans folder (the default folder is brought back in the settings window).
-OPTISCAN_SELFTEST=<scan name> opens that scan (or the newest), runs the page's
-shader check, prints its result and quits.
+Scans are kept in ~/Documents/OptiScan, or in the folder chosen in the settings (kept in settings.json of
+desktop.settings_dir()); OPTISCAN_SCANS names another folder over both. The Settings menu opens the editor's settings
+and chooses or shows the scans folder; the Help menu looks for updates, reports a problem and shows the licences.
+OPTISCAN_SELFTEST=<scan name> opens that scan (or the newest), runs the page's shader check, prints its result and
+quits. OPTISCAN_SMOKE=1 starts the server without a window, asks it for the page and the list of scans, prints the
+answer and quits: the check of a build on a machine with no screen.
 """
 
 from __future__ import annotations
@@ -18,13 +16,16 @@ from __future__ import annotations
 import json
 import os
 import socket
-import subprocess
 import sys
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent))
+if sys.platform.startswith("linux"):  # the window on Linux is Qt (PySide6), the toolkit the build carries
+    os.environ.setdefault("PYWEBVIEW_GUI", "qt")
+    os.environ.setdefault("QT_API", "pyside6")
+
+BUNDLE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 if not getattr(sys, "frozen", False):
     sys.path[:0] = [str(BUNDLE), str(BUNDLE / "app")]
 
@@ -32,6 +33,7 @@ import webview  # noqa: E402
 from webview.menu import Menu, MenuAction, MenuSeparator  # noqa: E402
 
 import scanner  # noqa: E402  (app/scanner.py)
+import desktop  # noqa: E402  (app/desktop.py)
 import server  # noqa: E402  (app/server.py)
 import support  # noqa: E402  (app/support.py)
 from optiscan import moves, usbio  # noqa: E402
@@ -40,7 +42,7 @@ NAME = "OptiScan 135"
 
 
 DEFAULT_SCANS = Path.home() / "Documents" / "OptiScan"
-SETTINGS = Path.home() / "Library" / "Application Support" / NAME / "settings.json"
+SETTINGS = desktop.settings_dir() / "settings.json"
 
 
 def scans_folder() -> Path:
@@ -72,9 +74,10 @@ def serve() -> tuple[ThreadingHTTPServer, str]:
     """The editor's server on a thread; returns it and its address."""
     if getattr(sys, "frozen", False):
         server.STATIC = (BUNDLE / "static").resolve()  # resolved: the server compares resolved paths, and the bundle links this folder
-        bundled = BUNDLE / "libusb-1.0.dylib"
-        if bundled.is_file():  # the copy inside the application first
-            usbio._LIBUSB_CANDIDATES = (str(bundled), *usbio._LIBUSB_CANDIDATES)
+        for name in ("libusb-1.0.dylib", "libusb-1.0.so", "libusb-1.0.so.0", "libusb-1.0.dll"):
+            bundled = BUNDLE / name
+            if bundled.is_file():  # the copy inside the application first
+                usbio._LIBUSB_CANDIDATES = (str(bundled), *usbio._LIBUSB_CANDIDATES)
     scans = scans_folder()
     server.SCANS = scanner.SCANS = scans
     server.SETTINGS_FILE, server.DEFAULT_SCANS = SETTINGS, DEFAULT_SCANS
@@ -87,7 +90,18 @@ def serve() -> tuple[ThreadingHTTPServer, str]:
 
 
 def selftest(window) -> None:
-    """Opens the newest scan, runs the page's own check and quits."""
+    """Opens the newest scan, runs the page's own check and quits; a failure is printed and quits too, so that a run of
+    the check never waits for ever."""
+    try:
+        check(window)
+    except Exception as e:
+        print("SELFTEST " + json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}), flush=True)
+        Closing.allowed = True
+        window.destroy()
+
+
+def check(window) -> None:
+    """What selftest does."""
     import time
     import urllib.request
 
@@ -193,9 +207,9 @@ def licences() -> None:
     """The licences of OptiScan and of what the application carries (packaging/macos/notices.py), in TextEdit."""
     notices = BUNDLE / "THIRD-PARTY-NOTICES.txt"
     if notices.is_file():
-        subprocess.run(["open", "-e", str(notices)], check=False)
+        desktop.open_text(notices)
     else:  # run from a checkout: the licence of the project
-        subprocess.run(["open", "-e", str(BUNDLE / "LICENSE")], check=False)
+        desktop.open_text(BUNDLE / "LICENSE")
 
 
 def no_toolbar_items() -> None:
@@ -252,14 +266,36 @@ def window_place() -> tuple[int, int] | tuple[None, None]:
 MIN_SIZE = (1100, 680)
 
 
+def choose_in(window, prompt: str) -> str | None:
+    """The folder dialog of the application's own window (every system); None when it is closed."""
+    picked = window.create_file_dialog(webview.FOLDER_DIALOG)
+    return str(picked[0]) if picked else None
+
+
+def smoke(url: str) -> int:
+    """OPTISCAN_SMOKE: the page and the list of scans asked of the server, without a window."""
+    import urllib.request
+
+    page = urllib.request.urlopen(url).read()
+    scans = json.loads(urllib.request.urlopen(url + "api/scans").read())
+    ok = b"OptiScan" in page
+    print(f"SMOKE {'ok' if ok else 'failed'}: page {len(page)} bytes, {len(scans)} scans, log {support.LOGS}", flush=True)
+    return 0 if ok else 1
+
+
 def main() -> int:
-    support.start_log()  # ~/Library/Logs/OptiScan 135/optiscan.log: the app has no terminal, and a report is made of it
+    support.start_log()  # the log file of desktop.logs_dir(): the app has no terminal, and a report is made of it
     httpd, url = serve()
+    if os.environ.get("OPTISCAN_SMOKE"):
+        code = smoke(url)
+        httpd.shutdown()
+        return code
     width, height = window_size()
     x, y = window_place()
     window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, x=x, y=y, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api())
     window.events.closing += on_closing
-    storage = Path.home() / "Library" / "Application Support" / "OptiScan"
+    desktop.CHOOSER = lambda prompt: choose_in(window, prompt)
+    storage = desktop.web_storage_dir()
     storage.mkdir(parents=True, exist_ok=True)
     if os.environ.get("OPTISCAN_SELFTEST"):
         webview.start(selftest, window, private_mode=False, storage_path=str(storage))

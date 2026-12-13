@@ -1,0 +1,56 @@
+# Builds the application for Linux and Windows and attaches it to a release. Runs by hand (Actions > release > Run
+# workflow, with the tag of a published release) or when a release is published. The Mac application is built on
+# the author's Mac with packaging/macos/release.sh. Both builds are started without a window on the runner
+# (packaging/build.py --smoke); nobody has run a scanner with them yet.
+name: release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of the release to attach the builds to (empty: build only, keep them as artifacts)"
+        required: false
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            extras: "PySide6-Essentials PySide6-Addons qtpy"
+          - os: windows-latest
+            extras: "pythonnet"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Libraries Qt needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libnss3 libxcomposite1 libxdamage1 libxrandr2 libxtst6 libasound2
+      - name: Python packages
+        run: python -m pip install -e . numpy Pillow scipy onnxruntime pyinstaller pywebview libusb-package ${{ matrix.extras }}
+      - name: Build
+        run: python packaging/build.py --fetch-models --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: optiscan-${{ runner.os }}
+          path: |
+            local/appbuild/dist/*.tar.gz
+            local/appbuild/dist/*.zip
+          if-no-files-found: error
+      - name: Attach to the release
+        if: github.event.release.tag_name || inputs.tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name || inputs.tag }}" local/appbuild/dist/*.tar.gz local/appbuild/dist/*.zip --clobber

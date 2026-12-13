@@ -69,7 +69,8 @@ def find_backend():
         if backend is not None:
             return backend
     raise LibusbNotFound(
-        "libusb 1.0 not found: install it with `brew install libusb`"
+        "libusb 1.0 not found: install it with `brew install libusb` (macOS), "
+        "`sudo apt install libusb-1.0-0` (Debian, Ubuntu) or `pip install libusb-package` (any system)"
     )
 
 VENDOR_ID = models.VENDOR_ID

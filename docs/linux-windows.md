@@ -1,0 +1,75 @@
+# OptiScan 135 on Linux and Windows (experimental)
+
+## State
+
+The Linux and Windows builds are made automatically on GitHub and they
+start, but nobody has run a scanner with them yet: the author only has a
+Mac. If you own an OpticFilm 135 and try one, please report how it went,
+good or bad, at https://github.com/sasha-nordiclab/optiscan135/issues
+
+## Linux
+
+**You need:** a 64-bit PC (x86_64) and a recent desktop distribution with
+glibc 2.35 or newer, for example Ubuntu 22.04+ or Fedora 38+.
+
+**Install:** unpack the archive, open a terminal in the `OptiScan 135`
+folder and run:
+
+```
+./install.sh
+```
+
+It copies the program to `~/.local/opt/optiscan-135`, adds it to your
+application menu and asks for your password once. Use `./install.sh --no-udev`
+to skip that step. Start it from the menu, or with `./"OptiScan 135"`.
+
+**Why the password?** Linux normally lets only root use a USB scanner. The
+installer adds a small rule (`60-optiscan.rules`) to `/etc/udev/rules.d/`
+so that you, the person at the computer, can use it. Unplug and replug
+the scanner afterwards.
+
+**Where things are**
+
+- Scans: `~/Documents/OptiScan`
+- Settings: `~/.config/optiscan-135`
+- Log: `~/.local/state/optiscan-135/logs`
+
+**Uninstall:** `./install.sh --uninstall`. Scans and settings stay. To remove
+the rule: `sudo rm /etc/udev/rules.d/60-optiscan.rules` and
+`sudo udevadm control --reload-rules`.
+
+## Windows
+
+**You need:** Windows 10 or 11, 64-bit.
+
+**The important step: switch the scanner's driver.** Windows gives the
+scanner to Plustek's own driver. OptiScan uses libusb, which needs the
+WinUSB driver. The free tool [Zadig](https://zadig.akeo.ie) does the switch:
+
+1. Plug in the scanner and switch it on.
+2. Open Zadig and choose Options > List All Devices.
+3. Pick the device with USB ID `07B3 1422` (its name may be "OpticFilm 135"
+   or "Film Scanner").
+4. Make sure the target driver is WinUSB.
+5. Press Replace Driver.
+
+**Warning:** afterwards QuickScan Plus and other Plustek software will not
+see the scanner. To get them back, open Device Manager, right-click the
+device, choose Uninstall device with "Delete the driver software for this
+device" ticked, then reconnect the scanner or reinstall Plustek's software.
+
+**Run it:** unzip anywhere and start `OptiScan 135.exe`. It needs the
+Microsoft Edge WebView2 Runtime (built into Windows 11 and current
+Windows 10; otherwise get it from Microsoft). SmartScreen may warn because
+the program is not signed: choose More info, then Run anyway.
+
+**Where things are**
+
+- Scans: `Documents\OptiScan`
+- Settings: `%APPDATA%\OptiScan 135`
+- Log: `%LOCALAPPDATA%\OptiScan 135\Logs`
+
+## Licence and support
+
+MIT licence. Licences of the parts we use are in `THIRD-PARTY-NOTICES.txt`.
+Support the project: https://ko-fi.com/nordiclab

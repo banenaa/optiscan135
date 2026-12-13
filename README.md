@@ -36,7 +36,10 @@ downloaded by hand has to be let through once:
 xattr -dr com.apple.quarantine "/Applications/OptiScan 135.app"
 ```
 
-It needs a Mac with Apple silicon and macOS 14 or newer. Plustek's software does not have to be
+It needs a Mac with Apple silicon and macOS 14 or newer. **Linux and Windows builds** are on the release page
+too; they start, but nobody has run a scanner with them yet, and they need one step of setup each (a udev rule on
+Linux, the WinUSB driver on Windows): [docs/linux-windows.md](docs/linux-windows.md). If you try one, please say how
+it went in the issues. Plustek's software does not have to be
 installed; if it is, quit QuickScan Plus before you connect, because only one program can talk to the
 scanner.
 
@@ -145,8 +148,8 @@ your own risk.** The project is not affiliated with Plustek.
   who writes it has one. **If you own a 135i and a Mac you can make it possible:**
   [tools/collect135i](tools/collect135i/README.md) is a kit that records how Plustek's program drives
   your scanner.
-- macOS only so far. The driver is Python on libusb and is not tied to one system, but nothing else
-  has been tried.
+- macOS is where it is made and used. Linux and Windows builds are made automatically and start, but
+  have not met a scanner yet ([docs/linux-windows.md](docs/linux-windows.md)).
 
 If the holder ever gets stuck: switch the scanner off, wait 30 seconds, switch it on and press Eject.
 
@@ -164,7 +167,7 @@ What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 OptiScan is open source under the MIT licence: the driver, the editor and the notes on how the scanner
 talks over USB. It exists because the NordicLab community pays for it, and it needs that support to go
-on: a 135i to write a driver for, other scanners, Windows and Linux.
+on: a 135i to write a driver for, other scanners, and Linux and Windows tried with a real scanner.
 
 - **[Ko-fi: ko-fi.com/nordiclab](https://ko-fi.com/nordiclab)**
 - [YouTube: @nordiclab](https://www.youtube.com/@nordiclab)

@@ -2,7 +2,7 @@
 
 OptiScan's own code is under the MIT licence ([LICENSE](LICENSE)). The Mac application also carries the software and
 models below. The full texts of all their licences are inside the application (**Help › Open Source Licences**, the
-file `THIRD-PARTY-NOTICES.txt`), written at every build by [packaging/macos/notices.py](packaging/macos/notices.py)
+file `THIRD-PARTY-NOTICES.txt`), written at every build by [packaging/notices.py](packaging/notices.py)
 from the installed packages and from [packaging/licenses](packaging/licenses).
 
 | What | Licence | Where from |

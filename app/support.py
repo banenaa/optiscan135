@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import platform
+import shutil
 import ssl
 import subprocess
 import sys
@@ -21,6 +22,7 @@ import webbrowser
 import zipfile
 from pathlib import Path
 
+import desktop  # app/desktop.py
 from optiscan import __version__
 
 REPO = "sasha-nordiclab/optiscan135"
@@ -32,8 +34,8 @@ LINKS = {  # what the page and the Mac app's Help menu may open in the browser: 
     "support": "https://ko-fi.com/nordiclab",
 }
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
-CURL = "/usr/bin/curl"
-LOGS = Path.home() / "Library" / "Logs" / "OptiScan 135"
+CURL = shutil.which("curl") or "/usr/bin/curl"  # macOS and Windows 10 and newer have curl; most Linux systems too
+LOGS = desktop.logs_dir()
 LOG_NAME = "optiscan.log"
 LOG_LIMIT = 2_000_000  # bytes: a longer log becomes optiscan.log.1 at the next start
 CHECK_EVERY = 6 * 3600  # s: GitHub is asked again no sooner, unless the person presses the button
@@ -60,7 +62,7 @@ def numbers(version: str) -> tuple:
 
 def _fetch(url: str) -> dict:
     """The JSON at `url`. A Python that has no root certificates of its own (python.org's, and the one inside the Mac
-    application) cannot check GitHub's certificate: macOS's curl, which uses the system's, is asked then. The
+    application) cannot check GitHub's certificate: the system's curl, which uses the system's, is asked then. The
     certificate is checked either way."""
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "OptiScan-135"}
     try:
@@ -166,7 +168,7 @@ def system_text() -> str:
         model = ""
     return "\n".join([
         f"OptiScan 135 {__version__} ({'application' if getattr(sys, 'frozen', False) else 'from source'})",
-        f"macOS {platform.mac_ver()[0] or platform.platform()}, {platform.machine()}{', ' + model if model else ''}",
+        f"{(('macOS ' + platform.mac_ver()[0]) if platform.mac_ver()[0] else platform.platform())}, {platform.machine()}{', ' + model if model else ''}",
         f"Python {platform.python_version()}",
     ])
 
@@ -196,6 +198,5 @@ def report(scanner_state: dict | None = None, folder: Path = LOGS) -> Path:
 
 
 def reveal(path: Path) -> None:
-    """Show a file in the Finder."""
-    if sys.platform == "darwin":
-        subprocess.run(["open", "-R", str(path)], check=False)
+    """Show a file in the file manager."""
+    desktop.show_file(path)

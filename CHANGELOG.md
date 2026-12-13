@@ -3,6 +3,14 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
+## 0.1.1 (2026-12-14)
+
+- Experimental builds for Linux (x86_64) and Windows (x64), made on GitHub. They start; nobody has run a scanner
+  with them yet. Linux needs a udev rule (`install.sh` writes it), Windows the WinUSB driver (Zadig):
+  docs/linux-windows.md.
+- The dialogs to choose a folder, Show in the file manager, the log and the settings work on all three systems.
+- Help › Open Source Licences lists what each build carries.
+
 ## 0.1.0 (2026-12-13)
 
 The first release of the Mac application.
