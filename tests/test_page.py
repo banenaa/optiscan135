@@ -502,7 +502,7 @@ class FitTests(unittest.TestCase):
         mod = ast.parse(src)
         keep = [n for n in mod.body
                 if (isinstance(n, ast.FunctionDef) and n.name == "window_size")
-                or (isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "MIN_SIZE" for t in n.targets))]
+                or (isinstance(n, ast.Assign) and any(getattr(t, "id", "") in ("MIN_SIZE", "TITLE_BAR") for t in n.targets))]
         ns = {}
         exec(compile(ast.Module(keep, []), "optiscan_app.py", "exec"), ns)
         if free is None:
@@ -517,13 +517,12 @@ class FitTests(unittest.TestCase):
     def test_macbook_window_fits_the_free_area(self):
         """On a 1470 x 860 free area the window, with its title bar on top, is no larger than that."""
         (w, h), _ = self.window_size((1470, 860))
-        self.assertLessEqual(w, 1470)
-        self.assertLessEqual(h, 860 - 28)
+        self.assertEqual((w, h), (1470, 860 - 28))
 
-    def test_large_screen_gets_the_full_size(self):
-        """A large screen opens the window at 1500 x 950."""
+    def test_large_screen_is_filled_too(self):
+        """The window opens at the size of the screen, however large: all the free area, the title bar on top."""
         (size, _) = self.window_size((2560, 1400))
-        self.assertEqual(size, (1500, 950))
+        self.assertEqual(size, (2560, 1400 - 28))
 
     def test_never_below_the_minimum(self):
         """A tiny free area still gives the minimum size the window allows."""

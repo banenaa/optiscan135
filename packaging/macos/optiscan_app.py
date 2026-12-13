@@ -204,19 +204,34 @@ def no_toolbar_items() -> None:
     AppHelper.callAfter(strip)
 
 
+TITLE_BAR = 28  # points: the size given to the window is the page's, the title bar comes on top
+
+
 def window_size() -> tuple[int, int]:
-    """The window's first size: 1500 x 950 at most, and no larger than the screen leaves beside the menu bar and the
-    Dock (a 13-inch MacBook leaves about 1470 x 860), so that the page is whole without moving the window."""
+    """The window's first size: all the screen leaves beside the menu bar and the Dock (a 13-inch MacBook leaves about
+    1470 x 860), so that the window opens at the size of the screen. 1500 x 950 when the screen cannot be asked."""
     width, height = 1500, 950
     try:
         import AppKit  # pywebview's Cocoa needs pyobjc, so it is there
 
         free = AppKit.NSScreen.mainScreen().visibleFrame().size
-        width = min(width, int(free.width) - 24)
-        height = min(height, int(free.height) - 28 - 12)  # the size is the page's: the title bar comes on top
+        width, height = int(free.width), int(free.height) - TITLE_BAR
     except Exception:
         pass
     return max(MIN_SIZE[0], width), max(MIN_SIZE[1], height)
+
+
+def window_place() -> tuple[int, int] | tuple[None, None]:
+    """Where the window's top left corner goes, from the top left of the screen (as pywebview counts): the corner of
+    what the menu bar and the Dock leave free. (None, None) when the screen cannot be asked: pywebview centres it."""
+    try:
+        import AppKit
+
+        screen = AppKit.NSScreen.mainScreen()
+        whole, free = screen.frame(), screen.visibleFrame()
+        return int(free.origin.x - whole.origin.x), int(whole.size.height - (free.origin.y - whole.origin.y) - free.size.height)
+    except Exception:
+        return None, None
 
 
 MIN_SIZE = (1100, 680)
@@ -225,7 +240,8 @@ MIN_SIZE = (1100, 680)
 def main() -> int:
     httpd, url = serve()
     width, height = window_size()
-    window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api())
+    x, y = window_place()
+    window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, x=x, y=y, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api())
     window.events.closing += on_closing
     storage = Path.home() / "Library" / "Application Support" / "OptiScan"
     storage.mkdir(parents=True, exist_ok=True)
