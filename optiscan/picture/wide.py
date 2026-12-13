@@ -69,18 +69,26 @@ def row_distance(dpi: int) -> int:
     return ROW_LINES * dpi // 3600
 
 
+def picked(sensor: np.ndarray, index: np.ndarray, dark, gain, distance: int, average: bool = False) -> np.ndarray:
+    """The lines `index` (any, in any order) of pass.raw from the lines of the sensor, as `corrected` makes them.
+    `dark` and `gain` None: no levels are known yet (a pass under way shown before its still lines are on the disk);
+    the samples are then as the sensor gave them, the rows brought together all the same."""
+    index = np.asarray(index)
+    block = sensor[index].astype(np.float32)
+    block[:, 0::2] = sensor[np.clip(index - distance, 0, len(sensor) - 1), 0::2]
+    if dark is not None:
+        block = (block - dark) * gain
+    if average:
+        block = (block[:, 0::2] + block[:, 1::2]) / 2
+    return np.clip(np.rint(block), 0, 65535).astype("<u2")
+
+
 def corrected(sensor: np.ndarray, y0: int, y1: int, dark: np.ndarray, gain: np.ndarray, distance: int,
               average: bool = False) -> np.ndarray:
     """Lines y0..y1 of pass.raw from the lines of the sensor; `average`: the
     pixel pairs (2i, 2i+1) averaged into one, as floats before the clip.
     `distance` below zero: a pass that ran backwards, in which the other row is the early one."""
-    block = sensor[y0:y1].astype(np.float32)
-    early = np.clip(np.arange(y0, y1) - distance, 0, len(sensor) - 1)
-    block[:, 0::2] = sensor[early, 0::2]
-    block = (block - dark) * gain
-    if average:
-        block = (block[:, 0::2] + block[:, 1::2]) / 2
-    return np.clip(np.rint(block), 0, 65535).astype("<u2")
+    return picked(sensor, np.arange(y0, y1), dark, gain, distance, average)
 
 
 def exposure_key(by_exposure: dict, exposure) -> str:
@@ -111,17 +119,10 @@ def between(by_exposure: dict, exposure: float) -> tuple:
     return ((lo, 1 - w), (hi, w)), targets
 
 
-def develop(directory: Path, report=print, sensor: str = "sensor.raw", out: str = "pass.raw",
-            exposure: float | None = None, average: bool = False, reverse: bool = False, dpi: int | None = None) -> Path:
-    """Write pass.raw and pass.json into `directory` from its sensor.raw,
-    sensor.json and the still lines; returns the path of pass.raw. For a pass
-    of a scan frame by frame: its file `sensor`, the file to write, `out`
-    (with its .json beside it) and its `exposure`. `average`: lines of half the
-    pixels, the two rows averaged (see above). `reverse`: the pass ran backwards (a frame's pass there and back): the
-    film met the rows in the other order, so the row that is taken from earlier lines forwards is taken from later
-    ones. Worked out, not seen on the scanner: no backward pass at sensor speed 1 has run. `dpi`: of this pass, when
-    it is not the run's (the preview at 300 inside a run of 3600: the rows are then less than a line apart and
-    nothing is moved). An `exposure` the run took no dark lines at gets them from the two it has (`between`)."""
+def levels(directory: Path, exposure: float | None = None) -> tuple:
+    """(dark, gain, info): the dark level and the gain of every sample of a line for a pass at `exposure` (None: the
+    run's own), from the sensor.json and the still lines in `directory`; `info` is sensor.json with the entries of that
+    exposure at the top. An `exposure` the run took no dark lines at gets them from the two it has (`between`)."""
     directory = Path(directory)
     info = json.loads((directory / "sensor.json").read_text())
     pixels = info["line_pixels"]
@@ -139,7 +140,23 @@ def develop(directory: Path, report=print, sensor: str = "sensor.raw", out: str 
         dark = sum(w * still(info["by_exposure"][k]["dark"]) for k, w in mixed).astype(np.float32)
     else:
         dark = still(info["dark"]).astype(np.float32)
-    gain = table(still(info["dark_white"]), still(info["white"]), info["targets"])
+    return dark, table(still(info["dark_white"]), still(info["white"]), info["targets"]), info
+
+
+def develop(directory: Path, report=print, sensor: str = "sensor.raw", out: str = "pass.raw",
+            exposure: float | None = None, average: bool = False, reverse: bool = False, dpi: int | None = None) -> Path:
+    """Write pass.raw and pass.json into `directory` from its sensor.raw,
+    sensor.json and the still lines; returns the path of pass.raw. For a pass
+    of a scan frame by frame: its file `sensor`, the file to write, `out`
+    (with its .json beside it) and its `exposure`. `average`: lines of half the
+    pixels, the two rows averaged (see above). `reverse`: the pass ran backwards (a frame's pass there and back): the
+    film met the rows in the other order, so the row that is taken from earlier lines forwards is taken from later
+    ones. Worked out, not seen on the scanner: no backward pass at sensor speed 1 has run. `dpi`: of this pass, when
+    it is not the run's (the preview at 300 inside a run of 3600: the rows are then less than a line apart and
+    nothing is moved). An `exposure` the run took no dark lines at gets them from the two it has (`between`)."""
+    directory = Path(directory)
+    dark, gain, info = levels(directory, exposure)
+    pixels = info["line_pixels"]
     sensor = lines_of(np.memmap(directory / sensor, dtype="<u2", mode="r"), pixels)
     info["dpi"] = dpi or info["dpi"]
     distance = row_distance(info["dpi"]) * (-1 if reverse else 1)

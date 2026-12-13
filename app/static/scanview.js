@@ -9,7 +9,9 @@
 // full resolution (/api/raw/crop.jpg), asked for when the view has rested, kept while they are near. A loupe by
 // the pointer over the large picture shows the place under it at 100 % (closer where the picture is that large
 // already), from the
-// same tiles. Where the server has no such crops everything works on the base picture, soft.
+// same tiles. Where the server has no such crops everything works on the base picture, soft. A pass under way has
+// them too (a scan at both rows of the sensor from its sensor files, app/scanner.py raw_window): a tile that still
+// has lines to come (the header X-More) holds the part read so far and is asked for again.
 // Its contacts with the rest of the page: the boxes of the frames in #strip-box (where the frames are, which is
 // chosen; a frame is chosen by clicking its box, as everywhere), the class of #app (which window is shown, black
 // and white film), the class "living" of #strip-box and the canvas #live, #strip-img, the events "optiscan:frame",
@@ -335,7 +337,8 @@ function pump() {
       t.used = ++clock;
       // a tile that reached into lines not yet scanned: asked for again when more are there, at most once a second
       // (and four such in a second in all: the server is reading the scanner)
-      if (!(src.live && t.have < job.line + TILE * job.step && top >= t.have + src.kl && now - t.at >= 1000 && now - renewed >= 250)) continue;
+      // (t.more: the server says so itself, for a pass that fills the tile from its far side or leaves a part to come)
+      if (!(src.live && (t.more || (t.have < job.line + TILE * job.step && top >= t.have + src.kl)) && now - t.at >= 1000 && now - renewed >= 250)) continue;
       renewed = now;
     }
     load(job);
@@ -354,7 +357,7 @@ async function load(job) {
     const head = (name, or) => (res.headers.has(name) && Number.isFinite(+res.headers.get(name)) ? +res.headers.get(name) : or);
     const line = head("X-Line", job.line), pixel = head("X-Pixel", job.pixel);
     const t = { step: job.step, line, pixel, lines: head("X-Lines", Math.min(side, s.lines - line)), pixels: head("X-Pixels", Math.min(side, s.pixels - pixel)),
-      have: head("X-Have-Lines", Infinity), bmp, at: performance.now(), used: ++clock };
+      have: head("X-Have-Lines", Infinity), more: res.headers.has("X-More"), bmp, at: performance.now(), used: ++clock };
     tiles.get(job.key)?.bmp.close?.();
     tiles.set(job.key, t);
     s.ok = true;
@@ -369,7 +372,7 @@ async function load(job) {
     if (e.name !== "AbortError" && s === src) {
       // that part is not there (not scanned yet, no raw of this pass), or the server has no such crops at all
       missing.set(job.key, s.live ? performance.now() + 1000 : Infinity);
-      if (!s.ok && ++s.fails >= 2) s.until = s.live ? performance.now() + 10000 : Infinity;
+      if (!s.ok && ++s.fails >= 2) s.until = s.live ? performance.now() + 3000 : Infinity;  // a pass under way: the view may stand where nothing is read yet
     }
   } finally {
     if (flights.get(job.key) === c) flights.delete(job.key);

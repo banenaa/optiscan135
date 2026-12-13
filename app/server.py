@@ -1688,19 +1688,21 @@ class Handler(BaseHTTPRequestHandler):
             live = self.station.raw_pass()
             if live is None:
                 return self.json({"error": "There is no pass whose raw lines can be served."}, 404)
-            _, have = self.station.raw_lines(0, 0)
+            have = self.station.raw_window(0, 0)[3]
             window = crop_window(line, pixel, lines, pixels, step, have, live["width"])
-            rows = None
+            rows, more = None, False
             if window is not None:
-                rows, have = self.station.raw_lines(window[0], window[2], step)
+                rows, at, more, have = self.station.raw_window(window[0], window[2], step)
             if rows is None or not len(rows):
                 return self.json({"error": "The region holds no lines yet.", "have_lines": have}, 404)
             line, pixel, lines, pixels = window
+            line, lines = at, min(lines - (at - line), len(rows) * step)  # the part of the region that has its lines (raw_window)
             cols = np.arange(pixel, pixel + pixels, step)
             cols = live["width"] - 1 - cols if live["mirror"] else cols
             body = jpeg(np.clip(rows[:, cols].astype(np.float32) / 65535, 0, 1) ** (1 / 2.2), 90)
             got = {"line": line, "pixel": pixel, "lines": lines, "pixels": pixels}
-            headers = {"X-Have-Lines": have, "X-Dpi": live["dpi"], "X-Width": live["width"], "Cache-Control": "no-store"}
+            headers = {"X-Have-Lines": have, "X-Dpi": live["dpi"], "X-Width": live["width"], "Cache-Control": "no-store",
+                       **({"X-More": 1} if more else {})}  # lines of the region are still to come: the page asks again
         headers.update({"X-Line": got["line"], "X-Pixel": got["pixel"], "X-Lines": got["lines"], "X-Pixels": got["pixels"]})
         return self.send(body, "image/jpeg", headers=headers)
 

@@ -41,6 +41,21 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
   check; the scale and place of the infrared picture from the first calibration holes of the holder; the mask's
   places turned into marks of the Dust window; block-wise work on a whole pass (the module holds it in memory).
   Done when a 135i has made an infrared pass and the repair from its mask is judged on real frames.
+  The way there (the author, 2026-12-13), with the help of someone who owns a 135i and knows little about
+  computers: the kit `tools/collect135i`, built by its `build.sh` into the one file `local/build/optiscan-135i.sh`
+  with the instructions `optiscan-135i-instructions.md` beside it. The owner pastes one line into Terminal and is
+  led through four steps: QuickScan Plus recorded (`tools/usbtrace`) at 3600 without infrared from a cold start,
+  at 3600 with it, at 1200 with it from a cold start with the eject; then our driver sends that last recording to
+  the scanner again by itself (`optiscan/replay.py`, "A recording sent again" in `docs/protocol.md`). One archive
+  comes back: the recordings (raw lines of both lights, the flash replies with the infrared scale), the log and
+  data of our run, the vendor's settings and pictures, the owner's answers.
+  - Tried against stand-ins only. To try before it is given away: the whole kit on the author's 135 with the
+    vendor's driver of 2025 (unpacked in `local/vendor-copy/pkg-2.8.8.2`).
+  - The replay is packed with the libusb of `libusb-package` (in `local/appbuild/venv` since 2026-12-13): Apple
+    silicon, macOS 11 or newer. On an Intel Mac the kit records and skips step 4. The Mac application is still
+    built with Homebrew's libusb, which runs on the macOS it was installed on or newer only.
+  - After the archive: sequences of our own for the 135i (`start`, `load`, `calibrate`, a pass, the infrared
+    pass) written from the recordings, and the trials the 135 went through.
 
 ## 4. Ready for publication
 

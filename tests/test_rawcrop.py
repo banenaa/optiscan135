@@ -122,6 +122,65 @@ class RawLinesOfAFramesJob(test_scanner.FrameByFrame):
         self.assertTrue((rows == self.stored(95, 20)[::3]).all())
         self.assertTrue((rows[:2] == 0).all() and (rows[2:] == self.data[101:115:3]).all())
 
+    def joined(self, lines, lowest):
+        """Lines `lines` of the pass as raw_window makes them from the sensor file of a pass whose lowest line read so far
+        is `lowest`: the simulated sensor has every stored pixel twice, the pixel of one row from two lines earlier, so
+        the average of the pair is the mean of the stored line and the one two before it (no still lines: no levels)."""
+        early = np.maximum(np.asarray(lines) - 2, lowest)
+        return np.rint((self.data[lines].astype(np.float32) + self.data[early]) / 2).astype("<u2")
+
+    def test_the_window_of_a_pass_at_sensor_speed_1_has_its_lines_while_it_runs(self):
+        station = self.station(2.0)
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 2], "mirror": False})
+        looks = during(station, lambda: (station.raw_window(90, 80), station.raw_window(200, 60), station.snapshot()["busy"]))
+        partial = 0
+        for (rows, first, more, have), (between, *_), busy in looks:
+            self.assertIsNone(between)  # the frame left out: nothing to show there
+            if rows is None or not busy or have != session.pass_lines(3600):
+                continue  # nothing read yet, or the passes are joined already (raw_lines serves pass.raw then)
+            lines = np.arange(first, first + len(rows))
+            inside = (lines >= 100) & (lines < 160)
+            self.assertTrue(inside.any())
+            self.assertTrue((rows[inside] == self.joined(lines[inside], 100)).all())
+            self.assertTrue((rows[~inside] == 0).all())
+            self.assertEqual(more, first + len(rows) < 160)  # lines of the frame still to come
+            self.assertEqual(first, 90)
+            partial += more
+        self.assertGreater(partial, 0)
+        wait(station)
+        rows, first, more, have = station.raw_window(90, 80)  # joined: as raw_lines
+        self.assertFalse(more)
+        self.assertTrue((rows == self.stored(90, 80)).all())
+        rows, first, more, _ = station.raw_window(95, 20, 3)
+        self.assertEqual(first, 95)
+        self.assertTrue((rows == self.stored(95, 20)[::3]).all())
+
+    def test_the_window_of_a_backward_pass_fills_from_its_far_side(self):
+        station = self.previewed()
+        station._driver.seconds = 2.0
+        calls = self.spied(station)
+        station.scan_frames({"name": "preview", "frames": [{"exposure": 3}, {"exposure": 0}, {"exposure": 2}], "mirror": False})
+        looks = during(station, lambda: (station.raw_window(280, 80), station.snapshot()["busy"]))
+        p = next(p for p in calls[0] if p["pass_of_frame"] == 0)
+        self.assertTrue(p["reverse"])
+        lo, end = p["at_line"], p["at_line"] + p["lines"]
+        partial = 0
+        for (rows, first, more, have), busy in looks:
+            if rows is None or not busy or have != session.pass_lines(3600):
+                continue
+            lines = np.arange(first, first + len(rows))
+            inside = (lines >= lo) & (lines < end)
+            if more:  # the part read so far: from its lowest line to the far side of the region asked for
+                self.assertGreater(first, lo)
+                self.assertEqual(first + len(rows), 360)
+                partial += 1
+            else:
+                self.assertEqual(first, 280)
+            self.assertTrue((rows[inside] == self.joined(lines[inside], max(first, lo))).all())
+            self.assertTrue((rows[~inside] == 0).all())
+        self.assertGreater(partial, 0)
+        wait(station)
+
     def test_a_later_pass_of_a_frame_is_not_served(self):
         station = self.station(1.0)
         station.scan_frames({"name": "preview", "frames": [{"exposure": 2.5, "colours": True}, {"exposure": 0}, {"exposure": 0}], "mirror": False})

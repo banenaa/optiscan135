@@ -3266,6 +3266,32 @@ are compared; not written yet. Not written: an infrared pass in our driver (ever
 picture side is prepared for a file `infrared.raw` beside `pass.raw` (`optiscan/picture/infrared.py`, `tools/irdust.py`:
 the infrared pass laid on the visible one, a mask of the defects and their places), tried on made-up data only.
 
+### A recording sent again (written 2026-12-13)
+
+`optiscan/replay.py` sends a scanner what a `tools/usbtrace` recording of the vendor's program sent it and writes
+what comes back into a log of the same format. It is the way to try the 135i from this driver before any sequence
+for it exists: the kit for a 135i's owner (`tools/collect135i`) records the vendor's program through a cold start,
+a scan at 1200 with infrared and the eject, and then has the replay send that recording to the same scanner, so
+what goes out is what the vendor's program sent to that very unit minutes before. Tried on a stand-in scanner
+only (`tests/test_replay.py`, the vendor's strip at 3600 from the 135 among the cases); not run on a scanner.
+
+- Sent again, in order: register writes (wValue 0x83, 0x183), bulk set-ups (0x82), table uploads, the ends of
+  buffer access and of a read (0x8c, 0x8d), register and GPIO reads, the reads of image data.
+- Left out: the flash requests (wValue 0x8b, and 0x8a with an index other than the GPIO's), the interrupt
+  endpoint, standard requests (the vendor clears the halts of its pipes when it closes).
+- Time: each transfer follows the one before after the recorded gap (30 s at most). Reads of image data are made
+  at once, the scanner paces them, as it did for the vendor.
+- Before the first write every read that opens the recording has to come back as recorded; if not, the person
+  is asked to put the holder as it was or to switch the scanner off and on, and nothing is written meanwhile.
+- Reg 0x101 is the only reply acted on. Within a run of reads, a poll that returns what a later poll of the run
+  recorded skips to that poll (the scanner is ahead); the last poll before a write waits, 40 s at most, for the
+  recorded value (10 minutes when the holder bit differs: the person is told to put the holder in or take it
+  out). If the value does not come and differs in bit 0 (motor), bit 3 (holder) or bit 5 (home), the replay
+  stops and writes nothing more; other bits and all other registers are only counted.
+- What a replay cannot show: whether the vendor's adaptive steps (the gain search of the calibration) would have
+  taken another path on this run; the values are those of the recorded run.
+- The model check of `optiscan/usbio.py` is not used by the replay. Every other command still refuses a 135i.
+
 ## Cold start, step by step
 
 `optiscan/start.py` is the vendor's start as code; `tests/test_start.py` runs it
@@ -4201,6 +4227,15 @@ starts from where the holder is and only the direction changes:
   in the plan is at or above its exposure), brought to the light of the first pass: red is full in the passes for
   green and blue and made red stripes of the live picture.
 - The page follows a backward pass (`pass.backward`, `at_fine`): the line and Follow go up the strip with it.
+- Full resolution while a scan of frames at sensor speed 1 runs (2026-12-13, in simulation only, not run on the
+  scanner): the Scan window's crops (`/api/raw/crop.jpg?source=live`) come from `frame-N-sensor.raw` as the driver
+  flushes it (`Station.raw_window`): the first pass of each frame, the two rows brought together and averaged as
+  `optiscan/picture/wide.py` does after the run. A backward pass fills a region from its far side: the crop is the
+  part read so far, with `X-More` until the region is whole. The levels of the still lines are used when they are
+  on the disk: in a strip those of the preview's folder (an older calibration than the run's when a scan left the
+  strip open); a run from the home sensor writes its still lines only when it ends, so its crops are the samples as
+  the sensor gave them (no shading) until the passes are joined. Before, a pass at speed 1 showed only the rough
+  picture (one line and pixel in ten), soft when enlarged.
 
 ### Every scan from where the holder stands (written 2026-12-12, not run on the scanner)
 

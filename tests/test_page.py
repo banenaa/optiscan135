@@ -127,7 +127,7 @@ class TopBarTests(unittest.TestCase):
         self.assertTrue(any(re.search(r"font-family[^;]*Impact", r) for r in rules))
 
     def test_tabs_follow_the_work(self):
-        """Scan, Cut table, Edit, Export: the order a film goes through; Dust before Export, shown for trials of its repair (2026-12-12)."""
+        """Scan, Cut table, Edit, Export: the order a film goes through; Dust before Export, a window of its own, always there (2026-12-13)."""
         nav = need(self, "tabs")
         buttons = under(nav, "button")
         self.assertEqual([b.attrs.get("data-tab") for b in buttons], ["scan", "cut", "edit", "dust", "export"])
@@ -355,16 +355,27 @@ class EditAndExportControlsTests(unittest.TestCase):
         self.assertNotIn("/api/upright", SCRIPTS["tabs.js"])
 
     def test_parts_being_tried_are_off_until_the_settings_switch_them_on(self):
-        """Grain softening (noise reduction) and the Dust window: a checkbox each in the settings, off when not said,
-        and the style sheet hides the slider and the tab by the classes settings.js sets."""
+        """Grain softening (noise reduction): a checkbox in the settings, off when not said, and the style sheet
+        hides the slider by the class settings.js sets."""
         js, css = SCRIPTS["settings.js"], read("style.css")
-        for name in ("grain", "dust"):
+        for name in ("grain",):
             self.assertEqual(need(self, f"set-{name}").attrs.get("type"), "checkbox")
             self.assertIn(f'pref("{name}", false) !== true', js)
             self.assertIn(f'setPref("{name}"', js)
             self.assertIn(f".no-{name} ", css)
         self.assertIn(".no-grain .slider:has(#grain)", css)
-        self.assertIn('.no-dust #tabs button[data-tab="dust"]', css)
+
+    def test_dust_is_marked_by_hand_and_always_there(self):
+        """Dust (2026-12-13): a window of the editor with no setting to switch it on; marks are put by hand and
+        repaired. The finder (Find dust, Take all, its rings and sensitivity) and the samples kept for it are not
+        on the page: it took gaps in foliage for dust."""
+        page, js, css = read("dust.html"), SCRIPTS["settings.js"], read("style.css")
+        self.assertNotIn("set-dust", read("index.html") + js)
+        self.assertNotIn("no-dust", js + css)
+        for word in ('id="repair"', 'data-kind="dust"', 'data-kind="scratch"', 'id="erase"', 'id="undo"', "marks/"):
+            self.assertIn(word, page)
+        for word in ("Find dust", "Take all", "found/", "find/", "samples", "Sensitivity", "Rings", "finder"):
+            self.assertNotIn(word, page)
 
     def test_the_cut_panel_says_what_is_there_and_what_the_mouse_does(self):
         """Frames (how many, Auto crop, Find again, Trim), the chosen frame (its size, the turns, Remove) and a list

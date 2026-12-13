@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 from optiscan import frames, framescan, load as load_seq, meter, scan as scan_seq, session  # noqa: E402
 from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning  # noqa: E402
 from optiscan.usbio import ScannerNotFound  # noqa: E402
-from optiscan.picture import defects, fill  # noqa: E402  (numpy, like the rest of the station)
+from optiscan.picture import defects, fill, wide  # noqa: E402  (numpy, like the rest of the station)
 
 SCANS = ROOT / "local" / "scans"
 CALIBRATION_FILE = "scanner-calibration.json"  # in SCANS: what the last calibration found; a new one replaces it
@@ -206,7 +206,7 @@ class Station:
 
     def raw_pass(self) -> dict | None:
         """{"dpi", "whole" (lines of a whole pass), "width" (pixels in a line), "mirror"} of the pass whose raw lines raw_lines
-        serves, or None (no pass yet, a calibration, a pass at sensor speed 1)."""
+        and raw_window serve, or None (no pass yet, a calibration)."""
         with self._lock:
             raw = self._raw
             return None if raw is None else {k: raw[k] for k in ("dpi", "whole", "width", "mirror")}
@@ -218,12 +218,15 @@ class Station:
         not served; the array is empty (n = 0) when the region has no lines yet.
         A plain scan: lines 0 .. delivered of out/pass.raw. A frames job: the lines at_line .. at_line + delivered of the first pass
         of each frame (out/frame-N.raw), zeros between the frames (or the lines of the preview before, for a preview frame by
-        frame); once the passes are joined, out/pass.raw. A wide pass (sensor speed 1) and a calibration are not served."""
+        frame); once the passes are joined, out/pass.raw. A wide pass (sensor speed 1) and a calibration are not served
+        (a frames job at sensor speed 1 has its lines from raw_window while it runs)."""
         with self._lock:
             raw = self._raw
             if raw is None:
                 return None, 0
             raw, delivered, got = dict(raw), self._lines, list(raw.get("got", ()))
+        if raw.get("wide") and not raw["joined"]:
+            got = [0] * len(got)  # counted for raw_window: the frame files here are not made yet, or not yet the right way round
         first = max(0, first)
         width, size = raw["width"], raw["width"] * 6
         try:
@@ -261,6 +264,73 @@ class Station:
             return result, have
         except (OSError, ValueError):
             return None, 0  # the files are gone (the passes were joined while this looked) or not there yet
+
+    def raw_window(self, first: int, count: int, step: int = 1) -> tuple:
+        """(lines, first, more, have): raw_lines for the page's crops, of any pass that has lines to show. `first` is the
+        line of the pass the first of `lines` is; `more`: the region asked for has lines the scanner has yet to read
+        (the crop is worth asking for again). A frames job at sensor speed 1 while it runs (raw_lines has nothing of
+        it): the first pass of each frame from frame-N-sensor.raw as the driver flushes it, the two rows brought
+        together and averaged as optiscan/picture/wide.py does after the run, with the levels of the still lines when
+        they are on the disk (`levels_in`; else the samples as the sensor gave them). Of the region, the longest run
+        of lines without a line still to come is given: a backward pass fills a region from its far side."""
+        with self._lock:
+            raw = self._raw
+            if raw is not None:
+                raw, got = dict(raw), list(raw.get("got", ()))
+        if raw is None or not raw.get("wide") or raw["joined"]:
+            lines, have = self.raw_lines(first, count, step)
+            return lines, max(0, first), False, have
+        whole, width = raw["whole"], raw["width"]
+        index = np.arange(max(0, first), min(first + count, whole), step)
+        if not len(index):
+            return None, max(0, first), False, whole
+        here, coming, parts = np.zeros(len(index), bool), np.zeros(len(index), bool), []
+        for number, p in enumerate(raw["passes"]):
+            if p["pass_of_frame"] != 0 or p.get("crossing"):
+                continue
+            lo, end, n = p["at_line"], p["at_line"] + p["lines"], min(got[number], p["lines"])
+            a, b = (end - n, end) if p.get("reverse") else (lo, lo + n)  # a backward pass: its first line is the last of its region
+            mine = (index >= a) & (index < b)
+            coming |= (index >= lo) & (index < end) & ~mine
+            if mine.any():
+                here |= mine
+                parts.append((number, p, n, mine))
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], (~coming).astype(np.int8), [0]))))
+        runs = [(a, b) for a, b in zip(edges[::2], edges[1::2]) if here[a:b].any()]
+        if not runs:
+            return None, max(0, first), bool(coming.any()), whole
+        a, b = max(runs, key=lambda r: here[r[0] : r[1]].sum())
+        result = np.zeros((b - a, width, 3), dtype="<u2")
+        pixels = raw["sensor_bytes"] // 6
+        try:
+            for number, p, n, mine in parts:
+                mine = mine[a:b]
+                if not mine.any():
+                    continue
+                dark, gain = self._levels(raw, p["exposure"])
+                sensor = np.memmap(raw["out"] / f"frame-{number + 1}-sensor.raw", dtype="<u2", mode="r", shape=(n, pixels, 3))
+                lines = index[a:b][mine]
+                at = p["at_line"] + p["lines"] - 1 - lines if p.get("reverse") else lines - p["at_line"]
+                distance = wide.row_distance(p.get("dpi", raw["dpi"])) * (-1 if p.get("reverse") else 1)
+                result[mine] = wide.picked(sensor, at, dark, gain, distance, pixels != width)
+        except (OSError, ValueError):
+            return None, max(0, first), True, whole  # the sensor files are gone: the passes are being joined
+        return result, int(index[a]), bool(coming.any()), whole
+
+    @staticmethod
+    def _levels(raw: dict, exposure: float) -> tuple:
+        """(dark, gain) of optiscan/picture/wide.py for a pass at `exposure` from the first folder of raw["levels_in"] that
+        has the still lines, or (None, None); found once for an exposure of a job."""
+        known = raw["levels"]  # the job's own dict: shared by the copies raw_window takes
+        if exposure not in known:
+            known[exposure] = (None, None)
+            for folder in raw["levels_in"]:
+                try:
+                    known[exposure] = wide.levels(folder, exposure)[:2]
+                    break
+                except (OSError, KeyError, ValueError):
+                    continue
+        return known[exposure]
 
     def strip_rows(self, since: int = 0, fine: bool = False) -> tuple:
         """(first_row, rows) with rows of shape (n, STRIP_WIDTH, 3), uint16; `fine`: of the fine picture,
@@ -1279,9 +1349,12 @@ class Station:
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass = {"got": 0, "total": sum(p["lines"] for p in passes), "of_rows": -(-whole // k), "frames_total": len(chosen),
                           "dpi": dpi, "exposure": lead["exposure"], "start": time.monotonic(), "frame": chosen[lead["frame"] - 1]["number"],
-                          "line_pixels": width, "raw": speed == 2}  # at speed 1 the raw lines are not served while it runs (raw_lines), only the rough strip
+                          "line_pixels": width, "raw": True}  # at speed 1 the lines come from the sensor files while it runs (raw_window)
             self._raw = {"kind": "frames", "out": out, "passes": passes, "whole": whole, "width": width, "dpi": dpi, "mirror": mirror,
-                         "kept": kept, "got": [0] * len(passes), "joined": False}
+                         "kept": kept, "got": [0] * len(passes), "joined": False, "wide": speed == 1, "sensor_bytes": self._line_bytes,
+                         # the still lines of the run: in `out` once it is over; before that those of the preview the
+                         # strip was opened by (a run from the home sensor has none on the disk while it runs)
+                         "levels_in": [out, *([self.scans / plan_name] if strip and plan_name else [])], "levels": {}}
             self._hist, self._hist_basis, self._hist_exposure = fill.Histogram(), "film", lead["exposure"]
             if strip:  # the frames come last first: the rows of the whole strip are there from the start and every pass is drawn over them
                 self._rows.extend(between(self._rows, -(-whole // k), k, STRIP_PIXELS, STRIP_WIDTH))
@@ -1369,7 +1442,7 @@ class Station:
         shown = [-1]
 
         def progress(got_bytes: int) -> None:
-            """Sensor speed 1 has no picture while it runs (the rows are joined afterwards): where the scan is comes from the
+            """Sensor speed 1 has no on_data while it runs (the rows are joined afterwards): where the scan is comes from the
             count of sensor bytes the driver reports."""
             lines_in = got_bytes // self._line_bytes
             number = next((i for i, end in enumerate(ends) if lines_in < end), len(passes) - 1)
@@ -1389,7 +1462,7 @@ class Station:
             """The driver gives no picture at sensor speed 1, but it flushes the sensor lines of each pass to
             frame-N-sensor.raw as they come: every pass is drawn from there, a later pass of a frame over the one before,
             rough (no shading, the two rows not yet brought to one line), and the strip is made again from the finished
-            scan (_strip_from)."""
+            scan (_strip_from). The crops of the Scan window at full resolution come from the same files (raw_window)."""
             for i, p in enumerate(passes):
                 if got_bytes <= starts[i]:
                     break
@@ -1404,6 +1477,9 @@ class Station:
                     continue
                 begin(i)
                 fed[i] += len(data)
+                with self._lock:
+                    if self._raw is not None:  # whole lines of the sensor file that raw_window may read now
+                        self._raw["got"][i] = fed[i] // self._line_bytes
                 if p.get("crossing"):
                     continue  # the holder only passes here
                 if p["pass_of_frame"] == 0 and not strip:

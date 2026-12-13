@@ -16,6 +16,9 @@ uniform float u_lod, u_px, u_gap;
 uniform int u_rot, u_cells, u_hover, u_n, u_tiles, u_fine;
 uniform vec2 u_tile;  // half the sides of a tile
 uniform vec2 u_slide;  // how far the board of tiles stands from its place while a chosen tile slides to the middle
+uniform vec2 u_area;   // half sides of the free area round the middle: the tiles are cut there, not at the board's edge
+uniform vec2 u_period; // the board's sides and a gap: the board is laid again and again at this pitch, shaded, so that it never ends
+uniform float u_dim;   // 0..1: how far the tiles round the chosen one are shaded while it slides
 uniform sampler2D u_fineTex;
 uniform vec4 u_fineRect;  // the part of the source picture the full-size texture holds (u0, v0, u1, v1)
 uniform vec3 u_cmy[9], u_rd[27];
@@ -137,19 +140,31 @@ void main() {
   vec3 col = vec3(0.251);
   // the same tests as cellOf() in ring.js; q: against the middle of the working rectangle, y up
   vec2 q = vec2(p.x - u_sq.x, u_sq.y - p.y);
-  if (abs(q.x) > u_sq.z || abs(q.y) > u_sq.w) { o = vec4(col, 1.0); return; }
+  vec2 lim = u_cells == 1 && u_tiles == 1 ? u_area : u_sq.zw;
+  if (abs(q.x) > lim.x || abs(q.y) > lim.y) { o = vec4(col, 1.0); return; }
   vec2 t = (p - u_origin) / u_size;
   if (u_cells == 0) { o = vec4(shade(t, 8), 1.0); return; }
   if (u_tiles == 1) {
     // the same tests as cellAt() in ring.js: the middle tile, then the tile of each sector
-    vec2 d = p - u_sq.xy - u_slide, ts = t - u_slide / u_size;
-    if (tileDepth(abs(d)) >= 0.0) { o = vec4(shade(ts, 8), 1.0); return; }
+    // The board itself, and the same board again at every pitch round it (the tiles that do not fit are cut by the
+    // free area and shaded): a step to a tile moves the whole endless board, and the place it leaves is never empty.
+    vec2 d0 = p - u_sq.xy - u_slide;
+    vec2 d = mod(d0 + 0.5 * u_period, u_period) - 0.5 * u_period;
+    bool again = any(greaterThan(abs(d - d0), vec2(0.5)));  // a tile of a board laid again, not of the board itself
+    vec2 ts = t - (u_slide + d0 - d) / u_size;
+    vec3 back = col;
+    if (tileDepth(abs(d)) >= 0.0) {  // the picture as it is now: the tile that was chosen, on its way to the middle
+      col = shade(ts, 8);
+      o = vec4(again ? mix(back, col, 0.3) : col, 1.0);
+      return;
+    }
     for (int k = 0; k < 8; k++) {
       if (k >= u_n) break;
       float m = tileDepth(abs(d - u_off[k]));
       if (m >= 0.0) {
         col = shade(ts - u_off[k] / u_size, k);
-        if (k == u_hover && m < 2.5 * u_px) col = vec3(0.929, 0.420, 0.129);
+        col = mix(back, col, again ? 0.3 : 1.0 - 0.7 * u_dim);
+        if (!again && k == u_hover && m < 2.5 * u_px) col = vec3(0.929, 0.420, 0.129);
         break;
       }
     }
@@ -289,6 +304,9 @@ export function createRenderer(canvas) {
     gl.uniform1i(u.u_tiles, v.tiles ? 1 : 0);
     gl.uniform2f(u.u_tile, ...(v.tile || [0, 0]));
     gl.uniform2f(u.u_slide, ...(v.slide || [0, 0]));
+    gl.uniform2f(u.u_area, ...(v.area || [v.sq[2], v.sq[3]]));
+    gl.uniform2f(u.u_period, ...(v.period || [1e9, 1e9]));
+    gl.uniform1f(u.u_dim, v.dim || 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1fv(u.u_br, v.br);
     gl.uniform1fv(u.u_con, v.con);

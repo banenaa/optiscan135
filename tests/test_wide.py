@@ -85,6 +85,8 @@ class Corrected(unittest.TestCase):
         for y in range(10):
             self.assertTrue(np.all(out[y, 1::2] == 1000 + y))
             self.assertTrue(np.all(out[y, 0::2] == 5000 + max(y - 2, 0)))
+        some = wide.picked(s, np.array([7, 2, 9]), None, None, 2)  # any lines, and without levels: as the sensor gave them
+        self.assertTrue((some == out[[7, 2, 9]]).all())
         back = wide.corrected(s, 0, 10, np.zeros((PIXELS, 3), np.float32), np.ones((PIXELS, 3), np.float32), -2)
         for y in range(10):  # a pass that ran backwards: the other row is the early one
             self.assertTrue(np.all(back[y, 1::2] == 1000 + y))

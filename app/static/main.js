@@ -156,13 +156,21 @@ function draw() {
   sectors().forEach((sec, k) => put(k, look(sectorSettings(s, sec, state.step, state.range))));
   put(8, s);
   const f = geom.frame, off = new Float32Array(16);
-  // a chosen tile slides to the middle: the board starts moved so that the new middle stands where the tile was
-  let shift = [0, 0];
+  // A chosen tile slides to the middle, a step over the board: the board starts moved so that the new middle stands
+  // where the tile was, sets off and arrives gently, and the tiles round the chosen one are shaded on the way and
+  // come up again as it arrives (gl.js lays the board again round itself, so the place it leaves is not empty).
+  let shift = [0, 0], dim = 0;
   if (state.sliding && geom.tiles) {
-    const left = 1 - Math.min(1, (t0 - state.sliding.at) / SLIDE), e = left * left * left;
+    const t = Math.min(1, (t0 - state.sliding.at) / SLIDE), e = 1 - t * t * t * (t * (6 * t - 15) + 10);
+    const u = Math.min(1, Math.max(0, (t - 0.5) / 0.5));
     shift = [state.sliding.from[0] * e * dpr, state.sliding.from[1] * e * dpr];
-    if (left > 0) requestRedraw(); else state.sliding = null;
+    dim = 1 - u * u * (3 - 2 * u);
+    if (t < 1) requestRedraw(); else state.sliding = null;
   }
+  // the dots of the corrections' colours travel with their tiles, shaded as they are
+  const tags = $("cell-tags");
+  tags.style.transform = shift[0] || shift[1] ? `translate(${shift[0] / dpr}px, ${shift[1] / dpr}px)` : "";
+  tags.style.opacity = dim ? 1 - 0.7 * dim : "";
   geom.off.forEach((o, k) => off.set([o[0] * dpr, o[1] * dpr], k * 2));
   const [u0, v0] = sourceUv(s.rotation, 0, 0);
   const [ux, vx] = sourceUv(s.rotation, 1 / f.w, 0), [uy, vy] = sourceUv(s.rotation, 0, 1 / f.h);
@@ -170,7 +178,8 @@ function draw() {
     tex: entry.tex, frame: { x: f.x * dpr, y: f.y * dpr, w: f.w * dpr, h: f.h * dpr },
     dx: [(ux - u0) / dpr, (vx - v0) / dpr], dy: [(uy - u0) / dpr, (vy - v0) / dpr],
     sq: [geom.sc[0] * dpr, geom.sc[1] * dpr, geom.hw * dpr, geom.hh * dpr], r0: geom.r0 * dpr, off, gap: geom.gap * dpr, n: geom.n,
-    lod: state.lod, px: dpr, rot: s.rotation, cells: geom.cells, tiles: !!geom.tiles, tile: [(geom.tw || 0) / 2 * dpr, (geom.th || 0) / 2 * dpr], slide: shift, fine: fineFor(),
+    lod: state.lod, px: dpr, rot: s.rotation, cells: geom.cells, tiles: !!geom.tiles, tile: [(geom.tw || 0) / 2 * dpr, (geom.th || 0) / 2 * dpr], slide: shift, dim, fine: fineFor(),
+    area: [geom.ahw * dpr, geom.ahh * dpr], period: [(2 * geom.hw + geom.gap) * dpr, (2 * geom.hh + geom.gap) * dpr],
     hover: state.hover, cmy, br, con, rd, curved: uploadCurves(s),
     out: outputMode(), toP3: new Float32Array(scan.colour.to_p3.flat()), lumaS: scan.colour.luma_srgb, lumaP3: scan.colour.luma_p3, sat: s.saturation, exposure: scan.strip.exposure, black: info.black, white: info.white,
     pivot: info.pivot, range: scan.strip.range, purity: scan.strip.purity,
@@ -395,7 +404,7 @@ function buildControls() {
 // The keys, each an action the settings window lists and the person can move to another key or switch off.
 // The step keys: a short press sets the step; a key held down sets it only while it is held (for a look at a
 // finer or a coarser step, or a click or two with it) and the step from before comes back.
-const SLIDE = 320;  // ms a chosen tile takes to reach the middle
+const SLIDE = 420;  // ms a chosen tile takes to reach the middle
 const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 const HOLD = 350;  // ms: longer than this is holding
 let held = null;   // {step, before, at}
