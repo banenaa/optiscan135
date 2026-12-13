@@ -195,13 +195,49 @@ $("set-folder-default").onclick = () => chooseScans({ default: true });
 $("set-folder-show").onclick = () => fetch("/api/reveal", { method: "POST", body: "{}" });
 window.addEventListener("resize", () => { if (dialog.open) drawFolder(); });
 
-// What the items of the Mac app's Settings menu do (packaging/macos/optiscan_app.py).
+// About: the version, the look for a newer one on GitHub (app/support.py; at start unless switched off, and by the
+// button), a report of a problem and the project's pages. A newer version is said in the top bar, where a click
+// opens its page in the browser.
+const link = (which) => fetch("/api/link", { method: "POST", body: JSON.stringify({ which }) }).catch(() => {});
+let update = null;
+function drawUpdate() {
+  const u = update, line = $("set-version"), bar = $("update-note");
+  bar.hidden = !(u && u.newer);
+  if (u && u.newer) bar.textContent = `Version ${u.latest} is out`;
+  if (!u) line.textContent = "";
+  else if (u.newer) line.textContent = `Version ${u.current}. Version ${u.latest} is out: brew upgrade --cask optiscan-135, or the page of the release.`;
+  else if (u.error) line.textContent = `Version ${u.current}. The newest version could not be asked for (${u.error}).`;
+  else line.textContent = `Version ${u.current}, the newest.`;
+}
+async function checkUpdate(force) {
+  try { update = await fetch(`/api/update${force ? "?force=1" : ""}`).then((r) => r.json()); } catch { return; }
+  drawUpdate();
+}
+$("update-note").onclick = (e) => { e.preventDefault(); link("release"); };
+$("set-update-check").onclick = () => { $("set-version").textContent = "Asking GitHub…"; checkUpdate(true); };
+$("set-updates").onchange = () => setPref("updates", $("set-updates").checked);
+$("set-support").onclick = (e) => { e.preventDefault(); link("support"); };
+$("set-repo").onclick = (e) => { e.preventDefault(); link("repo"); };
+async function reportProblem() {
+  let out;
+  try { out = await fetch("/api/report", { method: "POST", body: "{}" }).then((r) => r.json()); } catch { alert("The editor did not answer"); return; }
+  if (out.error) { alert(out.error); return; }
+  await link("issue");
+  alert(`${out.name} is shown in the Finder (${out.path}).\nAttach it to the report that opened in the browser, and say what you did and what happened.`);
+}
+$("set-report").onclick = reportProblem;
+if (pref("updates", true) !== false) checkUpdate(false);
+
+// What the items of the Mac app's Settings and Help menus do (packaging/macos/optiscan_app.py).
 window.optiscanMenu = (what) => {
   if (["keys", "panels", "general"].includes(what)) { if (!dialog.open) openSettings(); showPage(what); }
   else if (what === "look-mac" || what === "look-contrast") setLook(what.slice(5));
   else if (what === "scans-choose") chooseScans({});
   else if (what === "scans-default") chooseScans({ default: true });
   else if (what === "scans-show") fetch("/api/reveal", { method: "POST", body: "{}" });
+  else if (what === "update-check") { if (!dialog.open) openSettings(); showPage("general"); $("set-update-check").click(); $("set-version").scrollIntoView(); }
+  else if (what === "report") reportProblem();
+  else if (what === "support" || what === "repo") link(what);
 };
 
 export function openSettings() {
@@ -214,6 +250,8 @@ export function openSettings() {
   $("set-look").value = document.documentElement.dataset.look;
   $("set-autoturn").checked = pref("autoturn", true) !== false;
   $("set-grain").checked = pref("grain", false) === true;
+  $("set-updates").checked = pref("updates", true) !== false;
+  if (update) drawUpdate(); else $("set-version").textContent = "";
   $("set-reset").textContent = "Reset all settings";
   dialog.showModal();
   drawFolder();

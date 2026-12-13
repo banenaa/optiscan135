@@ -275,6 +275,28 @@ class WordsTests(unittest.TestCase):
         self.assertIn("/api/scans/folder", js)
         self.assertIn("f.path === f.default", js)  # Default is disabled when the folder already is the default
 
+    def test_settings_about_is_in_general(self):
+        """The About controls (version, updates, report, Ko-fi and GitHub) are in the General page of Settings."""
+        for i in ("set-version", "set-updates", "set-update-check", "set-report", "set-support", "set-repo"):
+            self.assertTrue(need(self, i).inside(need(self, "set-general")), i)
+
+    def test_update_note_is_in_the_top_bar_and_hidden(self):
+        """A newer version is said by #update-note in the top bar, hidden until the check finds one."""
+        note = need(self, "update-note")
+        self.assertTrue(note.inside(need(self, "tabs")))
+        self.assertIn("hidden", note.attrs)
+
+    def test_update_check_follows_the_setting_and_links_go_through_the_server(self):
+        """settings.js asks /api/update only unless the setting is off; links open through /api/link, not from the page."""
+        js = (STATIC / "settings.js").read_text()
+        self.assertIn('if (pref("updates", true) !== false) checkUpdate(false);', js)
+        self.assertEqual(js.count("/api/update"), 1)
+        self.assertIn("/api/link", js)
+        self.assertNotIn("window.open", js)
+        for i in ("set-support", "set-repo", "update-note"):
+            self.assertNotIn("target", need(self, i).attrs, i)
+            self.assertNotIn("http", need(self, i).attrs.get("href") or "", i)
+
     def test_cut_loupe_keeps_clear_of_the_bar(self):
         """The loupe's place is the shared loupeSpot, which keeps it below the bar of buttons; the Cut table does not place it itself."""
         bar = (STATIC / "viewbar.js").read_text()

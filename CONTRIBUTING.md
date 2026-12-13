@@ -1,0 +1,40 @@
+# Helping with OptiScan
+
+## Saying that something went wrong
+
+In the application, **Help › Report a Problem…** writes a zip (the log, the version, the scanner's last state; no
+pictures, and paths are written from `~`), shows it in the Finder and opens the form for a new issue. Attach the
+zip, say what you did and what happened. Nothing is ever sent by the program itself.
+
+From a checkout the log is what the terminal shows; `optiscan status` prints the scanner's state and is always safe
+to run (it only reads).
+
+If the holder is stuck: switch the scanner off, wait 30 seconds, switch it on and press Eject (or `optiscan eject`).
+
+## Owning a 135i
+
+The driver cannot run the OpticFilm 135i yet because nobody who writes it has one. If you have a 135i and a Mac,
+`tools/collect135i/README.md` describes a kit that records how Plustek's program drives your scanner; that
+recording is what a 135i driver would be written from.
+
+## Changing the code
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[editor,picture]"
+.venv/bin/python -m unittest discover -s tests        # about six minutes; no scanner needed
+.venv/bin/python app/server.py --port 8137 --simulate <pass.raw> --scans <folder>   # the editor without a scanner
+```
+
+- The tests play recordings of the scanner (`captures/`) in place of the scanner. A change to what is sent to the
+  scanner needs a test against a recording, and says in `docs/protocol.md` what it is based on and whether it has
+  run on a real scanner.
+- Anything that moves the motor or writes registers is first read in Plustek's own driver, not carried over from
+  drivers of related chips. `docs/protocol.md` is the place to read before changing a sequence.
+- `tests/test_page.py` describes the layout of the editor's page; a change of the page changes its tests.
+- Code, comments and documents are in plain English. One pull request, one thing.
+
+## Releases
+
+`optiscan/__init__.py` holds the version and `CHANGELOG.md` a section for it. `packaging/macos/release.sh` builds
+the application, zips it and writes the Homebrew cask; it prints the commands that publish. The application asks
+GitHub for the newest release at start (unless switched off in the settings) and says when there is one.

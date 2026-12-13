@@ -1,0 +1,25 @@
+name: Idea or wish
+description: Something the app or the driver should do, or do differently
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like?
+      description: What you are trying to get done, and how it goes today.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters to you
+      description: The film, the amount of scanning, the other tools you use. It helps to decide what comes first.
+  - type: dropdown
+    id: scanner
+    attributes:
+      label: Your scanner
+      options:
+        - OpticFilm 135
+        - OpticFilm 135i
+        - Another one
+        - None yet

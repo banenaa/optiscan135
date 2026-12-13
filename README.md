@@ -1,244 +1,197 @@
 # NordicLab OptiScan 135
 
-NordicLab OptiScan 135: work towards an open macOS driver for the Plustek OpticFilm 135 film scanner
-(USB `07b3:1422`), written on macOS with Python, pyusb and libusb.
+An open-source driver and scanning program for the **Plustek OpticFilm 135** film scanner on macOS.
+It replaces Plustek's QuickScan Plus: it talks to the scanner itself, scans smarter than the stock
+software does, and takes a strip of film from the holder to finished pictures in one window.
 
-**State: experimental.** On one scanner, since 2026-12-07, these have run: start,
-holder load, calibration, a whole pass (six frames), frame-by-frame scans with
-`scan --after-pass` (no new load), `prescan` (300 dpi), `scan --dpi 7200`,
-`scan --sensor-speed 1`, extra passes merged with `tools/merge.py`, eject and
-quit, and the local editor (`app/`: connect, preview, scan frames, eject). Every step
-repeats what Plustek's own driver sends, transfer for transfer, and is tested
-against recordings of the vendor application; the exceptions are the step size
-of the motor, the white level of the calibration and the exposure of the pass
-(see "A session"). Not run on the scanner: `scan --dpi` 600 to 1800,
-`scan --strip`, the slide holder, and the OpticFilm 135i (`07b3:1436`, no
-access to one; `status` names the model and the rest refuses).
+[![Release](https://img.shields.io/github/v/release/sasha-nordiclab/optiscan135)](https://github.com/sasha-nordiclab/optiscan135/releases/latest)
+[![Tests](https://github.com/sasha-nordiclab/optiscan135/actions/workflows/tests.yml/badge.svg)](https://github.com/sasha-nordiclab/optiscan135/actions/workflows/tests.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+[![Support on Ko-fi](https://img.shields.io/badge/support-Ko--fi-ff5e5b)](https://ko-fi.com/nordiclab)
 
-This is not a finished scanning program. It runs the scanner's motor without
-the maker's software; a fault could leave the holder stuck or strain the
-transport. Use it at your own risk. The project is not affiliated with Plustek.
+<p align="center">
+  <img src="docs/images/frame-bakery.jpg" width="420" alt="A frame of Kodak Gold 200 scanned and developed with OptiScan">
+</p>
+<p align="center"><sub>Kodak Gold 200, scanned on an OpticFilm 135 at 3600 dpi and developed with OptiScan.</sub></p>
 
-## What it does
-
-- one scan mode: a pass over the whole holder at 3600 dpi, 48-bit colour,
-  about 7 minutes (3.5 with `--exposure 1`) plus 15 s for the holder to come
-  back. The sensor has two rows of 3600 pixels per inch, half a pixel apart
-  across and two lines apart along. The normal scan reads both (sensor speed
-  1, 10368 pixels a line, which Plustek's program never does) and averages
-  each pair into one pixel, so a line has 5184 pixels with less noise;
-  `optiscan/picture/wide.py` does the flat field and the alignment in
-  software, and `sensor.raw` is deleted afterwards. `scan --ultra-resolution`
-  keeps both rows (lines of 10368 pixels). Plustek's one row (sensor speed 2,
-  `--sensor-speed 2`) is used by itself only where speed 1 cannot run:
-  `prescan` and the 300 dpi preview, `--dpi` below 3600, `--vendor-levels`,
-  `--open-light` (they need the chip's shading table and levels) and a whole
-  pass with `--after-pass`; a line says so when that happens. Run on the
-  scanner at speed 1: a whole pass and a scan frame by frame with a return
-  after every frame (2026-12-08, six frames); in the editor (2026-12-11) a
-  chain of averaged frames in one run at exposure 1, a frame in ultra
-  resolution and a cancel mid-pass. Not run:
-  `--per-channel` and `--ultra` at speed 1 (they now run there too, averaged).
-  The editor has one Resolution choice: Ultra 7200 dpi (both rows kept,
-  7200 along, the whole strip and frame by frame with OptiScan as at 3600:
-  both run on the scanner 2026-12-11), 3600 dpi (the
-  normal scan) and 1800 dpi, the normal scan with its pairs of lines averaged
-  too (`wide.halve`), a smaller file of the same pass time and no more light
-  than 3600 made smaller (on the scanner 2026-12-11). An ultra pass at 3600
-  along is exported at 3600 like the normal one, which is why ultra goes with
-  7200
-- `scan --dpi 300|600|900|1200|1800`: a faster pass with fewer lines (17 s at
-  300 dpi and `--exposure 1`), for a quick look at a strip. Written from the
-  arithmetic of Plustek's driver; 300 dpi has run, 600 to 1800 have not
-- `pass.raw` (1.1 GB, the data as the scanner sends it) and six 16-bit TIFF
-  files, one per window of the holder, about 5100 x 3490 pixels each
-- the pictures hold the raw linear values: no tone curve, no colour
-  management, and a negative stays a negative; `tools/positive.py` makes
-  positives of a stored pass (a first version, tried on one strip)
-
-Not done: a SANE or ICA backend; the 135i; the slide holder (untested).
-
-## Requirements
-
-- macOS (written and tested there; nothing else was tried)
-- Python 3.11 or newer; the driver itself needs only pyusb and libusb
-- Plustek's QuickScan Plus must not be running; it does not have to be
-  installed
+> **Community funded.** OptiScan is free and open source. It is made by NordicLab and paid for by the
+> people who use it: there is no company behind it and nothing is sold. If it is useful to you,
+> [support it on Ko-fi](https://ko-fi.com/nordiclab). That is what pays for the film, the lab scans it is
+> compared with and the time.
 
 ## Install
 
-From a checkout (libusb from Homebrew: `brew install libusb`):
+With [Homebrew](https://brew.sh):
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -e .
-# extras: .[picture] (numpy), .[editor] (numpy, Pillow, scipy for app/ and tools/),
-# .[bundled-libusb] (a libusb inside Python, instead of Homebrew's)
+brew install --cask sasha-nordiclab/optiscan/optiscan-135
 ```
 
-No release is tagged yet, so `packaging/homebrew/optiscan.rb` is a draft with placeholder
-checksums and cannot be used for a release. Until then install from a checkout
-(above); once a tag and a tap exist, `brew install --HEAD` or a normal install will work.
-
-## A session
-
-After installation (`pip install .`, or the Homebrew formula in `packaging/homebrew`) the command is `optiscan`, for example `optiscan status`; the examples below run from a checkout.
-
-The commands must follow each other in this order. Each one first reads the
-scanner's state and sends nothing if it is not the state the step was tested
-from.
+Or download `OptiScan-135-…-arm64.zip` from the
+[latest release](https://github.com/sasha-nordiclab/optiscan135/releases/latest), unzip it and move
+**OptiScan 135** to Applications. The application is not signed with an Apple Developer ID, so a copy
+downloaded by hand has to be let through once:
 
 ```bash
-.venv/bin/python -m optiscan status   # read-only, any time
-.venv/bin/python -m optiscan start    # scanner just switched on; brings the holder to the slot if one is in
-.venv/bin/python -m optiscan load     # waits for the holder to be pushed in, then draws it in
-.venv/bin/python -m optiscan scan     # calibration, pass, holder back; writes local/scans/<time>/; then the holder comes out and the scanner goes to standby
+xattr -dr com.apple.quarantine "/Applications/OptiScan 135.app"
 ```
 
-`scan` makes its passes, and every fast holder move (`start`, `load`, `quit`,
-the moves to a frame and the chip's return after a pass), in eighth steps
-instead of the vendor's half steps: the motor is quieter. Plustek's driver
-does not do this. Run on the scanner: a whole pass (with half-step moves),
-and the moves and the passes frame by frame (`scan --plan`), all gave the same
-frames at the same places; a whole pass with the return in eighth steps, the
-passes backwards and the load with the lamp on have not been run this way. `scan --half-steps` makes the pass as the vendor does,
-`scan --quarter-steps` is the default of before, and the global
-`--half-step-moves` (before the command, e.g. `python -m optiscan
---half-step-moves load`) makes the moves as the vendor does. Steps finer than
-an eighth do not work on this scanner, and the motor current registers make no
-audible difference.
+It needs a Mac with Apple silicon and macOS 14 or newer. Plustek's software does not have to be
+installed; if it is, quit QuickScan Plus before you connect, because only one program can talk to the
+scanner.
 
-`scan` also keeps the white lines of its calibration below full scale, so that
-the scanner evens out the light across the film (Plustek's levels leave a fall
-of 4 to 7 % towards the edges, and the balance of the channels differs by a few
-per cent from scan to scan). Plustek's driver does not do this. Run twice on
-one strip, once each way round: the two scans agree within 1 % from edge to
-edge and in all three channels. It also leaves out the black level Plustek's driver
-adds after its dark lines (about 1100 counts in the pictures, uneven across
-the film); that part has not been run yet. `scan --vendor-levels` calibrates
-as the vendor does.
+To update: `brew upgrade --cask optiscan-135`. The program looks for a newer release on GitHub when it
+starts and says so in its top bar (this can be switched off in Settings › General; nothing about you or
+your scans is sent).
 
-`scan` gives every line of the pass twice the exposure of Plustek's pass, with
-the arithmetic of Plustek's driver for its multi-exposure mode: 13 to 18 % less
-noise in the dense parts of a negative (no change in the thin parts, where the
-grain of the film is what shows), and a pass of 7 minutes. This is for
-negatives: film that lets through more than about half of the open light is
-cut off. `scan --exposure 1` makes the pass in 3.5 minutes with the vendor's
-exposure; 3 and 4 have not been run.
+## How a strip is scanned
 
-`scan --open-light` is for a pass over an empty holder: open light is brought
-to three quarters of full scale instead of above it (Plustek's levels cut it
-off), which shows the light and every pixel of the sensor as they are. Run
-once.
+<img src="docs/images/app-scan.jpg" align="right" width="230" alt="The Scan panel: connect, settings, preview, scan quality and the list of frames">
 
-`prescan` is a quick look before the pass that counts: a pass at 300 dpi and
-Plustek's exposure (17 s and the way back), the holder left inside, and then
-for every frame the thinnest and the densest place and the longest exposure
-the film can take before its thinnest place runs out of the converter's range
-(`optiscan/meter.py`; `meter <pass.raw>` does the same for a stored pass). The
-exposure is the one thing a pass can be given: there is one lamp and one line
-period for the three colours, and the gains of the front end do not change the
-noise. It also writes `preview.png`, the frames turned positive roughly, to
-look at. `scan --after-pass --exposure N` is then the pass itself, started from
-the state the prescan leaves; `scan --after-pass --plan <prescan directory>`
-scans frame by frame instead, each frame with the exposure of the plan
-(`--exposures 3,3,6,3,3,8` to give them by hand): one calibration, then for
-every frame a fast move to it, a pass over it alone and the return of the
-holder (`optiscan/framescan.py`; not a sequence of Plustek's). On the one strip
-measured so far the exposure that cuts nothing off is the same for every
-frame, because the deep shadows of every picture are clear film. `prescan`, `scan --after-pass` and the frame-by-frame scan have run on the scanner.
+**1. A preview in 24 seconds.** The holder is drawn in and the whole strip is read at 300 dpi. The
+program finds the frames and works out an exposure for each of them.
 
-Two trials beyond what Plustek's program does, written from its driver
-and its config (`scan --dpi 7200` and `calibrate --sensor-speed 1` have run; the
-latter is only a calibration, no scan has followed it):
+![The preview of a strip of six frames](docs/images/strip.jpg)
 
-- `scan --dpi 7200`: twice the lines along the holder (the holder moves half a
-  line of the sensor per line, with the motor table of the pass with twice the
-  exposure). The pictures average two lines; `pass.raw` is 2.25 GB.
-- `calibrate --sensor-speed 1`: the calibration with the register set the
-  config holds for a sensor read at 7200 per inch across, which no mode of this
-  model uses. Nothing moves; it stores one white line of 10368 pixels, and
-  `python3 tools/sensorline.py <white-line.bin>` says whether the sensor gave
-  10368 different pixels. Whether this scanner's sensor can is not known.
-- `calibrate --channel-exposure 100,50,100`: one more white line with the
-  chip's exposure per colour switched on (per cent for red, green, blue), to
-  see whether the sensor has a shutter per colour. Nothing moves. If it has,
-  the three colours of a negative can each be given the light they can take
-  (`meter` and `prescan` print the per cent); the vendor leaves this off.
+**2. Frame by frame.** All six frames or only the ones you tick, each with its own exposure. Not happy
+with one? Scan just that frame again: about two minutes instead of the whole strip.
 
-`scan` ends with the `quit` step when the scan went well. `scan --keep` leaves
-the holder inside; `quit` then brings it out.
+**3. The holder moves back and forth.** Plustek's driver runs the whole strip one way and drives home.
+OptiScan scans from wherever the holder stands, forward or backward, with no empty trips.
 
-Or all of it in one go, with the scanner just switched on:
+**4. More light where the film is dense.** With OptiScan ticked, a frame gets three passes (forward,
+back and forward again), each with a longer exposure, and they are joined into one frame with less
+noise.
+
+<br clear="right">
+
+## What the driver does that the stock one does not
+
+- **Both rows of the sensor.** The scanner's sensor has two rows of pixels, half a pixel apart.
+  Plustek's driver reads one. OptiScan reads both: twice the light for every pixel at 3600 dpi, or
+  10368 pixels across the film in the Ultra 7200 mode.
+- **Longer exposures.** A line can be exposed up to eight times longer than the stock driver does.
+  Noise in this scanner is cured by light and by nothing else, so this is where the cleaner shadows
+  come from.
+- **A calibration that does not clip.** The white level is set below the top of the scale. In the stock
+  program's file of the same film 4.7 % of the red pixels were cut off at the maximum; here none are.
+- **A quieter, steadier transport.** The motor runs in eighth steps instead of half steps. Lines waver
+  0.2 pixels along the holder instead of 1.1.
+- **Each colour on its own.** Red, green and blue can each get their own exposure, to pull more out of
+  the dense parts of a negative.
+
+These numbers are from one scanner and one strip of film; the measurements and how they were made are
+in [docs/protocol.md](docs/protocol.md).
+
+## From the negative to the picture
+
+<p align="center">
+  <img src="docs/images/app-edit.jpg" width="760" alt="The Edit window: the frame in the middle and six colour variants around it">
+</p>
+
+After the scan the program has four more windows:
+
+- **Cut**: where the frames lie on the strip and which way up they are.
+- **Edit**: colour the darkroom way. Your frame is in the middle with six colour steps around it; pick
+  the one that looks right, and again, until it is. Then tone and detail. The colour of a negative
+  starts from the film's own grey, measured over the whole strip.
+- **Dust**: mark dust and scratches with a brush and have them repaired.
+- **Export**: 16-bit TIFF, DNG (the scanner's own samples with your settings inside) or JPEG.
+
+Colour negative, black and white and slide film.
+
+## The same negative, five ways
+
+One frame of Kodak Gold 200. OptiScan's version has a small colour correction made in the editor; the
+others are as they came.
+
+| OptiScan 135 | Camera + macro lens | Frontier SP500 | Noritsu HS-1800 | QuickScan Plus + Negative Lab Pro |
+|:---:|:---:|:---:|:---:|:---:|
+| ![OptiScan](docs/images/compare-optiscan.jpg) | ![Camera scan](docs/images/compare-camera.jpg) | ![Frontier SP500](docs/images/compare-frontier.jpg) | ![Noritsu HS-1800](docs/images/compare-noritsu.jpg) | ![QuickScan Plus with Negative Lab Pro](docs/images/compare-quickscan-nlp.jpg) |
+
+The same frame at 100 %, 3600 dpi:
+
+<p align="center">
+  <img src="docs/images/crop-100.jpg" width="540" alt="A crop of the frame at 100 %">
+</p>
+
+What it does not do: the lens of this scanner resolves about 4500 dpi, so 7200 gives less noise, not
+more detail, and a Frontier still holds finer detail. Colour noise is higher than in the lab scans.
+
+## How long it takes
+
+| | |
+|---|---|
+| Connect | 4 s |
+| Preview of the strip | 24 s |
+| One frame at 3600 dpi, stock exposure | 31 s |
+| One frame at 3600 dpi, exposure 4.5 | 2 min 20 s |
+| Six frames at 3600 dpi in one go | 9 to 10 min |
+| One frame at 3600 dpi with OptiScan (three passes) | 12 min 34 s |
+| One frame at Ultra 7200 with OptiScan | 25 min |
+
+At the stock exposure the driver is as fast as Plustek's program; every step of exposure adds about
+half a minute to a frame.
+
+## State of the project
+
+This is young software that runs a scanner's motor without the maker's program. It has been used on
+one scanner, the author's. A fault could leave the holder stuck or strain the transport: **use it at
+your own risk.** The project is not affiliated with Plustek.
+
+- Works: the OpticFilm 135 (USB `07b3:1422`) with the film strip holder.
+- Not tested: the slide holder.
+- Not yet: the **OpticFilm 135i** (`07b3:1436`). The program recognises it and refuses, because nobody
+  who writes it has one. **If you own a 135i and a Mac you can make it possible:**
+  [tools/collect135i](tools/collect135i/README.md) is a kit that records how Plustek's program drives
+  your scanner.
+- macOS only so far. The driver is Python on libusb and is not tied to one system, but nothing else
+  has been tried.
+
+If the holder ever gets stuck: switch the scanner off, wait 30 seconds, switch it on and press Eject.
+
+## When something goes wrong
+
+**Help › Report a Problem…** in the application writes a zip with the program's log, its version and
+the scanner's last state (no pictures; paths are written from `~`), shows it in the Finder and opens
+the form for a [new issue](https://github.com/sasha-nordiclab/optiscan135/issues/new/choose). Attach
+the zip and say what you did and what happened. The program never sends anything by itself.
+
+Wishes and ideas go to the [issues](https://github.com/sasha-nordiclab/optiscan135/issues) too.
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
+## Support the project
+
+OptiScan is open source under the MIT licence: the driver, the editor and the notes on how the scanner
+talks over USB. It exists because the NordicLab community pays for it, and it needs that support to go
+on: a 135i to write a driver for, other scanners, Windows and Linux.
+
+- **[Ko-fi: ko-fi.com/nordiclab](https://ko-fi.com/nordiclab)**
+- [YouTube: @nordiclab](https://www.youtube.com/@nordiclab)
+- [Instagram: @sasha_nordiclab](https://www.instagram.com/sasha_nordiclab/)
+- [nordiclab.org](https://nordiclab.org)
+
+Telling other people with this scanner about it helps as much.
+
+## For developers
+
+- [docs/driver.md](docs/driver.md): the `optiscan` command (`status`, `start`, `load`, `scan`, …), a
+  session from a checkout, and what is in which file.
+- [docs/protocol.md](docs/protocol.md): what is known about the scanner's protocol, with the source of
+  every fact: Plustek's driver read in Ghidra, recordings of its USB traffic, and trials on the
+  scanner.
+- [docs/editor.md](docs/editor.md): what the parts of the editor do.
+- [docs/plan.md](docs/plan.md): what comes next.
+- [CONTRIBUTING.md](CONTRIBUTING.md): running the tests and the editor without a scanner, and the
+  rules for anything that moves the motor.
 
 ```bash
-.venv/bin/python -m optiscan session  # start, load (push the holder in when asked), scan, quit
+git clone https://github.com/sasha-nordiclab/optiscan135 && cd optiscan135
+python3 -m venv .venv && .venv/bin/pip install -e ".[editor,picture]"
+brew install libusb
+.venv/bin/python -m optiscan status          # read-only, safe at any time
+.venv/bin/python -m unittest discover -s tests
 ```
-
-Switch the scanner off and on before the next `start`: the start-up registers
-sent to a scanner that is already initialised can run the motor on their own
-(Plustek's application has the same fault).
-
-Other commands:
-
-```bash
-.venv/bin/python -m optiscan init       # start-up registers only, no motion
-.venv/bin/python -m optiscan calibrate  # after load: front-end calibration only, nothing moves; no scan can follow it
-.venv/bin/python -m optiscan frames local/scans/<time>/pass.raw   # cut a stored pass again, no scanner
-.venv/bin/python -m optiscan meter local/scans/<time>/pass.raw    # frames of a stored pass and the exposure they can take, no scanner
-.venv/bin/python -m unittest discover -s tests   # needs the editor extra: pip install -e '.[editor]'
-```
-
-If a command stops with a message, read it, look at the scanner, and switch the
-scanner off and on before trying again.
-
-## Contents
-
-- `optiscan/usbio.py`: USB transport and the motion guard
-- `optiscan/init.py`, `optiscan/tables.py`: start-up sequence and register tables
-- `optiscan/sequence.py`: what the sequences share: replies checked against the
-  recordings, motor start with limits, motor stop
-- `optiscan/start.py`, `optiscan/motor_tables.py`: the vendor's cold start with its
-  start-up move
-- `optiscan/load.py`: the vendor's holder load
-- `optiscan/afe.py`: gain and offset codes of the analog front end from measured
-  levels
-- `optiscan/shading.py`: shading tables from the dark and white lines
-- `optiscan/session.py`: every transfer of a vendor scan session after the holder
-  load, checked against two traces
-- `optiscan/calibrate.py`, `optiscan/scan.py`: that session as sequences that read the
-  scanner's answers: calibration, shading, pass, return of the holder
-- `optiscan/quit.py`: what the vendor does on quit after a scan (one holder move,
-  standby)
-- `optiscan/meter.py`: the frames of a prescan measured, and the exposure the
-  film can take
-- `optiscan/preview.py`: a small positive picture of a prescan
-- `optiscan/framescan.py`: a scan frame by frame, each frame with its own
-  exposure
-- `optiscan/frames.py`, `optiscan/tiff.py`: the windows of the holder cut out of a
-  pass and written as 16-bit TIFF
-- `optiscan/dng.py`: a frame as a DNG, the scanner's samples with the editor's settings inside
-- `optiscan/picture/infrared.py`, `tools/irdust.py`: a mask of dust from an infrared pass (for the 135i; made-up
-  data only so far)
-- `optiscan/__main__.py`: the commands
-- `tests/`: every sequence compared with the vendor traces (`trace_io.py` plays a
-  recording back in place of the scanner); guard tests
-- `tools/vendor_config.py`: decodes the vendor's per-model config file
-- `tools/regdump.py`: compares register dumps written by the vendor driver
-- `tools/usbtrace/`: records the USB traffic of Plustek's own application on macOS
-- `tools/ghidra/DecompileByName.java`: Ghidra script that writes chosen functions
-  of the vendor driver out as C (run with `analyzeHeadless`)
-- `tools/tracelog.py`: prints such a recording as scanner operations
-- `tools/scandata.py`: turns the image data of a recording into a picture
-  (needs numpy and Pillow)
-- `tools/positive.py`: turns the stored pass of a colour negative into
-  positive pictures: orange mask out, colours balanced, brightness set, 16-bit
-  sRGB TIFF and a small preview (needs numpy and Pillow)
-- `captures/`: register dumps and USB traces of the vendor application (start with
-  and without a holder, two scans, a restart after the holder was pulled out)
-- `docs/protocol.md`: what is known about the protocol, with the source of each fact
-- `docs/editor.md`: what the parts of the editor do that the page does not say (the live strip, frames put
-  upright, export with OptiSave and DNG)
-- `docs/plan.md`: what comes next: trials on the scanner, the edits, dust removal, getting ready for publication
 
 ## Related work
 
@@ -249,5 +202,5 @@ scanner off and on before trying again.
 
 ## Licence
 
-MIT, see `LICENSE`. The recordings in `captures/` are logs of what Plustek's
+MIT, see [LICENSE](LICENSE). The recordings in `captures/` are logs of what Plustek's
 application sent to the author's scanner.

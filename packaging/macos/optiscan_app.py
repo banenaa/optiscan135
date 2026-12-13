@@ -32,6 +32,7 @@ from webview.menu import Menu, MenuAction, MenuSeparator  # noqa: E402
 
 import scanner  # noqa: E402  (app/scanner.py)
 import server  # noqa: E402  (app/server.py)
+import support  # noqa: E402  (app/support.py)
 from optiscan import moves, usbio  # noqa: E402
 
 NAME = "OptiScan 135"
@@ -159,12 +160,8 @@ def on_closing() -> bool:
     return False
 
 
-def menu() -> list:
-    """The Settings menu of the menu bar: each item asks the page (settings.js, window.optiscanMenu) to do it, so the
-    page and the menu do the same thing. Menu actions run on a thread of their own, so evaluate_js may wait."""
-    items = [("Settings…", "general"), None,  # one window holds the keys, the panels and the rest
-             ("Look: Mac", "look-mac"), ("Look: High Contrast", "look-contrast"), None,
-             ("Choose Scans Folder…", "scans-choose"), ("Show Scans Folder in Finder", "scans-show")]
+def menu_items(items: list) -> list:
+    """Menu actions of (title, what the page is asked for); None is a separator."""
     actions = []
     for item in items:
         if item is None:
@@ -177,7 +174,17 @@ def menu() -> list:
                 webview.windows[0].evaluate_js(f"window.optiscanMenu && window.optiscanMenu({json.dumps(what)})")
         run.__name__ = "menu_" + what.replace("-", "_")
         actions.append(MenuAction(title, run))
-    return [Menu("Settings", actions)]
+    return actions
+
+
+def menu() -> list:
+    """The menus of the menu bar: each item asks the page (settings.js, window.optiscanMenu) to do it, so the page and
+    the menu do the same thing. Menu actions run on a thread of their own, so evaluate_js may wait."""
+    return [Menu("Settings", menu_items([("Settings…", "general"), None,  # one window holds the keys, the panels and the rest
+                                         ("Look: Mac", "look-mac"), ("Look: High Contrast", "look-contrast"), None,
+                                         ("Choose Scans Folder…", "scans-choose"), ("Show Scans Folder in Finder", "scans-show")])),
+            Menu("Help", menu_items([("Check for Updates…", "update-check"), ("Report a Problem…", "report"), None,
+                                     ("OptiScan on GitHub", "repo"), ("Support OptiScan on Ko-fi", "support")]))]
 
 
 def no_toolbar_items() -> None:
@@ -235,6 +242,7 @@ MIN_SIZE = (1100, 680)
 
 
 def main() -> int:
+    support.start_log()  # ~/Library/Logs/OptiScan 135/optiscan.log: the app has no terminal, and a report is made of it
     httpd, url = serve()
     width, height = window_size()
     x, y = window_place()

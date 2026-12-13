@@ -43,6 +43,7 @@ from optiscan.picture import chain, colour, crop, defects, detail, develop, fill
 import dust  # noqa: E402  (app/dust.py)
 import orient  # noqa: E402  (app/orient.py)
 import scanner  # noqa: E402  (app/scanner.py)
+import support  # noqa: E402  (app/support.py)
 
 STATIC = Path(__file__).resolve().parent / "static"
 STRIP_PIXELS = 43  # every 43rd pixel of the sensor: 120 wide
@@ -1489,6 +1490,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.scans_folder(self.body())
         if parts[1:] == ["reveal"] and method == "POST":
             return self.reveal(self.body())
+        if parts[1:] == ["update"] and method == "GET":  # the newest release on GitHub against this program (support.py)
+            return self.json(support.check_update(force=query.get("force") == "1"))
+        if parts[1:] == ["link"] and method == "POST":  # one of the project's own pages in the person's browser
+            return self.json({"ok": True}) if support.open_link(str(self.body().get("which"))) else self.json({"error": "no such link"}, 400)
+        if parts[1:] == ["report"] and method == "POST":  # a zip for an issue, shown in the Finder; nothing is sent
+            path = support.report(Handler.station.snapshot())
+            support.reveal(path)
+            return self.json({"path": folder_text(path), "name": path.name})
         if parts[1:] == ["calibration"] and method == "GET":
             return self.json(self.calibration())
         if parts[1:] == ["calibration", "from-scan"] and method == "POST":
@@ -1952,6 +1961,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply_error(str(e), 413)
         except (KeyError, ValueError, TypeError, IndexError, AttributeError) as e:  # what the request carried was not usable
             self.reply_error(str(e) or type(e).__name__, 400)
+        except (BrokenPipeError, ConnectionResetError):  # the page went away before the answer (a reload): nothing to say, nobody to say it to
+            pass
         except OSError as e:  # a folder that cannot be written or read: said, not a connection dropped
             self.reply_error(f"{e.strerror or type(e).__name__}: {e.filename or e}", 500)
         except Exception as e:  # a fault of the server: answered and written to stderr, not a dropped connection
@@ -1959,6 +1970,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply_error(f"{type(e).__name__}: {e}", 500)
 
     def reply_error(self, message: str, status: int):
+        # into the log (support.start_log): what was asked and why it was refused or failed
+        print(f"{time.strftime('%H:%M:%S')} {self.command} {self.path.split('?')[0]} -> {status} {message}", file=sys.stderr, flush=True)
         try:
             self.json({"error": message}, status)
         except OSError:
