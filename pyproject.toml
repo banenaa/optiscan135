@@ -37,6 +37,8 @@ packaging = ["numpy", "Pillow", "pyinstaller", "pywebview"]
 Homepage = "https://github.com/sasha-nordiclab/optiscan135"
 Source = "https://github.com/sasha-nordiclab/optiscan135"
 Issues = "https://github.com/sasha-nordiclab/optiscan135/issues"
+Changelog = "https://github.com/sasha-nordiclab/optiscan135/blob/main/CHANGELOG.md"
+Funding = "https://ko-fi.com/nordiclab"
 
 [project.scripts]
 optiscan = "optiscan.__main__:main"

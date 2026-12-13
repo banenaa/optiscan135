@@ -17,6 +17,7 @@ The first release of the Mac application.
   Dust (marked by hand, repaired), Export (TIFF, DNG, JPEG).
 - Colour negative, black and white and slide film.
 - Help › Check for Updates and Help › Report a Problem; a log in `~/Library/Logs/OptiScan 135`.
+- Help › Open Source Licences: the licences of everything the application carries (THIRD_PARTY_NOTICES.md).
 - Install with Homebrew: `brew install --cask sasha-nordiclab/optiscan/optiscan-135`.
 
 Known limits: the OpticFilm 135 only (the 135i is recognised and refused), Apple silicon, macOS 14 or newer; the

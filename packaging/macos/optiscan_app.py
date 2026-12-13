@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 from http.server import ThreadingHTTPServer
@@ -183,8 +184,18 @@ def menu() -> list:
     return [Menu("Settings", menu_items([("Settings…", "general"), None,  # one window holds the keys, the panels and the rest
                                          ("Look: Mac", "look-mac"), ("Look: High Contrast", "look-contrast"), None,
                                          ("Choose Scans Folder…", "scans-choose"), ("Show Scans Folder in Finder", "scans-show")])),
-            Menu("Help", menu_items([("Check for Updates…", "update-check"), ("Report a Problem…", "report"), None,
-                                     ("OptiScan on GitHub", "repo"), ("Support OptiScan on Ko-fi", "support")]))]
+            Menu("Help", [*menu_items([("Check for Updates…", "update-check"), ("Report a Problem…", "report"), None,
+                                       ("OptiScan on GitHub", "repo"), ("Support OptiScan on Ko-fi", "support")]),
+                          MenuSeparator(), MenuAction("Open Source Licences", licences)])]
+
+
+def licences() -> None:
+    """The licences of OptiScan and of what the application carries (packaging/macos/notices.py), in TextEdit."""
+    notices = BUNDLE / "THIRD-PARTY-NOTICES.txt"
+    if notices.is_file():
+        subprocess.run(["open", "-e", str(notices)], check=False)
+    else:  # run from a checkout: the licence of the project
+        subprocess.run(["open", "-e", str(BUNDLE / "LICENSE")], check=False)
 
 
 def no_toolbar_items() -> None:

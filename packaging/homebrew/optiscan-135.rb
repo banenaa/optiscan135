@@ -1,11 +1,11 @@
 # The cask of the Mac application, for the tap sasha-nordiclab/homebrew-optiscan (goes to Casks/optiscan-135.rb):
 #   brew install --cask sasha-nordiclab/optiscan/optiscan-135
-# packaging/macos/release.sh writes a copy with the version and the checksum of the zip it made.
+# packaging/macos/release.sh writes a copy with the version and the checksum of the disk image it made.
 cask "optiscan-135" do
   version "0.1.0"
-  sha256 "REPLACE_WITH_SHA256_OF_THE_ZIP"
+  sha256 "REPLACE_WITH_SHA256_OF_THE_DMG"
 
-  url "https://github.com/sasha-nordiclab/optiscan135/releases/download/v#{version}/OptiScan-135-#{version}-arm64.zip"
+  url "https://github.com/sasha-nordiclab/optiscan135/releases/download/v#{version}/OptiScan-135-#{version}-arm64.dmg"
   name "NordicLab OptiScan 135"
   desc "Open driver and film editor for the Plustek OpticFilm 135 scanner"
   homepage "https://github.com/sasha-nordiclab/optiscan135"

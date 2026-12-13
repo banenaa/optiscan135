@@ -27,9 +27,9 @@ With [Homebrew](https://brew.sh):
 brew install --cask sasha-nordiclab/optiscan/optiscan-135
 ```
 
-Or download `OptiScan-135-…-arm64.zip` from the
-[latest release](https://github.com/sasha-nordiclab/optiscan135/releases/latest), unzip it and move
-**OptiScan 135** to Applications. The application is not signed with an Apple Developer ID, so a copy
+Or download `OptiScan-135-…-arm64.dmg` from the
+[latest release](https://github.com/sasha-nordiclab/optiscan135/releases/latest), open it and drag
+**OptiScan 135** onto Applications. The application is not signed with an Apple Developer ID, so a copy
 downloaded by hand has to be let through once:
 
 ```bash
@@ -202,5 +202,12 @@ brew install libusb
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The recordings in `captures/` are logs of what Plustek's
-application sent to the author's scanner.
+OptiScan is under the MIT licence, see [LICENSE](LICENSE). The application also carries Python, libusb, NumPy,
+Pillow, ONNX Runtime, pywebview, PyObjC and two models (LaMa for the dust repair, an orientation model to turn frames
+upright), each under its own licence: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the full texts in the
+application under Help › Open Source Licences.
+
+Plustek and OpticFilm are trademarks of Plustek Inc.; Frontier, Noritsu, Kodak and Negative Lab Pro belong to their
+owners. They are named only to say what this works with and what it is compared with; OptiScan is not affiliated with
+any of them. The recordings in `captures/` are logs of what Plustek's application sent to the author's scanner; no
+part of Plustek's software is in this repository.
