@@ -250,13 +250,10 @@ class Served(Base):
         self.assertEqual(server.folder_text(Path.home() / "Pictures" / "OptiScan"), "~/Pictures/OptiScan")
         self.assertEqual(server.folder_text(Path("/somewhere/else")), "/somewhere/else")
 
-    def test_reveal_runs_open_with_a_list_and_only_on_a_mac(self):
-        with mock.patch.object(server.sys, "platform", "darwin"), mock.patch.object(server.subprocess, "run") as run:
+    def test_reveal_shows_the_scans_folder_in_the_file_manager(self):
+        with mock.patch.object(server.desktop, "show_folder") as show:
             self.assertEqual(self.call("/api/reveal", {})[0], 200)
-            run.assert_called_once_with(["open", str(self.scans)], check=False)
-        with mock.patch.object(server.sys, "platform", "linux"), mock.patch.object(server.subprocess, "run") as run:
-            self.assertEqual(self.call("/api/reveal", {})[0], 501)
-            run.assert_not_called()
+            show.assert_called_once_with(self.scans)
 
 
 class Used(Base):

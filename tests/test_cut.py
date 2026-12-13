@@ -211,14 +211,12 @@ class Served(unittest.TestCase):
         (empty / "strip.tif").write_bytes(b"")
         self.assertIn("strip.tif", self.j("/api/open-folder", {"path": str(empty)})[1]["error"])
 
-    def test_the_dialog_is_macos_only_and_a_cancel_is_quiet(self):
-        with mock.patch.object(server.sys, "platform", "linux"):
+    def test_the_dialog_and_a_cancel_is_quiet(self):
+        with mock.patch.object(server.desktop, "choose_folder", side_effect=server.desktop.NoDialog("no dialog")):
             self.assertEqual(self.j("/api/open-folder", {})[0], 501)
-        with mock.patch.object(server.sys, "platform", "darwin"), mock.patch.object(server.subprocess, "run") as run:
-            run.return_value = mock.Mock(returncode=1, stdout="")
+        with mock.patch.object(server.desktop, "choose_folder", return_value=None):
             self.assertEqual(self.j("/api/open-folder", {}), (200, {"cancelled": True}))
-            self.assertEqual(run.call_args[0][0][:2], ["osascript", "-e"])
-            run.return_value = mock.Mock(returncode=0, stdout=str(self.folder) + "/\n")
+        with mock.patch.object(server.desktop, "choose_folder", return_value=self.folder):
             self.assertEqual(self.j("/api/open-folder", {})[1]["name"], "my scan")
 
     def test_export_into_a_folder_the_person_chose(self):
@@ -270,20 +268,18 @@ class Served(unittest.TestCase):
         self.assertEqual(self.j("/api/export"), (200, {"running": False}))
 
     def test_the_export_folder_dialog_and_show(self):
-        with mock.patch.object(server.sys, "platform", "linux"):
+        with mock.patch.object(server.desktop, "choose_folder", side_effect=server.desktop.NoDialog("no dialog")):
             self.assertEqual(self.j("/api/export-folder", {})[0], 501)
-        with mock.patch.object(server.sys, "platform", "darwin"), mock.patch.object(server.subprocess, "run") as run:
-            run.return_value = mock.Mock(returncode=1, stdout="")
+        with mock.patch.object(server.desktop, "choose_folder", return_value=None):
             self.assertEqual(self.j("/api/export-folder", {}), (200, {"cancelled": True}))
-            self.assertEqual(run.call_args[0][0][:2], ["osascript", "-e"])
-            run.return_value = mock.Mock(returncode=0, stdout=str(self.folder) + "/\n")
+        with mock.patch.object(server.desktop, "choose_folder", return_value=self.folder):
             self.assertEqual(self.j("/api/export-folder", {})[1]["path"], str(self.folder))
-            run.reset_mock()
+        with mock.patch.object(server.desktop, "show_folder") as show:
             self.assertEqual(self.j("/api/reveal", {"path": str(self.dir / "gone")})[0], 404)
             self.assertEqual(self.j("/api/reveal", {"path": "relative"})[0], 404)
-            run.assert_not_called()
+            show.assert_not_called()
             self.assertEqual(self.j("/api/reveal", {"path": str(self.folder)})[0], 200)
-            self.assertEqual(run.call_args[0][0], ["open", str(self.folder)])
+            show.assert_called_once_with(self.folder)
 
     def test_the_scans_folder_chosen_in_the_settings(self):
         settings, default = self.dir / "support" / "settings.json", self.dir / "default"
@@ -306,8 +302,7 @@ class Served(unittest.TestCase):
         self.assertEqual(json.loads((self.scans / server.PREFS_FILE).read_text()), {"step": 5})
         self.assertEqual(self.j("/api/scans/folder", {"default": True})[1]["full"], str(default.resolve()))
         self.assertEqual(self.j("/api/scans/folder", {"path": "relative"})[0], 400)
-        with mock.patch.object(server.sys, "platform", "darwin"), mock.patch.object(server.subprocess, "run") as run:
-            run.return_value = mock.Mock(returncode=1, stdout="")
+        with mock.patch.object(server.desktop, "choose_folder", return_value=None):
             self.assertEqual(self.j("/api/scans/folder", {}), (200, {"cancelled": True}))
         with mock.patch.object(server.Handler.station, "snapshot", return_value={"busy": "scan"}):
             self.assertEqual(self.j("/api/scans/folder", {"path": str(other)})[0], 409)
