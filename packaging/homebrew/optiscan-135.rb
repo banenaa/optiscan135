@@ -16,19 +16,20 @@ cask "optiscan-135" do
   end
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "OptiScan 135.app"
 
   # The application is signed ad hoc, not with an Apple Developer ID, so Gatekeeper would refuse a quarantined copy.
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{appdir}/OptiScan 135.app"]
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args:         ["-dr", "com.apple.quarantine", "{{appdir}}/OptiScan 135.app"],
+        must_succeed: false
   end
 
   zap trash: [
-    "~/Library/Application Support/OptiScan",
     "~/Library/Application Support/OptiScan 135",
+    "~/Library/Application Support/OptiScan",
     "~/Library/Logs/OptiScan 135",
   ]
 
