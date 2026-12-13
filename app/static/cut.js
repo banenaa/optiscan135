@@ -50,6 +50,10 @@ function draw() {
     }
     layer.append(el);
   });
+  $("cut-count").textContent = boxes.length ? `${boxes.length} frame${boxes.length === 1 ? "" : "s"} in this pass` : "No frames yet: drag over the film to make one";
+  const b = boxes[selected];  // lines along the pass, sensor pixels across
+  $("cut-chosen").textContent = b ? `Frame ${number[selected]}: ${b.x1 - b.x0} × ${b.y1 - b.y0} pixels` : "None: click a box in the pass";
+  $("cut-remove").disabled = !b;
   if (bad.size) $("cut-note").textContent = "Red boxes overlap another or are too small: not cut yet.";
   else if ($("cut-note").textContent.startsWith("Red boxes")) $("cut-note").textContent = "";
 }
@@ -267,6 +271,7 @@ $("cut-trim").onchange = () => {  // the boxes move at once; the frames are cut 
   pending = { trim };
   send();
 };
+$("cut-remove").onclick = () => { if (selected >= 0) remove(selected); };
 $("cut-reset").onclick = async () => {
   await fetch("/api/cut/reset", { method: "POST", body: "{}" });
   location.reload();

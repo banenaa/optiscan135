@@ -46,6 +46,7 @@ CUT_FILE = "cut.json"      # the frame windows beside pass.raw (app/server.py re
 FRAME_MOST = 8             # the longest exposure of a frame's own pass that the page may ask for
 WAY_OUT = "Off 10 s, on, then Eject."
 MORE_OUT = "Eject again, or hold Eject on the scanner: an inch a move."
+OUT_MOVES = 12  # Ejects at most when the program closes (Station.release): as start.OUT_MOVES_MOST moves of an inch
 
 
 def home_text(path: Path) -> str:
@@ -139,6 +140,9 @@ class Station:
         self._pending = bytearray()
         self._lines = 0
         self._only = None  # (colours shown, factor) of a later pass of a frame while it runs: see _scan_frames
+        self._align = None  # a later pass of a frame while its place against the first is found: see _over
+        self._base = []  # the fine rows as the first pass of the frame left them (a later pass is placed on them)
+        self._shift_lines = 0  # lines by which the running pass lies off its planned place in the live picture
         self._back = None  # (first line, lines) of the strip a backward pass covers while it runs: its lines count down
         self._line_bytes = session.LINE_BYTES
         self._raw = None  # where the raw lines of the pass under way (or made last) are on the disk (Station.raw_lines)
@@ -184,6 +188,7 @@ class Station:
                 # where the scanner reads now, in lines of a whole pass and in rows of the fine picture: in a later pass
                 # of a frame the rows are there already, and only this says where the pass is
                 at = self._lines if self._back is None else max(self._back[0], 2 * self._back[0] + self._back[1] - self._lines)
+                at += self._shift_lines  # a later pass of a frame where its picture lies (_over), not where the plan put it
                 p["at_line"] = at
                 p["backward"] = self._back is not None  # the rows are there and the pass comes up them: the page follows at_fine
                 p["at_fine"] = round(at / fine_step(p["dpi"]), 2)
@@ -863,6 +868,28 @@ class Station:
             return
         idle(seconds)
 
+    def release(self, seconds: float = 60.0) -> None:
+        """When the program closes: what settle does (a job stopped, the holder brought home), then the holder out all
+        the way, so that it is not left inside (the author, 2026-12-13). Eject as the page's button does it; from the
+        state a cold start leaves each move is an inch, so it is made again while the holder is still in (up to
+        start.OUT_MOVES_MOST moves). Nothing when no holder is in or the scanner is not connected."""
+        self.settle(seconds)
+
+        def idle(within: float) -> bool:
+            end = time.monotonic() + within
+            while time.monotonic() < end:
+                with self._lock:
+                    if self._busy is None:
+                        return True
+                time.sleep(0.1)
+            return False
+
+        for _ in range(OUT_MOVES):
+            with self._lock:
+                go = self._connected and not self._stale and self._holder and self._busy is None
+            if not go or not self.eject() or not idle(seconds):
+                return
+
     def _loaded(self) -> None:
         """After a holder load: its frames are found by a new preview."""
         with self._lock:
@@ -1272,6 +1299,7 @@ class Station:
                 return
             p = passes[number]
             at[0] = number
+            self._flush_held()  # a pass too short to be placed: what was held of it is shown where the plan put it
             with self._lock:
                 self._pending = bytearray()
                 self._lines = p["at_line"]  # passes of one frame start at the same line: row i of each is row i of the strip
@@ -1284,6 +1312,14 @@ class Station:
                 f, self._only = chosen[p["frame"] - 1], None
                 if p["pass_of_frame"] > 0 and len(f.get("limits") or ()) == 3:
                     self._only = ([p["exposure"] <= 1.001 * limit for limit in f["limits"]], f["sweep"][0] / p["exposure"])
+                self._shift_lines, self._align = 0, None
+                if p["pass_of_frame"] == 1:
+                    self._base = list(self._fine)  # rows are replaced, never changed in place: the list is enough
+                if p["pass_of_frame"] > 0 and not p.get("crossing"):
+                    fk = max(1, k // FINE)  # lines between rows of the fine picture (_reduce)
+                    self._align = {"held": [], "rows": 0, "kf": fk, "need": max(8, min(ALIGN_ROWS, span // fk // 3)),
+                                   "reach": -(-ALIGN_REACH * dpi // frames.DPI // fk),
+                                   "colour": next((c for c in (1, 2, 0) if self._only is None or self._only[0][c]), 1)}
                 if p["pass_of_frame"] == 0:
                     self._rows.extend(between(self._rows, -(-p["at_line"] // k), k, STRIP_PIXELS, STRIP_WIDTH))
                     self._fine.extend(between(self._fine, -(-p["at_line"] // kf), kf, FINE_PIXELS, FINE_WIDTH))
@@ -1394,8 +1430,9 @@ class Station:
                                     f"Frames {'previewed' if preview else 'scanned'}: {out.name}")
         finally:
             self._progress = None
+            self._flush_held()
             with self._lock:
-                self._back, self._only = None, None
+                self._back, self._only, self._align, self._base, self._shift_lines = None, None, None, [], 0
         waits = self._strip_open()  # the holder stays where the last pass stopped (or nothing was sent) and waits there
         if waits:
             self._strip_since = time.monotonic()
@@ -1596,6 +1633,35 @@ class Station:
             block, first = got  # lines, which a picture this rough does not show)
             got = block[::-1], max(0, 2 * self._back[0] + self._back[1] - first - len(block))
         (fine_at, fine), (rows_at, rows) = self._reduce(*got, k)
+        with self._lock:
+            align = self._align
+            if align is not None and "shift" not in align:
+                # A later pass lies some tens of lines off the first (a pass the other way 75 to 93, a pass after a
+                # turn round less: docs/protocol.md), and shown at its planned place its picture stood beside the
+                # frame (the author, 2026-12-13). Its first rows are held until they show where it lies.
+                align["held"].append((fine_at, fine, rows_at, rows))
+                align["rows"] += len(fine)
+                if align["rows"] < align["need"]:
+                    return
+                align["shift"] = place_shift(align, self._base)
+                self._shift_lines = align["shift"] * align["kf"]
+                held = align.pop("held")
+            else:
+                held = [(fine_at, fine, rows_at, rows)]
+        shift = self._shift_lines
+        for fine_at, fine, rows_at, rows in held:
+            self._put([n + round(shift / max(1, k // FINE)) for n in fine_at], fine, [n + round(shift / k) for n in rows_at], rows)
+
+    def _flush_held(self) -> None:
+        """The rows held of a later pass that ended before its place was found: shown where the plan put them."""
+        with self._lock:
+            align, self._align = self._align, None
+        if align and align.get("held"):
+            for fine_at, fine, rows_at, rows in align["held"]:
+                self._put(fine_at, fine, rows_at, rows)
+
+    def _put(self, fine_at: list, fine: list, rows_at: list, rows: list) -> None:
+        """Rows of a later pass of a frame in their places of the fine and the coarse picture (strip_changes tells the page)."""
         only = self._only
 
         def shown(row: np.ndarray, was: np.ndarray) -> np.ndarray:
@@ -1613,7 +1679,7 @@ class Station:
         with self._lock:
             revision, rewrote = self._revision + 1, False
             for kind, now, numbers, made in (("coarse", self._rows, rows_at, rows), ("fine", self._fine, fine_at, fine)):
-                put = [(n, shown(row, now[n])) for n, row in zip(numbers, made) if n < len(now)]
+                put = [(n, shown(row, now[n])) for n, row in zip(numbers, made) if 0 <= n < len(now)]
                 for n, row in put:
                     now[n] = row
                 if put:
@@ -1621,6 +1687,34 @@ class Station:
                     rewrote = True
             if rewrote:
                 self._revision = revision
+
+
+ALIGN_ROWS = 60  # fine rows of a later pass of a frame (600 lines at 3600 dpi) held to find where it lies against the first
+ALIGN_REACH = 360  # lines at 3600 dpi either way within which it is looked for
+
+
+def place_shift(align: dict, base: list) -> int:
+    """Fine rows by which the rows held of a later pass of a frame lie off the first pass's (`base`): the best match
+    of one colour the pass shows, across the middle of the film. 0 when nothing matches well or the best is at the
+    end of the reach (no place then: the picture is shown where the plan put it)."""
+    numbers = [n for fine_at, _, _, _ in align["held"] for n in fine_at]
+    rows = [row for _, fine, _, _ in align["held"] for row in fine]
+    if len(rows) < 4 or not base:
+        return 0
+    c, reach, cols = align["colour"], align["reach"], slice(FINE_WIDTH // 5, FINE_WIDTH * 4 // 5)
+    x = np.stack(rows)[:, cols, c].astype(np.float64)
+    x -= x.mean()
+    xx = (x * x).sum()
+    best, shift = 0.6, 0
+    for s in range(-reach, reach + 1):
+        if min(numbers) + s < 0 or max(numbers) + s >= len(base):
+            continue
+        y = np.stack([base[n + s] for n in numbers])[:, cols, c].astype(np.float64)
+        y -= y.mean()
+        r = float((x * y).sum() / np.sqrt(xx * (y * y).sum() + 1e-12))
+        if r > best:
+            best, shift = r, s
+    return 0 if abs(shift) == reach else shift
 
 
 PREVIEW_JOIN = (24, 64, 24)  # for passes at 300 dpi: tools/backtest.py's SKIP_LINES, BLOCK and BLOCK_REACH (made for 3600: 100, 200, 130)

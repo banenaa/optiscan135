@@ -75,6 +75,26 @@ class RobustLineTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy is not installed")
+class FarShiftTest(unittest.TestCase):
+    def test_a_pass_further_off_than_the_blocks_reach_is_found(self):
+        """At 7200 dpi the later passes of an OptiScan frame lay 203 and 397 lines late (2026-12-13), beyond the
+        130 lines the blocks look: the shift of the whole pass is found first and the blocks look near it."""
+        rng = np.random.default_rng(11)
+        lines, width, late = 2400, 2800, 397
+        scene = 20000 + 3000 * rng.normal(size=(lines + late + 10, width))
+        early = np.repeat(scene[:lines, :, None], 3, axis=2)
+        later = np.repeat(scene[late : late + lines, :, None], 3, axis=2)  # later[i] = early[i + late]
+        as_pass = lambda a: np.clip(a, 0, 65535).astype(np.uint16)
+        for short, long, want in ((early, later, -late), (later, early, late)):
+            rows = merge.shift_map(as_pass(short), as_pass(long))
+            good = [r for r in rows if r[3] >= merge.GOOD]
+            self.assertGreaterEqual(len(good), merge.MIN_BLOCKS)
+            for centre, dy, dx, corr in good:
+                self.assertAlmostEqual(dy, want, delta=0.5)
+                self.assertEqual(dx, 0)
+
+
+@unittest.skipIf(np is None, "numpy is not installed")
 class MergeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

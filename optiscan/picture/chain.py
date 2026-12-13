@@ -11,7 +11,7 @@ import numpy as np
 LUMA = np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
 RANGE = 2.5
 PURITY = 0.2
-SATURATION = 1.15
+SATURATION = 1.0   # 1.15 until 2026-12-13: against the same frames from a Frontier the colours were too strong
 CONTRAST = 1.8
 # grain, sharpen and microcontrast are the detail controls (optiscan/picture/detail.py), applied to the finished picture, not by render()
 LIMITS = {"brightness": (-60.0, 60.0), "contrast": (0.5, 3.0), "saturation": (0.0, 2.0),

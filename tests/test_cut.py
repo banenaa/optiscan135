@@ -32,7 +32,7 @@ def film_pass(path: Path) -> list:
     data = np.full((LINES, W, 3), 600, "<u2")
     data += np.random.default_rng(2).integers(0, 40, data.shape, dtype="<u2")
     for a, b in frames._windows(300):
-        data[a:b, frames.ACROSS[0] : frames.ACROSS[1]] = 30000
+        data[a:b, frames.ACROSS[0] : frames.ACROSS[1]] = np.linspace(12000, 30000, frames.ACROSS[1] - frames.ACROSS[0]).astype("<u2")[None, :, None]  # light and dark places: a flat frame is all base, black
     path.write_bytes(data.tobytes())
     return [tuple(w) for w in frames.find_windows(frames.words(data.tobytes(), W), 300, W)]
 

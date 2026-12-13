@@ -371,6 +371,115 @@ class Slide(unittest.TestCase):
         n = develop.measure([np.full((300, 260, 3), 9000.0)], strip, positive=True)
         self.assertEqual(n["high"], strip["high"])
 
+class AutoGrey(unittest.TestCase):
+    """measure_auto: the film's own grey line from the base of the strip, nothing matched between the pictures."""
+
+    BASE = np.array([40000.0, 20000.0, 11000.0])
+
+    def picture(self, greens, tint=(0.0, 0.0, 0.0)):
+        """A frame of flat patches side by side: grey places of the film at the densities of green given, `tint` added."""
+        a, b, c, d = develop.AUTO_LINE
+        out = np.empty((120, 60 * len(greens), 3))
+        for i, g in enumerate(greens):
+            foot = 1.0 - np.exp(-g / develop.AUTO_FOOT)
+            dens = np.array([a * g + b * foot, g, c * g + d * foot]) + np.asarray(tint) * (g > 0)
+            out[:, 60 * i : 60 * (i + 1)] = self.BASE * 10.0 ** -dens
+        return out
+
+    def test_grey_places_of_the_film_come_out_grey(self):
+        p = self.picture([0.0, 0.2, 0.5, 0.8, 1.1])
+        n = develop.measure_auto([p])
+        v = develop.render(develop.density(p, n, 1), n, 1, {})
+        for i in range(5):
+            r, g, b = v[60, 60 * i + 30]
+            self.assertLess(max(r, g, b) - min(r, g, b), 0.02, i)
+
+    def test_a_strip_of_one_colour_keeps_it(self):
+        warm = (0.0, 0.0, -0.12)  # less density of blue: a warm light
+        pics = [self.picture([0.0, 0.3, 0.6, 0.9, 1.1], warm) for _ in range(3)]
+        n = develop.measure_auto(pics)
+        r, g, b = develop.render(develop.density(pics[0], n, 1), n, 1, {})[60, 150]
+        self.assertGreater(r - b, 0.05)
+
+    def test_a_frame_alone_takes_the_film_from_its_strip(self):
+        strip = develop.measure_auto([self.picture([0.0, 0.3, 0.6, 0.9, 1.1])])
+        alone = self.picture([0.3, 0.5, 0.7, 0.9, 1.0])  # nothing black in it
+        n = develop.measure_auto([alone], strip)
+        for k in ("low", "high", "balance", "exposure"):
+            self.assertEqual(n[k], strip[k])
+        v = develop.render(develop.density(alone, n, 1), n, 1, {})
+        r, g, b = v[60, 30]
+        self.assertLess(max(r, g, b) - min(r, g, b), 0.02)
+
+    def test_a_light_frame_is_moved_darker_than_a_dark_one(self):
+        light, dark = self.picture([0.0, 0.8, 0.9, 1.0, 1.1]), self.picture([0.0, 0.1, 0.2, 0.3, 1.1])
+        n = develop.measure_auto([light, dark])
+        self.assertLess(n["frames"][0]["shift"], n["frames"][1]["shift"])
+
+    def test_the_purity_step_of_the_chain_is_undone(self):
+        d = np.random.default_rng(1).uniform(0.0, 1.0, (4, 5, 3))
+        u = develop.unpure(d)
+        back = u + 3.0 * chain.PURITY * (u - u.mean(axis=-1, keepdims=True))
+        np.testing.assert_allclose(back, d, atol=1e-9)
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StockGrey(unittest.TestCase):
+    """A film of negative.STOCKS keeps the colour of a strip that is mostly one colour: its grey is the film's own."""
+
+    def strip(self):
+        import numpy as np
+        from optiscan.picture import negative
+        a, b, c, d = negative.STOCKS["kodak-gold"]
+        rng = np.random.default_rng(3)
+        green = rng.uniform(0.0, 1.0, (300, 400))
+        green[20:30, 100:300], green[40:50, 100:300] = 0.0, 1.0  # the base and the densest place are on the strip
+        density = np.stack([a * green + b, green, c * green + d], axis=-1)
+        density[20:30, 100:300] = 0.0
+        warm = np.zeros((300, 400), dtype=bool)
+        warm[60:, :] = True  # four fifths of the strip are warm: less density in blue (a room with wood and bread)
+        density[..., 2] -= 0.2 * warm * (green > 0.3)
+        high = np.array([40000.0, 20000.0, 10000.0])
+        return high * 10.0 ** -np.clip(density, 0.0, None), warm
+
+    def test_the_grey_of_the_film_stays_grey_on_a_warm_strip(self):
+        import numpy as np
+        from optiscan.picture import develop
+        picture, warm = self.strip()
+        grey = ~warm
+        grey[20:30, 100:300] = False
+
+        def spread(numbers):
+            d = develop.density(picture, numbers)[grey]
+            return float(np.abs(d[:, 2] - d[:, 1]).mean()), float(np.abs(d[:, 0] - d[:, 1]).mean())
+
+        blue, red = spread(develop.measure([picture], stock="kodak-gold"))
+        self.assertLess(blue, 0.02)
+        self.assertLess(red, 0.02)
+        blue_by_the_strip, _ = spread(develop.measure([picture]))
+        self.assertGreater(blue_by_the_strip, 3 * blue)  # the colours of the strip taken for a cast: the grey goes blue
+
+    def test_the_numbers_are_otherwise_those_of_the_strip(self):
+        from optiscan.picture import develop
+        picture, _ = self.strip()
+        own, stock = develop.measure([picture]), develop.measure([picture], stock="kodak-gold")
+        for k in ("low", "high", "exposure"):
+            self.assertEqual(own[k], stock[k])
+        self.assertNotEqual(own["balance"], stock["balance"])
+
+    def test_every_stock_gives_a_balance_that_rises(self):
+        import numpy as np
+        from optiscan.picture import negative
+        low, high = np.array([4000.0, 1300.0, 400.0]), np.array([44000.0, 20000.0, 11000.0])
+        for stock in negative.STOCKS:
+            rows = negative.stock_balance(low, high, stock)
+            self.assertEqual(rows.shape, (negative.STOCK_KNOTS, 3), stock)
+            self.assertTrue((np.diff(rows, axis=0) >= 0).all(), stock)
+            self.assertEqual(rows[0].tolist(), [0.0] * 3, stock)
+            self.assertEqual(rows[-1].tolist(), [1.0] * 3, stock)
+            d = negative.bend(np.linspace(0, 1, 50)[:, None].repeat(3, axis=1), rows)
+            self.assertTrue((np.diff(d, axis=0) >= 0).all(), stock)
+        self.assertTrue(set(negative.MEASURED_STOCKS) <= set(negative.STOCKS))

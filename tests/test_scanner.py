@@ -757,6 +757,20 @@ class FrameByFrame(Base):
         self.assertIsNone(station.snapshot()["busy"])
         self.assertFalse(station._driver.strip_open)
 
+    def test_closing_brings_the_holder_out_all_the_way(self):
+        # the program closes: the holder goes home, then out (the author, 2026-12-13: not left inside)
+        station = self.previewed()
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); wait(station)
+        self.assertTrue(station._driver.strip_open)
+        station.release(5)
+        s = station.snapshot()
+        self.assertIsNone(s["busy"])
+        self.assertFalse(station._driver.strip_open)
+        self.assertEqual(station._driver.state, "out")
+        self.assertFalse(s["holder"])
+        station.release(5)  # nothing left inside: nothing is sent
+        self.assertEqual(station._driver.state, "out")
+
     def test_ultra_resolution_goes_on_from_where_the_holder_stands(self):
         # the author's scan 20261212-234532: frame 6 in ultra resolution with three exposures after a preview went home,
         # was calibrated again, and every pass came out from the home sensor and went back to it
@@ -1205,6 +1219,19 @@ class Activity(Base):
         self.assertGreater(len(rows), 0)
         self.assertLess(first, len(station._fine))
         self.assertGreaterEqual(s["pass"]["at_fine"], 0)
+
+    def test_a_later_pass_is_placed_where_its_picture_lies(self):
+        # a later pass of a frame lies some lines off the first; the live picture puts it where its picture matches
+        # (the author, 2026-12-13: the blue pass of OptiScan stood beside the frame)
+        rng = np.random.default_rng(1)
+        base = [rng.integers(1000, 60000, (scanner.FINE_WIDTH, 3)).astype("<u2") for _ in range(400)]
+        for shift in (-9, 0, 7):
+            numbers = list(range(150, 210))
+            held = [(numbers, [(base[n + shift] // 2).astype("<u2") for n in numbers], [], [])]  # another exposure: half the light
+            align = {"held": held, "colour": 2, "reach": 30}
+            self.assertEqual(scanner.place_shift(align, base), shift)
+        noise = [(numbers, [rng.integers(1000, 60000, (scanner.FINE_WIDTH, 3)).astype("<u2") for _ in numbers], [], [])]
+        self.assertEqual(scanner.place_shift({"held": noise, "colour": 1, "reach": 30}, base), 0)  # nothing matches: as planned
 
 
 class StoppedInside(Base):

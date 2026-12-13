@@ -351,6 +351,28 @@ class EditAndExportControlsTests(unittest.TestCase):
         self.assertIn('setPref("autoturn"', SCRIPTS["settings.js"])
         self.assertNotIn("/api/upright", SCRIPTS["tabs.js"])
 
+    def test_parts_being_tried_are_off_until_the_settings_switch_them_on(self):
+        """Grain softening (noise reduction) and the Dust window: a checkbox each in the settings, off when not said,
+        and the style sheet hides the slider and the tab by the classes settings.js sets."""
+        js, css = SCRIPTS["settings.js"], read("style.css")
+        for name in ("grain", "dust"):
+            self.assertEqual(need(self, f"set-{name}").attrs.get("type"), "checkbox")
+            self.assertIn(f'pref("{name}", false) !== true', js)
+            self.assertIn(f'setPref("{name}"', js)
+            self.assertIn(f".no-{name} ", css)
+        self.assertIn(".no-grain .slider:has(#grain)", css)
+        self.assertIn('.no-dust #tabs button[data-tab="dust"]', css)
+
+    def test_the_cut_panel_says_what_is_there_and_what_the_mouse_does(self):
+        """Frames (how many, Auto crop, Find again, Trim), the chosen frame (its size, the turns, Remove) and a list
+        of what the mouse does on the pass."""
+        for i in ("cut-count", "cut-auto", "cut-reset", "cut-trim", "cut-note", "cut-chosen", "turn-left", "turn-right", "cut-remove", "cut-help"):
+            need(self, i)
+        js = SCRIPTS["cut.js"]
+        self.assertIn('$("cut-remove").onclick', js)
+        self.assertIn('$("cut-chosen").textContent', js)
+        self.assertIn('$("cut-count").textContent', js)
+
 
     def test_the_page_says_when_it_is_loading(self):
         """A line over the top bar from the first paint, and a cut change is read in place instead of a page reload."""
@@ -502,7 +524,7 @@ class FitTests(unittest.TestCase):
         mod = ast.parse(src)
         keep = [n for n in mod.body
                 if (isinstance(n, ast.FunctionDef) and n.name == "window_size")
-                or (isinstance(n, ast.Assign) and any(getattr(t, "id", "") in ("MIN_SIZE", "TITLE_BAR") for t in n.targets))]
+                or (isinstance(n, ast.Assign) and any(getattr(t, "id", "") in ("MIN_SIZE",) for t in n.targets))]
         ns = {}
         exec(compile(ast.Module(keep, []), "optiscan_app.py", "exec"), ns)
         if free is None:
@@ -515,14 +537,14 @@ class FitTests(unittest.TestCase):
             return ns["window_size"](), ns["MIN_SIZE"]
 
     def test_macbook_window_fits_the_free_area(self):
-        """On a 1470 x 860 free area the window, with its title bar on top, is no larger than that."""
+        """On a 1470 x 860 free area the window, its title bar included (pywebview sizes the frame), takes all of it."""
         (w, h), _ = self.window_size((1470, 860))
-        self.assertEqual((w, h), (1470, 860 - 28))
+        self.assertEqual((w, h), (1470, 860))
 
     def test_large_screen_is_filled_too(self):
-        """The window opens at the size of the screen, however large: all the free area, the title bar on top."""
+        """The window opens at the size of the screen, however large: all the free area, the title bar included."""
         (size, _) = self.window_size((2560, 1400))
-        self.assertEqual(size, (2560, 1400 - 28))
+        self.assertEqual(size, (2560, 1400))
 
     def test_never_below_the_minimum(self):
         """A tiny free area still gives the minimum size the window allows."""

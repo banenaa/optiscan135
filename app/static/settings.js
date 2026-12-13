@@ -213,6 +213,8 @@ export function openSettings() {
   $("set-exposure").value = String(pref("exposure", 2));
   $("set-look").value = document.documentElement.dataset.look;
   $("set-autoturn").checked = pref("autoturn", true) !== false;
+  $("set-grain").checked = pref("grain", false) === true;
+  $("set-dust").checked = pref("dust", false) === true;
   $("set-reset").textContent = "Reset all settings";
   dialog.showModal();
   drawFolder();
@@ -233,6 +235,14 @@ function setLook(look) {
 }
 $("set-look").onchange = () => setLook($("set-look").value);
 $("set-autoturn").onchange = () => setPref("autoturn", $("set-autoturn").checked);
+// Parts being tried: hidden until switched on here (style.css hides by the classes), kept for the next start.
+function applyTrials() {
+  document.documentElement.classList.toggle("no-grain", pref("grain", false) !== true);
+  document.documentElement.classList.toggle("no-dust", pref("dust", false) !== true);
+}
+applyTrials();
+$("set-grain").onchange = () => { setPref("grain", $("set-grain").checked); applyTrials(); };
+$("set-dust").onchange = () => { setPref("dust", $("set-dust").checked); applyTrials(); };
 // Two clicks: the first only asks.
 $("set-reset").onclick = async () => {
   if ($("set-reset").textContent !== "Click again to reset") { $("set-reset").textContent = "Click again to reset"; return; }

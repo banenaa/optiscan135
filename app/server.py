@@ -52,7 +52,7 @@ TURNS_FILE = "turns.json"  # in the scan's folder: who turned each frame last, "
 SKY, SKY_SHARE, SKY_MORE = 0.85, 0.5, 0.4  # the upright guess: sky is above this share of the brightest; a side is the top when this share of it is sky, and this much more than of the side across
 TABLE_FINER = 4    # the picture of the pass on the cutting table: this many times finer than the strip
 FINE_SIDE = 2048   # pixels a side of a full-size part of the density sent to the page
-CACHE_VERSION = 6  # of the cached previews, strip and meta: 3 = streaks of the sensor taken out, the numbers of the strip kept in the meta; 4 = the width of the lines in the meta; 5 = a scan of some frames takes the numbers of its whole film; 6 = the numbers measured alike at any resolution (negative.inner, strip_numbers), without the lines of no pass, every scan of a preview takes its numbers
+CACHE_VERSION = 7  # of the cached previews, strip and meta: 3 = streaks of the sensor taken out, the numbers of the strip kept in the meta; 4 = the width of the lines in the meta; 5 = a scan of some frames takes the numbers of its whole film; 6 = the numbers measured alike at any resolution (negative.inner, strip_numbers), without the lines of no pass, every scan of a preview takes its numbers
 HOLDER = 0.15      # the grey of the holder in the strip, encoded
 SCANS = scanner.SCANS  # where the passes live; tests point it elsewhere
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
@@ -148,8 +148,8 @@ def strip_numbers(data, windows, dpi: int, mirror: bool, gains, previews=None, s
     and `positive` as develop.measure takes them."""
     k = measure_binning(dpi)
     if previews is not None and k == 3:
-        return develop.measure(previews, strip, positive)
-    return develop.measure((negative.binned(negative.window(data, *w, dpi, mirror, gains), k) for w in windows), strip, positive)
+        return develop.measure(previews, strip, positive, auto=True)
+    return develop.measure((negative.binned(negative.window(data, *w, dpi, mirror, gains), k) for w in windows), strip, positive, auto=True)
 
 
 def scanned(data, windows) -> list:
@@ -503,7 +503,7 @@ class Scan:
         if not meta or not self.strip_jpg:
             meta, previews = self.with_pass(lambda samples, data: self._build(meta, previews, samples, data))
         for n in sorted(previews):
-            self.density[n] = develop.density(previews[n], self.numbers)
+            self.density[n] = develop.density(previews[n], self.numbers, n)
         self.fill = self._fill(previews)
         # the same per frame, from the samples of the pass itself (as the meter of a preview reads them)
         self.labels = film_numbers(self.windows, self._listed())
@@ -621,7 +621,7 @@ class Scan:
                 if gains is None or gains.shape != (width, 3):
                     gains = stripes.gains(data, dpi)
                 numbers = strip_numbers(data, windows, dpi, self.mirror, gains, positive=self.positive)
-            return {k: numbers[k] for k in ("low", "high", "balance", "exposure")}
+            return {k: numbers[k] for k in ("auto", "low", "high", "balance", "exposure") if k in numbers}
         except Exception:  # an unreadable neighbour is no reason not to open this scan: its own numbers then
             import traceback
             traceback.print_exc()
@@ -884,7 +884,7 @@ class Scan:
         across, along = frames.picture_steps(self.dpi, self.width)
         picture = self.with_pass(lambda samples, data: negative.window(
             data, x0 + c0 * along, x0 + c1 * along, y0 + p0 * across, y0 + p1 * across, self.dpi, self.mirror, self.gains))
-        return develop.density(picture, self.numbers), (c0 / cols, r0 / rows, c1 / cols, r1 / rows)
+        return develop.density(picture, self.numbers, n), (c0 / cols, r0 / rows, c1 / cols, r1 / rows)
 
     def settings(self, n: int) -> dict:
         return chain.clean(self.edits.get(str(n)))

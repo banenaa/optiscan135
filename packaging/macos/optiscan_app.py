@@ -204,9 +204,6 @@ def no_toolbar_items() -> None:
     AppHelper.callAfter(strip)
 
 
-TITLE_BAR = 28  # points: the size given to the window is the page's, the title bar comes on top
-
-
 def window_size() -> tuple[int, int]:
     """The window's first size: all the screen leaves beside the menu bar and the Dock (a 13-inch MacBook leaves about
     1470 x 860), so that the window opens at the size of the screen. 1500 x 950 when the screen cannot be asked."""
@@ -215,7 +212,7 @@ def window_size() -> tuple[int, int]:
         import AppKit  # pywebview's Cocoa needs pyobjc, so it is there
 
         free = AppKit.NSScreen.mainScreen().visibleFrame().size
-        width, height = int(free.width), int(free.height) - TITLE_BAR
+        width, height = int(free.width), int(free.height)  # pywebview sizes the whole window, its title bar included
     except Exception:
         pass
     return max(MIN_SIZE[0], width), max(MIN_SIZE[1], height)
@@ -250,7 +247,7 @@ def main() -> int:
     else:
         webview.start(no_toolbar_items, private_mode=False, storage_path=str(storage))
     try:
-        server.Handler.station.settle()  # a holder left away from the home sensor (a preview, a scan) goes home first
+        server.Handler.station.release()  # a job stopped, the holder home, then out all the way (Station.release)
     except Exception:
         pass
     httpd.shutdown()

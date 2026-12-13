@@ -7,7 +7,7 @@ const RANGE_LIMIT = 60, RANGE_K = 0.005, CURVE_MAX = 12, CURVE_GAP = 0.01;
 const LUMA = [0.2126, 0.7152, 0.0722];
 const IDENTITY = () => [[0, 0], [1, 1]];
 export const DEFAULTS = {
-  cmy: [0, 0, 0], brightness: 0, contrast: 1.8, saturation: 1.15, rotation: 0, patch: [0.5, 0.5, 0.66], grain: 0, sharpen: 0, microcontrast: 0,
+  cmy: [0, 0, 0], brightness: 0, contrast: 1.8, saturation: 1.0, rotation: 0, patch: [0.5, 0.5, 0.66], grain: 0, sharpen: 0, microcontrast: 0,
   ranges: Object.fromEntries(RANGES.map((r) => [r, { cmy: [0, 0, 0], brightness: 0 }])),
   curves: Object.fromEntries(CURVES.map((c) => [c, IDENTITY()])),
 };

@@ -560,7 +560,10 @@ let sensorStage = "pass";
 function sensorRow() {
   const at = snap?.pass?.at_fine;
   const back = !!snap?.pass?.backward;
-  if (!(back || (snap?.activity?.pass_of_frame ?? 1) > 1) || !Number.isFinite(at)) return live.shown;
+  // A pass forward over rows that are there already (the frames of a strip scanned before it, kept in the same
+  // picture) is told by the server too: the newest row shown is the end of those (the author, 2026-12-13).
+  const over = Number.isFinite(snap?.pass?.fine_rows) && snap.pass.fine_rows > at + 2;
+  if (!(back || over || (snap?.activity?.pass_of_frame ?? 1) > 1) || !Number.isFinite(at)) return live.shown;
   const edge = live.edge && live.edge.rows === live.rows && live.edge.back === back ? live.edge : null;
   const row = !edge ? at : back ? Math.min(at, edge.first) : Math.max(at, edge.last);
   return Math.max(0, Math.min(live.height, row));

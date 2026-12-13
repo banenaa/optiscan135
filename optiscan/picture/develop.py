@@ -81,7 +81,86 @@ def measure_slide(pictures, strip: dict | None = None) -> dict:
             "exposure": 1.0, "frames": per_frame}
 
 
-def measure(pictures, strip: dict | None = None, positive: bool = False) -> dict:
+# The grey of a colour negative on this scanner, as negative.STOCKS has it: density above the base of red = a G + b,
+# of blue = c G + d. Kodak Gold 200 as measured; the other Kodak films lie near it by their data sheets.
+# Without Gold's offset of blue (-0.052): with it six frames of three strips came out bluer than a Frontier made them.
+AUTO_LINE = (*negative.STOCKS["kodak-gold"][:3], 0.0)
+AUTO_FOOT = 0.08  # density of green over which the offsets b and d come in: at the base itself there is none
+AUTO_MIDDLE = 0.08  # where the middle of the strip is put: at 0.18 six frames came out lighter than a Frontier made them
+_LOW, _HIGH = np.full(3, 6000.0), np.full(3, 60000.0)  # a picture that reads as a given density (as_picture)
+_ONE = np.array([[0.0] * 3, [1.0] * 3])
+
+
+def as_picture(d: np.ndarray) -> np.ndarray:
+    """Samples whose negative.density between _LOW and _HIGH is `d`: so that the steps written for samples take a density."""
+    return _HIGH * (_LOW / _HIGH) ** d
+
+
+def unpure(d: np.ndarray) -> np.ndarray:
+    """Densities such that the chain's step of purity (chain.PURITY, d + k (d - mean)) gives `d` back: that step is
+    not taken then. It was set for colours brought together at the percentiles of the strip; with the film's own grey
+    (measure_auto) they came out stronger than a Frontier makes them and the grain twice as coloured (measured
+    2026-12-13 on the same frames)."""
+    k = 3.0 * chain.PURITY
+    return (d + k * d.mean(axis=-1, keepdims=True)) / (1.0 + k)
+
+
+def film_balance(low, high) -> np.ndarray:
+    """The balance table (negative.bend) of measure_auto between `low` and `high`: one row per density of green, the
+    densities of red and blue that AUTO_LINE gives a grey place there, each as a share of its own span. The offsets
+    of the line come in over the foot of the film (AUTO_FOOT), so the base itself is 0 in the three."""
+    a, b, c, d = AUTO_LINE
+    span = np.log10(np.asarray(high, dtype=np.float64) / np.asarray(low, dtype=np.float64))
+    top = max(span[1], (span[0] - b) / a, (span[2] - d) / c)  # so that the densest place of every colour is in the table
+    green = top * np.linspace(0.0, 1.0, 33) ** 2  # closer together at the foot
+    foot = 1.0 - np.exp(-green / AUTO_FOOT)
+    return np.stack([(a * green + b * foot) / span[0], green / span[1], (c * green + d * foot) / span[2]], axis=1)
+
+
+def auto_density(picture: np.ndarray, numbers: dict, shift: float = 0.0) -> np.ndarray:
+    """Samples -> the density 0..1 of measure_auto's numbers, in green's measure, `shift` added (a frame's own)."""
+    d = negative.bend(negative.density(picture, np.asarray(numbers["low"]), np.asarray(numbers["high"])), np.asarray(numbers["balance"]))
+    return np.clip(d + shift, 0.0, 1.0)
+
+
+def measure_auto(pictures, strip: dict | None = None) -> dict:
+    """measure() with nothing matched between the colours at the tones of the pictures: the film itself says what is
+    grey. The base of the film, the clearest place of each colour in the strip (negative.levels), is density 0 of
+    that colour; above it red and blue of a grey place follow green as the film's layers do (AUTO_LINE,
+    film_balance). So a strip of one colour (a warm room, grass and sea) keeps it, the shadows are neutral and a
+    pale sky keeps its blue: matched at the percentiles of the strip, such strips came out blue and violet (the
+    author's strips of 2026-12-13 against the scans of a Frontier, a Noritsu and Negative Lab Pro). The base is the
+    same along a film (blue to green 0.54 to 0.56 in the frames of three strips that had a black place, 0.65 to 0.73
+    in frames that had none: with the clearest place of a frame alone as black such a frame came out magenta), so it
+    is taken from the strip, and a frame scanned alone takes it from the preview of its strip (`strip`).
+    Brightness: the exposure puts the middle of the strip at AUTO_MIDDLE, and each frame is then moved so that its
+    own middle comes there (its "shift" of density): frames of mostly sky came out too light.
+    `strip`: numbers of the whole film measured this way: its base, table and exposure are taken."""
+    pics = [negative.film_only(p) for p in pictures]
+
+    def exposure_of(ds):
+        return float(negative.look([as_picture(d) for d in ds], _LOW, _HIGH, chain.RANGE, AUTO_MIDDLE, False, None, False)[1])
+
+    if strip and strip.get("auto"):
+        out = {k: strip[k] for k in ("auto", "low", "high", "balance", "exposure")}
+        ds = [auto_density(p, out) for p in pics]
+    else:
+        low, high = negative.levels(pics)
+        low = np.minimum(low, np.asarray(high) / 2.0)  # a strip with nothing on it: a span all the same
+        out = {"auto": True, "low": np.asarray(low).tolist(), "high": np.asarray(high).tolist(), "balance": film_balance(low, high).tolist()}
+        ds = [auto_density(p, out) for p in pics]
+        out["exposure"] = exposure_of(ds)
+    out["frames"] = []
+    for d in ds:
+        shift = float(np.log10(exposure_of([d]) / out["exposure"]) / chain.RANGE)
+        x = negative.linear(as_picture(np.clip(d + shift, 0.0, 1.0)), _LOW, _HIGH, chain.RANGE, _ONE, out["exposure"], 0.0)
+        black, white = negative.ends(x)
+        out["frames"].append({"black": black, "white": white, "shift": shift,
+                              "pivot": negative.middle(negative.finish(x, black, white, chain.SATURATION, 1.0))})
+    return out
+
+
+def measure(pictures, strip: dict | None = None, positive: bool = False, stock: str | None = None, auto: bool = False) -> dict:
     """The numbers of a strip from its pictures (one per frame, in order, as
     `negative.window` gives them): the densest place and the film base per
     channel, the balance of the channels, the exposure, and per frame the black
@@ -93,9 +172,14 @@ def measure(pictures, strip: dict | None = None, positive: bool = False) -> dict
     here. One frame measured by itself gets the balance of its own colours: a
     brick wall came out with blue shadows (the author's scans of 2026-12-12).
     Rows and columns of the holder or of no pass at all are left out (negative.film_only).
-    `positive`: the film is a positive (a slide): measure_slide."""
+    `positive`: the film is a positive (a slide): measure_slide.
+    `stock`: the film is one of negative.STOCKS: its balance is the film's own grey (negative.stock_balance), not
+    the colours of these pictures.
+    `auto`: measure_auto, the film's own grey from the base of the strip: what the editor measures a colour negative with."""
     if positive:
         return measure_slide(pictures, strip)
+    if auto:
+        return measure_auto(pictures, strip)
     pics = [negative.film_only(p) for p in pictures]
     if strip:
         low, high, balance = (np.asarray(strip[k]) for k in ("low", "high", "balance"))
@@ -103,6 +187,8 @@ def measure(pictures, strip: dict | None = None, positive: bool = False) -> dict
     else:
         low, high = negative.levels(pics)
         balance, exposure = negative.look(pics, low, high, chain.RANGE, 0.18, True, None, True)
+        if stock:
+            balance = negative.stock_balance(low, high, stock)
     per_frame = []
     for p in pics:
         x = negative.linear(p, low, high, chain.RANGE, balance, exposure, chain.PURITY)
@@ -113,11 +199,15 @@ def measure(pictures, strip: dict | None = None, positive: bool = False) -> dict
             "exposure": float(exposure), "frames": per_frame}
 
 
-def density(picture: np.ndarray, numbers: dict) -> np.ndarray:
+def density(picture: np.ndarray, numbers: dict, frame_number: int | None = None) -> np.ndarray:
     """Samples of the film -> the balanced density 0..1 (float32) of the strip; for the numbers of a positive film
-    (measure_slide) what stands for it there (slide_density)."""
+    (measure_slide) what stands for it there (slide_density). For numbers of measure_auto frame
+    `frame_number` has its own shift (none when no frame is named: a picture of the whole pass)."""
     if numbers.get("positive"):
         return slide_density(picture, numbers["high"]).astype(np.float32)
+    if numbers.get("auto"):
+        shift = numbers["frames"][frame_number - 1]["shift"] if frame_number else 0.0
+        return unpure(auto_density(picture, numbers, shift)).astype(np.float32)
     low, high = np.asarray(numbers["low"]), np.asarray(numbers["high"])
     return negative.bend(negative.density(picture, low, high), np.asarray(numbers["balance"])).astype(np.float32)
 
@@ -219,7 +309,7 @@ def render_region(data: np.ndarray, window, dpi: int, gains, numbers: dict, fram
         last = min(r1, first + block)
         lo, hi = max(0, first - MARGIN), min(rows, last + MARGIN)
         picture = negative.window(data, x0 + c0 * along, x0 + c1 * along, y0 + lo * across, y0 + hi * across, dpi, False, gains)
-        v = render_wide(density(picture, numbers), numbers, frame_number, settings)
+        v = render_wide(density(picture, numbers, frame_number), numbers, frame_number, settings)
         yield first, last, v[first - lo : first - lo + last - first]
 
 
@@ -286,7 +376,7 @@ def export_frame(data: np.ndarray, window, dpi: int, mirror: bool, gains: np.nda
         last = min(rows, first + block)
         lo, hi = max(0, first - MARGIN), min(rows, last + MARGIN)
         picture = negative.window(data, x0, x1, y0 + lo * across, y0 + hi * across, dpi, False, gains)
-        v = render_wide(density(picture, numbers), numbers, frame_number, settings)
+        v = render_wide(density(picture, numbers, frame_number), numbers, frame_number, settings)
         v = v[first - lo : first - lo + last - first]
         words = np.round(burn(v, space) * 65535).astype("<u2")
         if out is None:

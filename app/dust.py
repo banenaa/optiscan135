@@ -56,6 +56,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import sys
 import threading
 from pathlib import Path
 
@@ -69,7 +70,10 @@ from optiscan import tiff
 from optiscan.picture import develop, negative
 
 KINDS = {"dust": 255, "scratch": 128}
-MODEL = Path(__file__).resolve().parent.parent / "local" / "models" / "lama_fp32.onnx"
+# The models: local/models in the repository; in the Mac application packaging/macos/build.sh puts them in its
+# "models" (sys._MEIPASS: the application's own files).
+MODELS = Path(getattr(sys, "_MEIPASS", "")) / "models" if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent / "local" / "models"
+MODEL = MODELS / "lama_fp32.onnx"
 SIDE = 512        # the piece the model sees
 INNER = 64        # a place this near the side of a piece waits for a piece of its own
 STANDS_OUT = 0.04  # of the scale: the least a pixel under a mark differs from the film around to be replaced

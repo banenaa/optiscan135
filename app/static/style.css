@@ -318,9 +318,9 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-options > * > span:first-child { font-size: 11px; color: var(--dim); }
 #sc-options select { width: 100%; min-width: 0; height: 26px; padding: 0 4px; }
 #sc-options > label:first-child { grid-column: span 2; }
-#sc-options .wide { grid-column: span 2; }
+#sc-options .wide { grid-column: 1 / -1; }
 #sc-options .seg { display: flex; }
-#sc-options .seg button { flex: 1; height: 26px; }
+#sc-options .seg button { flex: 1 1 0; min-width: 0; height: 26px; justify-content: center; text-align: center; }
 /* the footer says whether the corrections are saved: of no use where none are made */
 #app:is(.tab-scan, .tab-cut, .tab-export) footer { display: none; }
 /* the fill of every frame, two to a line */
@@ -396,3 +396,11 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #busy[hidden] { display: none; }
 #busy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; border: 2px solid var(--dim); border-top-color: var(--text-hi); vertical-align: -1px; animation: busy-turn .8s linear infinite; }
 @keyframes busy-turn { to { transform: rotate(360deg); } }
+/* the Cut panel: what the mouse does on the pass, as a short list */
+#cut-help { margin: 4px 0 0; font-size: 12px; line-height: 1.35; }
+#cut-help dt { color: var(--text); margin-top: 6px; }
+#cut-help dd { color: var(--dim); margin: 0; }
+#frames-cut .field select { flex: none; width: 96px; }
+#frames-cut .row button { white-space: nowrap; }
+/* parts being tried, off in the settings (settings.js applyTrials) */
+.no-grain .slider:has(#grain), .no-dust #tabs button[data-tab="dust"] { display: none; }

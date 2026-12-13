@@ -28,6 +28,10 @@ so that the frames keep their colour relative to each other:
    of one strong colour loses some of it. `--power` matches the middle only (a
    power each, the earlier way: it leaves a cast in the shadows and in the
    lights); `--no-grey` leaves the step out;
+   For a film in STOCKS the step takes nothing from the pictures: the density
+   of red and blue of a grey place is a straight line of that of green, the
+   same on every strip of the film (stock_balance). A strip of one colour, a
+   warm room or grass and sea, keeps it;
 5. takes `--purity` (default 0.2) of each of the other two channels off a
    channel's density and raises the channel to make up for it. Each channel
    of the scanner sees some of the other two dyes of the film, which greys
@@ -80,7 +84,7 @@ from . import stripes
 
 LOW, HIGH = 0.1, 99.9  # percentiles: densest place and film base
 KNOTS = (2, 10, 25, 50, 75, 90, 98)  # percentiles where the balance matches red and blue to green
-SATURATION = 1.15      # --saturation by default
+SATURATION = 1.0       # --saturation by default (1.15 until 2026-12-13: stronger than a Frontier makes the same frames)
 CONTRAST = 1.8         # --contrast by default
 MARGIN = 40            # pixels left out at the edges of a window when measuring, in a picture SIDE pixels high
 STEP = 4               # every STEP-th sample read when measuring, in such a picture
@@ -182,6 +186,39 @@ def look(pictures, low, high, scene_range: float, middle: float, grey: bool, exp
         if mid >= middle:
             exposure = 1.0
     return balance, exposure
+
+
+# The grey of a film on this scanner: density above the base of red = a * green + b, of blue = c * green + d, as
+# (a, b, c, d). Kodak Gold 200: from the places Fuji's Frontier made grey in two frames of two rolls scanned on
+# 2026-12-13 (red 0.860 G + 0.035 and 0.858 G + 0.036; blue 1.140 G - 0.065 and 1.235 G - 0.039: the mean). Matching
+# the three colours at the percentiles of the strip (look) turned a warm room blue and grass with sea violet.
+# The other films are not measured on the scanner but counted from Kodak's data sheets (characteristic curves, Status M,
+# daylight; the vector curves of the PDFs read at 200 exposures, the line fitted where green is 0.15 to 1.1 above the
+# base), brought to this scanner by what Gold's own sheet differs from Gold as measured: red slope x 0.905, blue slope
+# x 1.041, offsets + 0.053 and + 0.037. Sheets: Gold 200 E-7022 (03-22: red 0.949 G - 0.018, blue 1.143 G - 0.089),
+# Ultra Max 400 E-7023 (02-16), Portra 160 E-4051, Portra 400 E-4050, Portra 800 E-4040, Ektar 100 E-4046 (01-25).
+# No frame of these films has been scanned against a reference: the offsets above all are a guess.
+STOCKS = {
+    "kodak-gold": (0.859, 0.035, 1.19, -0.052),
+    "kodak-ultramax": (0.846, 0.023, 1.132, 0.014),
+    "kodak-portra-160": (0.871, 0.024, 1.138, 0.091),
+    "kodak-portra-400": (0.864, 0.041, 1.186, 0.117),
+    "kodak-portra-800": (0.861, 0.007, 1.149, -0.008),
+    "kodak-ektar": (0.965, -0.03, 1.324, 0.02),
+}
+MEASURED_STOCKS = ("kodak-gold",)  # the others are counted from the data sheets
+STOCK_KNOTS = 9
+
+
+def stock_balance(low: np.ndarray, high: np.ndarray, stock: str) -> np.ndarray:
+    """The balance of `look` (rows of red, green, blue density 0..1 that are one grey) for a film of STOCKS, from the
+    densest place and the base of the strip alone."""
+    a, b, c, d = STOCKS[stock]
+    span = np.log10(np.asarray(high, dtype=np.float64) / np.asarray(low, dtype=np.float64))
+    green = np.linspace(0.0, span[1], STOCK_KNOTS)
+    rows = np.stack([np.clip((a * green + b) / span[0], 0.0, 1.0), green / span[1], np.clip((c * green + d) / span[2], 0.0, 1.0)], axis=1)
+    rows[0], rows[-1] = 0.0, 1.0
+    return rows
 
 
 def bend(d: np.ndarray, balance: np.ndarray) -> np.ndarray:

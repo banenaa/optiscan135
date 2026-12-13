@@ -7,13 +7,14 @@ on frames of 3600 dpi; the caller has to refuse others.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import numpy as np
 
 import samples
 
-MODEL = Path(__file__).resolve().parent.parent / "local" / "models" / "dust-finder.onnx"
+MODEL = (Path(getattr(sys, "_MEIPASS", "")) / "models" if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent / "local" / "models") / "dust-finder.onnx"  # as dust.MODELS
 BATCH = 2048
 APART = 4      # a place this near a better one is the same dust
 WINDOW = 7     # half the window in which the size of a dark place is counted

@@ -165,11 +165,32 @@ def block_corr(x: np.ndarray, y: np.ndarray, start: int, dy: int, dx: int, margi
     return float((xx * vv).sum() / np.sqrt((xx * xx).sum() * (vv * vv).sum() + 1e-12))
 
 
+# Share of the pass's lines within which the whole of a later pass is first
+# looked for against the reference, before the blocks look near that place.
+# The blocks alone reach BLOCK_REACH lines (130), made for 3600 dpi; at 7200
+# the later passes of an OptiScan frame of 2026-12-13 lay 203 and 397 lines
+# late, no block matched and both were dropped.
+GLOBAL_SHARE = 0.3
+OUTLIER_LINES = 2.0  # a block's shift this far from the median of it and its neighbours is taken for a mistake
+OUTLIER_PIXELS = 1
+
+
+def global_shift(fa: np.ndarray, fb: np.ndarray, margin: int) -> int:
+    """Lines by which the feature fb lies off fa as a whole (fb[i + g] ~ fa[i]);
+    0 when the best place does not match (correlation below GOOD)."""
+    reach = max(bt.BLOCK_REACH, int(min(fa.shape[0], fb.shape[0]) * GLOBAL_SHARE))
+    (g, _), c = bt.best_shift(fa, fb, (reach, margin), margin)
+    return int(g) if c >= GOOD else 0
+
+
 def shift_map(short: np.ndarray, long: np.ndarray) -> list:
     """[(centre line on the short pass, dy (fractional), dx, correlation)] per
-    block of the green feature; long[i + dy] ~ short[i]."""
+    block of the green feature; long[i + dy] ~ short[i]. The blocks are looked
+    for around the shift of the whole pass (global_shift)."""
     margin = bt.REACH[1]
     fa, fb = bt.feature(short, 1, margin), bt.feature(long, 1, margin)
+    g = global_shift(fa, fb, margin)
+    fb = fb[g:] if g >= 0 else np.concatenate([np.zeros((-g, fb.shape[1])), fb])  # fb[i] now ~ fa[i] near the blocks
     rows = []
     for start in range(0, fa.shape[0] - bt.BLOCK + 1, bt.BLOCK):
         (dy, dx), c = bt.block_shift(fa, fb, start)
@@ -180,7 +201,7 @@ def shift_map(short: np.ndarray, long: np.ndarray) -> list:
             den = cs[0] - 2 * cs[1] + cs[2]
             if cs[0] > -1 and cs[2] > -1 and den < 0:
                 sub = dy + float(np.clip(0.5 * (cs[0] - cs[2]) / den, -0.5, 0.5))
-        rows.append((start + bt.SKIP_LINES + bt.BLOCK / 2, sub, dx, c))
+        rows.append((start + bt.SKIP_LINES + bt.BLOCK / 2, sub + g, dx, c))
     return rows
 
 
@@ -195,8 +216,11 @@ def line_shifts(rows: list, n: int) -> tuple:
     dy = np.interp(pos, pos[good], [rows[k][1] for k in good])
     dx = np.interp(pos, pos[good], [rows[k][2] for k in good])
     pad = lambda v: np.concatenate([v[:1], v, v[-1:]])
-    dy = np.median([pad(dy)[:-2], pad(dy)[1:-1], pad(dy)[2:]], axis=0)
-    dx = np.median([pad(dx)[:-2], pad(dx)[1:-1], pad(dx)[2:]], axis=0)
+    med = lambda v: np.median([pad(v)[:-2], pad(v)[1:-1], pad(v)[2:]], axis=0)
+    # the median of three only where a block stands out from it: taken everywhere it flattened the bend of a
+    # wandering shift by a line once every block matched (global_shift found the first block too)
+    dy = np.where(np.abs(dy - med(dy)) > OUTLIER_LINES, med(dy), dy)
+    dx = np.where(np.abs(dx - med(dx)) > OUTLIER_PIXELS, med(dx), dx)
     lines = np.arange(n)
     return np.interp(lines, pos, dy), np.rint(np.interp(lines, pos, dx)).astype(int), good
 
