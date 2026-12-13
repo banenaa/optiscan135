@@ -4,9 +4,10 @@
 import { createRenderer } from "./gl.js";
 import { buildCurves, drawCurves } from "./curves.js";
 import { createDetail } from "./detail.js";
+import { count, noteOf, paint } from "./histogram.js";
 import { pref, setPref } from "./prefs.js";
 import { action } from "./settings.js";
-import { clampPatch, clean, CURVES, curveTable, displayed, fullText, geometry, hitSector, isIdentity, modeText, mono, normalizeCmy, panPatch, patchAtScale, PATCH_SIZE, RANGES, rangeDelta, scaleOf, sectorSettings, shownRect, sourceUv, zoomPatch } from "./ring.js";
+import { clampPatch, clean, CURVES, curveTable, displayed, fullText, geometry, hitSector, isIdentity, modeText, mono, slide, normalizeCmy, panPatch, patchAtScale, PATCH_SIZE, RANGES, rangeDelta, scaleOf, sectorSettings, shownRect, sourceUv, zoomPatch } from "./ring.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("gl");
@@ -20,25 +21,33 @@ const dirty = new Set();
 
 const json = (url, init) => fetch(url, init).then((r) => r.json());
 const cur = () => state.settings[state.frame];
-// Black and white film: the pictures without colour, the colour corrections put away (kept, not applied). The choice
-// stays with the open scan (the server keeps it in scan.json) and is the one a new scan starts with.
-let bw = pref("bw") === true;
-const look = (s) => (bw ? mono(s) : s);
+// What the film is: "colour" (a colour negative), "bw" (a black and white negative: the pictures without colour, the
+// colour corrections put away, kept but not applied) or "positive" (a slide, E6: the light the film lets through,
+// nothing turned over; contrast and saturation counted from the film's own). The choice stays with the open scan (the
+// server keeps it in scan.json) and is the one a new scan starts with.
+const FILMS = ["colour", "bw", "positive"];
+const filmOf = (v, old) => (FILMS.includes(v) ? v : old === true ? "bw" : "colour");
+let film = filmOf(pref("film"), pref("bw"));
+let bw = film === "bw";
+const look = (s) => (bw ? mono(s) : film === "positive" ? slide(s) : s);
 function showBw() {
   $("app").classList.toggle("bw", bw);
-  document.querySelectorAll("#film button").forEach((b) => b.classList.toggle("on", (b.dataset.v === "bw") === bw));
+  $("app").classList.toggle("positive", film === "positive");
+  document.querySelectorAll("#film button").forEach((b) => b.classList.toggle("on", b.dataset.v === film));
   if (!bw) return;
   state.mode = "tone";
   const which = $("curve-which");
   if (which.value !== "master") { which.value = "master"; which.dispatchEvent(new Event("change")); }
 }
-function setBw(on) {
-  if (on === bw) return;
-  bw = on;
-  setPref("bw", bw);
-  fetch("/api/bw", { method: "POST", body: JSON.stringify({ bw }) })
-    .then((r) => { if (!r.ok) throw new Error(String(r.status)); })
-    .catch(() => { $("message").textContent = "The server did not take the black and white mode"; });
+function setFilm(to) {
+  if (to === film || !FILMS.includes(to)) return;
+  film = to;
+  bw = film === "bw";
+  setPref("film", film);
+  fetch("/api/film", { method: "POST", body: JSON.stringify({ film }) })
+    .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+    .then((said) => { if (said.anew) location.reload(); })  // a positive has its own numbers: the server opens the scan anew
+    .catch(() => { $("message").textContent = "The server did not take the kind of film"; });
   showBw();
   if (!state.scan?.ready) return;
   state.hover = -1;
@@ -165,6 +174,27 @@ function draw() {
   updateStatus();
   if (detailView) detailView.layout();
   state.lastDraw = performance.now() - t0;
+  histogramSoon();
+}
+
+// The histogram of the picture in the middle as the canvas shows it (not of the cells round it); read back a moment
+// after the last draw, so that dragging a slider does not wait for it.
+let histogramTimer = 0;
+function histogramSoon() {
+  clearTimeout(histogramTimer);
+  histogramTimer = setTimeout(histogram, 120);
+}
+function histogram() {
+  if (!geom || !canvas.width) return;
+  const dpr = canvas.width / canvas.clientWidth, f = geom.frame;
+  const hw = geom.cells ? (geom.tiles ? geom.tile / 2 : geom.hw) : Infinity, hh = geom.cells ? (geom.tiles ? geom.tile / 2 : geom.hh) : Infinity;
+  const x0 = Math.max(f.x, geom.sc[0] - hw, 0), x1 = Math.min(f.x + f.w, geom.sc[0] + hw, canvas.clientWidth);
+  const y0 = Math.max(f.y, geom.sc[1] - hh, 0), y1 = Math.min(f.y + f.h, geom.sc[1] + hh, canvas.clientHeight);
+  const x = Math.ceil(x0 * dpr) + 1, y = Math.ceil(y0 * dpr) + 1, w = Math.floor(x1 * dpr) - x - 1, h = Math.floor(y1 * dpr) - y - 1;
+  if (w < 8 || h < 8) return;
+  const bins = count(renderer.readRect(x, y, w, h), Math.max(1, Math.floor(w * h / 400000)) | 1);  // an odd step: no column pattern
+  paint($("histogram"), bins);
+  $("histogram-note").textContent = noteOf(bins);
 }
 
 function resize() {
@@ -324,7 +354,7 @@ function buildControls() {
     b.onclick = () => { state.step = v; updateUi(); requestRedraw(); };
     $("step").append(b);
   }
-  document.querySelectorAll("#film button").forEach((b) => (b.onclick = () => setBw(b.dataset.v === "bw")));
+  document.querySelectorAll("#film button").forEach((b) => (b.onclick = () => setFilm(b.dataset.v)));
   document.querySelectorAll("#mode button").forEach((b) => (b.onclick = () => { if (bw) return; state.mode = b.dataset.v; state.hover = -1; updateUi(); requestRedraw(); }));
   document.querySelectorAll("#range button").forEach((b) => (b.onclick = () => { state.range = b.dataset.v; updateUi(); requestRedraw(); }));
   $("reset-ranges").onclick = () => { cur().ranges = clean({}).ranges; changed(true); };
@@ -382,7 +412,7 @@ function buildKeys() {
   ZOOMS.forEach((z) => action(`zoom-${z * 100}`, `Zoom ${z * 100} %`, z === 1 ? "KeyZ" : "", () => setScale(z)));
   action("cells", "Cells on or off", "KeyC", click("#cells"));
   action("layout", "Tiles or ring", "KeyT", other("layout", () => state.layout));
-  action("bw", "Black and white film on or off", "", () => setBw(!bw));
+  action("bw", "Black and white film on or off", "", () => setFilm(bw ? "colour" : "bw"));
   action("mode", "Colour or tone steps", "KeyM", other("mode", () => state.mode));
   for (const r of RANGES) action(`range-${r}`, `Range: ${r}`, "", click(`#range button[data-v="${r}"]`));
   action("range-all", "Range: all", "", click('#range button[data-v="all"]'));
@@ -587,7 +617,8 @@ async function openScan() {
   state.scan = scan;
   version = Date.now();
   $("message").textContent = "";
-  bw = !!scan.bw;
+  film = filmOf(scan.film, scan.bw);
+  bw = film === "bw";
   showBw();
   state.settings = {};
   await Promise.all(scan.frames.map(async (f) => { state.settings[f.number] = clean(await json(`/api/frame/${f.number}/settings`)); }));

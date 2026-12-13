@@ -14,7 +14,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import scanner  # noqa: E402
-from optiscan import driver, frames, session  # noqa: E402
+from optiscan import driver, frames, framescan, session  # noqa: E402
 
 LINES = 400
 OPTS = {"dpi": 300, "exposure": 1, "mirror": False}
@@ -415,7 +415,8 @@ class Scanning(Base):
         self.assertEqual(json.loads((out / "scan.json").read_text())["dpi"], 1800)
         self.assertEqual(frames.dpi_of(np.memmap(out / "pass.raw", dtype="<u2", mode="r")), 1800)
 
-    def test_cancel_during_scan(self):
+    def test_stop_keeps_the_holder_in(self):
+        """Stop (of the Preview or Scan button): the pass ends, the holder is home and inside, the next pass runs."""
         station = self.simulated(seconds=30)
         for button in (station.connect, station.start, station.load):
             button(); wait(station)
@@ -424,6 +425,27 @@ class Scanning(Base):
         while station.snapshot()["pass"] is None or not station.snapshot()["pass"]["got"]:
             self.assertLess(time.time(), end); time.sleep(0.01)
         station.cancel()
+        s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertIn("Stopped. The holder is inside", s["message"])
+        self.assertEqual(station._driver.state, "scanned")
+        self.assertFalse(station._ejected)
+        self.assertTrue(s["holder"])
+        station._driver.seconds = 0.05
+        self.assertTrue(station.scan(OPTS))
+        s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertIsNotNone(s["last_scan"])
+
+    def test_cancel_during_scan(self):
+        station = self.simulated(seconds=30)
+        for button in (station.connect, station.start, station.load):
+            button(); wait(station)
+        station.scan(OPTS)
+        end = time.time() + 5
+        while station.snapshot()["pass"] is None or not station.snapshot()["pass"]["got"]:
+            self.assertLess(time.time(), end); time.sleep(0.01)
+        station.cancel(eject=True)  # the Eject button during a pass
         s = wait(station)
         self.assertIsNone(s["error"])
         self.assertIn("Cancelled. Holder out", s["message"])
@@ -537,7 +559,7 @@ class CancelKept(Base):
         station.scan(OPTS)
         while not (station.snapshot()["pass"] or {}).get("got"):
             time.sleep(0.01)
-        station.cancel()
+        station.cancel(eject=True)
         s = wait(station)
         self.assertIsNone(s["error"])
         self.assertIn("Holder out", s["message"])
@@ -552,6 +574,16 @@ class FrameByFrame(Base):
     FRAMES = [{"number": 1, "first_line": 100, "lines": 50, "window": [110, 140, 900, 4400], "advised": 3, "seconds": 1, "sweep": [3, 6], "pixels": [900, 4400]},
               {"number": 2, "first_line": 200, "lines": 60, "window": [210, 250, 900, 4400], "advised": 2, "seconds": 1, "sweep": [2], "pixels": [900, 4400]},
               {"number": 3, "first_line": 300, "lines": 40, "window": [310, 330, 900, 4400], "advised": 3, "seconds": 1, "sweep": [3, 6, 12], "pixels": [900, 4400]}]
+
+    def setUp(self):
+        """The holder of these tests is 400 lines long: passes may begin at line 0, a pass from the far end is not
+        sent early, and a stretch of 24 lines is crossed at 300 dpi."""
+        super().setUp()
+        from unittest import mock
+        from optiscan import framescan
+        patcher = mock.patch.multiple(framescan, LEAST_FIRST_LINE=0, FAR_END_EARLY=0, CROSS_LEAST=24)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def station(self):
         station = self.simulated()
@@ -587,35 +619,166 @@ class FrameByFrame(Base):
     def previewed(self):
         """A station whose preview left the holder at the far end (line 380 of the stored pass)."""
         station = self.station()
+        station._driver.far_position = 380
         station.scan(OPTS); s = wait(station)
         self.assertIsNone(s["error"])
         self.assertIn("far end", s["message"])
-        station._driver.strip_position = 380
+        self.assertEqual(station._driver.strip_position, 380)
         self.assertTrue(station._driver.strip_open)
         return station
+
+    def spied(self, station) -> list:
+        """The passes of every strip_frames call of the station's driver, as they are made."""
+        calls, frames_ = [], station._driver.strip_frames
+        station._driver.strip_frames = lambda out, passes, **more: calls.append(passes) or frames_(out, passes, **more)
+        return calls
 
     def test_after_a_preview_the_frames_are_scanned_from_the_far_end(self):
         json = __import__("json")
         station = self.previewed()
-        calls = []
-        frames_ = station._driver.strip_frames
-        station._driver.strip_frames = lambda out, passes, **more: calls.append(passes) or frames_(out, passes, **more)
+        calls = self.spied(station)
         self.assertTrue(station.scan_frames({"name": "preview", "frames": [{"exposure": 3, "colours": True}, {"exposure": 0}, {"exposure": 2}], "mirror": False}))
         s = wait(station)
         self.assertIsNone(s["error"])
         passes = calls[0]
         self.assertTrue(passes[0]["reverse"] and passes[0]["here"])  # backward from where the preview stopped
         self.assertEqual(passes[0]["first_line"], 380)
+        self.assertTrue(passes[0]["crossing"])  # the way from the far end to the last frame, quickly
         self.assertEqual([p["frame"] for p in passes if p["pass_of_frame"] == 0], [2, 1])  # the last frame first
-        self.assertFalse(any("first_line" in p and not p.get("here") for p in passes[:2]))  # no move between them
+        self.assertTrue(all(p.get("here") for p in passes))  # not one move from the home sensor
+        self.assertEqual([p["frame"] for p in passes if p.get("crossing")], [2, 1])  # frame 2 of the film left out: crossed
         out, size = Path(s["last_scan"]), session.LINE_BYTES
         with open(out / "pass.raw", "rb") as f:  # every frame the right way round at its lines, the backward ones too
             for first, lines in ((100, 50), (300, 40)):
                 f.seek(first * size)
                 self.assertEqual(f.read(lines * size), self.data[first : first + lines].tobytes())
-        self.assertEqual([f["number"] for f in json.loads((out / "scan.json").read_text())["frames"]], [1, 3])
+            f.seek(200 * size)
+            self.assertEqual(f.read(60 * size), bytes(60 * size))  # the frame left out: what the crossing gave is dropped
+        self.assertFalse(list(out.glob("frame-*.raw")))
+        told = json.loads((out / "scan.json").read_text())["frames"]
+        self.assertEqual([f["number"] for f in told], [1, 3])
+        # the frame of two passes: each colour measured in its own pass, for Scan quality; the frame of one has none
+        self.assertEqual(len(told[0]["fill"]["channels"]), 3)
+        self.assertTrue(set(told[0]["fill"]["each"]) <= {3, 6})
+        self.assertNotIn("fill", told[1])
+        # the holder waits where the last pass stopped (the end of frame 1's pass forward), for the next scan
+        self.assertTrue(station._driver.strip_open)
+        self.assertEqual(station._driver.state, "away")
+        self.assertEqual(station._driver.strip_position, passes[-1]["at_line"] + passes[-1]["lines"])
+        self.assertIsNotNone(station._strip_since)
+        self.assertIn("waits", s["message"])
+
+    def test_one_frame_after_another_goes_on_from_where_the_holder_stands(self):
+        # the author, 2026-12-12: the Scan button of one frame scanned the strip from the far end on, and the holder
+        # came home after it, so the next frame began at the home sensor again
+        station = self.previewed()
+        calls = self.spied(station)
+        one = lambda n: [{"exposure": 3 if k == n else 0} for k in (1, 2, 3)]
+        station.scan_frames({"name": "preview", "frames": one(1), "mirror": False}); s = wait(station)
+        self.assertIsNone(s["error"])
+        first = calls[-1]
+        self.assertEqual([(bool(p.get("crossing")), bool(p.get("reverse"))) for p in first], [(True, True), (False, True)])
+        frame = first[-1]
+        self.assertLess(frame["first_line"], 160)  # frame 1's own lines (100 to 150), no more
+        self.assertTrue(station._driver.strip_open)
+        here = station._driver.strip_position
+        self.assertEqual(here, frame["at_line"])
+        station.scan_frames({"name": "preview", "frames": one(3), "mirror": False}); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertFalse(any("Holder home" in line for line in s["log"]), s["log"])  # no way home in between
+        second = calls[-1]
+        self.assertEqual(second[0]["first_line"], here)  # from where the holder stood, forward to frame 3
+        self.assertEqual([(bool(p.get("crossing")), bool(p.get("reverse"))) for p in second], [(True, False), (False, False)])
+        self.assertTrue(all(p.get("here") for p in second))
+        out, size = Path(s["last_scan"]), session.LINE_BYTES
+        with open(out / "pass.raw", "rb") as f:  # frame 3 new, frame 1 kept from the scan before
+            for first_line, lines in ((100, 50), (300, 40)):
+                f.seek(first_line * size)
+                self.assertEqual(f.read(lines * size), self.data[first_line : first_line + lines].tobytes())
+        self.assertTrue(station._driver.strip_open)
+        # Eject: the holder home first, then out
+        station.eject(); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertTrue(any("Holder home" in line for line in s["log"]), s["log"])
+        self.assertFalse(station._driver.strip_open)
+        self.assertEqual(station._driver.state, "out")
+
+    def test_a_whole_preview_after_a_scan_of_frames_starts_at_the_home_sensor(self):
+        station = self.previewed()
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertTrue(station._driver.strip_open and not station._driver.strip_far)
+        station.scan(OPTS); s = wait(station)  # the holder stands among the frames: no backward preview from there
+        self.assertIsNone(s["error"])
+        self.assertTrue(any("Holder home" in line for line in s["log"]), s["log"])
+        self.assertIn("far end", s["message"])
+        self.assertTrue(station._driver.strip_far)
+
+    def test_a_holder_left_after_a_scan_goes_home_in_time_and_on_closing(self):
+        station = self.previewed()
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); wait(station)
+        self.assertTrue(station._driver.strip_open)
+        station.settle(5)
         self.assertFalse(station._driver.strip_open)
         self.assertEqual(station._driver.state, "scanned")
+        station.scan(OPTS); wait(station)
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); wait(station)
+        self.assertTrue(station._driver.strip_open)
+        station._strip_since = time.monotonic() - scanner.STRIP_WAIT_SECONDS - 1
+        end = time.time() + 5
+        while station._driver.strip_open and time.time() < end:
+            time.sleep(0.05)
+        wait(station)
+        self.assertFalse(station._driver.strip_open)
+
+    def test_eject_after_the_last_pass_still_brings_the_holder_out(self):
+        # Eject pressed during the join, when no pass reads: nothing stops, and once the job is done the holder comes out
+        station = self.previewed()
+        frames_ = station._driver.strip_frames
+
+        def then_eject(out, passes, **more):
+            r = frames_(out, passes, **more)
+            station.cancel(eject=True)
+            return r
+
+        station._driver.strip_frames = then_eject
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertFalse(station._driver.strip_open)
+        self.assertEqual(station._driver.state, "out")
+        self.assertTrue(any("Holder home" in line for line in s["log"]), s["log"])
+
+    def test_closing_during_a_job_waits_for_it_and_brings_the_holder_home(self):
+        station = self.previewed()
+        frames_ = station._driver.strip_frames
+        station._driver.strip_frames = lambda out, passes, **more: time.sleep(0.3) or frames_(out, passes, **more)
+        self.assertTrue(station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}))
+        station.settle(5)
+        self.assertIsNone(station.snapshot()["busy"])
+        self.assertFalse(station._driver.strip_open)
+
+    def test_ultra_resolution_goes_on_from_where_the_holder_stands(self):
+        # the author's scan 20261212-234532: frame 6 in ultra resolution with three exposures after a preview went home,
+        # was calibrated again, and every pass came out from the home sensor and went back to it
+        json = __import__("json")
+        station = self.previewed()
+        calls = self.spied(station)
+        station.scan_frames({"name": "preview", "frames": [{"exposure": 0}, {"exposure": 0}, {"exposure": 3, "colours": True}],
+                             "mirror": False, "ultra": True}); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertFalse(any("Holder home" in line for line in s["log"]), s["log"])
+        passes = calls[0]
+        self.assertTrue(all(p.get("here") for p in passes))  # not one move from the home sensor
+        scanned = [p for p in passes if not p.get("crossing")]
+        self.assertEqual([p["exposure"] for p in scanned], [3, 6, 12])
+        self.assertTrue(all(p["dpi"] == 7200 and not p.get("reverse") for p in scanned))  # forward only at 7200
+        self.assertTrue(all(p["dpi"] == 300 and p["reverse"] for p in passes if p.get("crossing")))  # back by crossings
+        self.assertEqual(scanned[0]["window_pixels"], [1800, 8800])  # the pixels of lines of 10368
+        self.assertTrue(station._driver.strip_open)  # the holder waits at the end of the frame
+        out = Path(s["last_scan"])
+        about = json.loads((out / "scan.json").read_text())
+        self.assertEqual([f["number"] for f in about["frames"]], [3])
+        self.assertEqual(json.loads((out / "pass.json").read_text())["line_pixels"], 2 * frames.WIDTH)
 
     def test_eject_after_a_preview_brings_the_holder_home_first(self):
         station = self.previewed()
@@ -643,17 +806,47 @@ class FrameByFrame(Base):
         calls = []
         frames_ = station._driver.strip_frames
         station._driver.strip_frames = lambda out, passes, **more: calls.append(passes) or frames_(out, passes, **more)
-        self.assertTrue(station.scan_frames({"name": "preview", "exposures": [3, 0, 2], "mirror": False, "preview": True}))
-        s = wait(station)
+        station._driver.strip_position = None  # the far end of a whole pass: the preview's margins need the room
+        from unittest import mock
+        from optiscan import framescan
+        # the frames of this test are a few lines long: their windows taken as lines of the preview, to be apart
+        with mock.patch.object(framescan, "preview_span", lambda window: (window[0], window[1])):
+            self.assertTrue(station.scan_frames({"name": "preview", "exposures": [3, 0, 2], "mirror": False, "preview": True}))
+            s = wait(station)
         self.assertIsNone(s["error"])
         passes = calls[0]
         self.assertTrue(all(p["dpi"] == 300 and p["reverse"] and p["here"] for p in passes))
-        self.assertEqual([p["frame"] for p in passes], [2, 1])  # the last frame first
-        self.assertNotIn("stay", passes[-1])  # the chip brings the holder home
+        self.assertTrue(passes[0]["crossing"])  # the way from the far end to the last frame, quickly
+        self.assertEqual([p["frame"] for p in passes if not p.get("crossing")], [2, 1])  # the last frame first
+        self.assertIn("stay", passes[-1])  # the holder waits where it stopped: the scan goes on from there
         self.assertFalse(any("Holder home" in line for line in s["log"]), s["log"])  # no way home before it
-        self.assertFalse(station._driver.strip_open)
-        self.assertEqual(station._driver.state, "scanned")
+        self.assertTrue(station._driver.strip_open)
+        self.assertEqual(station._driver.state, "away")
         self.assertTrue((Path(s["last_scan"]) / "pass.raw").exists())
+        # the scan of the frames follows from there, with no way home and no calibration
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 2], "mirror": False}); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertFalse(any("Holder home" in line for line in s["log"]), s["log"])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1][0]["first_line"], passes[-1]["first_line"] - 12 * passes[-1]["lines"])
+
+    def test_a_preview_of_frames_beyond_the_holder_goes_on_from_where_it_stands(self):
+        # 2026-12-13: before, frame 3 beyond the holder sent it home, and the preview began there with a calibration
+        station = self.previewed()
+        calls = self.spied(station)
+        station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False}); wait(station)
+        self.assertTrue(station._driver.strip_open)
+        here = station._driver.strip_position
+        from unittest import mock
+        with mock.patch.object(framescan, "preview_span", lambda window: (window[0] // 12, -(-window[1] // 12))):
+            station.scan_frames({"name": "preview", "exposures": [3, 0, 2], "mirror": False, "preview": True}); s = wait(station)
+        self.assertIsNone(s["error"])
+        self.assertFalse(any("Holder home" in line for line in s["log"]), s["log"])
+        self.assertEqual(len(calls), 2)  # the preview of the frames in the same strip
+        passes = calls[1]
+        self.assertTrue(passes[0]["crossing"] and not passes[0].get("reverse") and passes[0]["first_line"] == here)
+        self.assertEqual([p["frame"] for p in passes if not p.get("crossing")], [2, 1])  # then backward, the last first
+        self.assertTrue(station._driver.strip_open)
 
     def test_a_holder_left_waiting_too_long_goes_home(self):
         station = self.previewed()
@@ -775,7 +968,8 @@ class FrameByFrame(Base):
         out, size = Path(s["last_scan"]), session.LINE_BYTES
         about = __import__("json").loads((out / "scan.json").read_text())
         self.assertEqual([f["passes"] for f in about["frames"]], [[2.5, 6], [3.3]])
-        self.assertEqual(s["pass"]["total"], 50 * 2 + 40)  # lines of all passes
+        passes = framescan.from_where([dict(self.FRAMES[0], sweep=[2.5, 6]), dict(self.FRAMES[2], sweep=[3.3])], None, stay=True)
+        self.assertEqual(s["pass"]["total"], sum(p["lines"] for p in passes))  # lines of all passes, the crossing too
         with open(out / "pass.raw", "rb") as f:  # the simulation gives both passes the same lines: the join is those lines
             f.seek(100 * size)
             got = np.frombuffer(f.read(50 * size), dtype="<u2").astype(int)
@@ -803,9 +997,10 @@ class FrameByFrame(Base):
         self.assertIsNone(s["error"])
         self.assertEqual((calls[1]["sensor_speed"], calls[1]["average"]), (1, False))
         time.sleep(1.1)
+        station.settle(5)  # the holder waited where the scans left it: home
         station.scan_frames({"name": "preview", "exposures": [3, 0, 0], "mirror": False, "preview": True, "ultra": True})
         self.assertIsNone(wait(station, 60)["error"])
-        self.assertNotIn("sensor_speed", calls[2])  # the preview reads one row at 300 dpi
+        self.assertNotIn("sensor_speed", calls[2])  # the preview from the home sensor reads one row at 300 dpi
 
     def test_ultra_frames_do_not_land_on_normal_ones_and_add_to_earlier_ultra_ones(self):
         json, size = __import__("json"), session.LINE_PIXELS * 2 * 6  # ultra: 10368 pixels a line, 7200 lines an inch
@@ -902,7 +1097,9 @@ class FrameByFrame(Base):
         station.scan_frames({"name": "preview", "frames": [{"exposure": 2.5, "colours": True}, {"exposure": 0}, {"exposure": 3.3}], "mirror": False})
         s = wait(station, 60)
         self.assertIsNone(s["error"])
-        self.assertEqual((s["pass"]["got"], s["pass"]["total"]), (140, 140))  # lines of all passes, counted in sensor bytes
+        passes = framescan.from_where([dict(self.FRAMES[0], sweep=[2.5, 6]), dict(self.FRAMES[2], sweep=[3.3])], None, stay=True)
+        lines = sum(p["lines"] for p in passes)
+        self.assertEqual((s["pass"]["got"], s["pass"]["total"]), (lines, lines))  # lines of all passes, counted in sensor bytes
         texts = [t for st, t in seen]
         self.assertIn("Frame 1 of 2: pass 2 of 2 at exposure 6", texts)
         self.assertIn("Joining the rows of the sensor", texts)
@@ -913,6 +1110,14 @@ class Activity(Base):
     """What the page shows of the job under way (snapshot "activity") and the rows a later pass of a frame rewrites."""
 
     FRAMES, station = FrameByFrame.FRAMES, FrameByFrame.station
+
+    def setUp(self):
+        """The short holder of FrameByFrame's frames."""
+        super().setUp()
+        from unittest import mock
+        patcher = mock.patch.multiple(framescan, LEAST_FIRST_LINE=0, FAR_END_EARLY=0, CROSS_LEAST=24)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def recorded(self, station):
         seen = []
@@ -944,7 +1149,8 @@ class Activity(Base):
                   for st, _, m in seen if st == "pass"]
         self.assertEqual(sorted(set(passes)), [(1, 1, 2, 1, 2, 2.5), (1, 1, 2, 2, 2, 6), (3, 2, 2, 1, 1, 3.3)])
         self.assertIn("Frame 1 of 2: pass 2 of 2 at exposure 6", [t for st, t, _ in seen if st == "pass"])
-        self.assertIn("returning", stages)
+        self.assertIn("moving", stages)  # the crossing to frame 3; the holder then waits there (no way home)
+        self.assertNotIn("returning", stages)
         self.assertLess(stages.index("calibrating"), stages.index("pass"))
         self.assertIn("pass", polled)
 
@@ -1086,3 +1292,93 @@ class JoinedWidth(unittest.TestCase):
                 scanner.join_frames(out, [{"first_line": 10, "window": [0, 1, 0, 1]}], width=width)
                 self.assertEqual(frames.pass_width(out / "pass.raw"), width)
                 self.assertEqual((out / "pass.raw").stat().st_size, session.pass_lines(frames.DPI) * width * 6)
+
+    def test_a_frame_reaching_past_the_end_is_cut_there(self):
+        """A frame at the far end, laid where its picture is: the lines past the last of the pass are left out."""
+        with tempfile.TemporaryDirectory() as d:
+            out, whole = Path(d), session.pass_lines(frames.DPI)
+            np.full((6, frames.WIDTH, 3), 7, "<u2").tofile(out / "part-1.raw")
+            scanner.join_frames(out, [{"first_line": whole - 4, "window": [0, 1, 0, 1]}])
+            self.assertEqual((out / "pass.raw").stat().st_size, whole * frames.WIDTH * 6)
+            got = np.memmap(out / "pass.raw", dtype="<u2", mode="r").reshape(whole, frames.WIDTH, 3)
+            self.assertTrue((got[whole - 4:] == 7).all() and not got[whole - 5].any())
+
+
+class Placement(unittest.TestCase):
+    """Where a frame scanned in a strip lies: its picture matched in the preview (late_by_preview, preview_place) or in
+    the pass before (late_lines). The places within a line of the preview were compared a line over and told as
+    another lateness before 2026-12-13 (the author's scan 20261213-001225 read -129 for -114)."""
+
+    SCALE = frames.DPI // 300
+    PIXELS = 200  # a narrow line: late_by_preview takes the width from the preview
+
+    def film(self, lines: int, smooth: bool = False) -> np.ndarray:
+        """Lines x PIXELS x 3 of 3600 dpi: noise, or (`smooth`) waves slow along the holder."""
+        if smooth:
+            y, x = np.mgrid[0:lines, 0:self.PIXELS]
+            green = 30000 + 20000 * np.sin(2 * np.pi * (y / 4000 + x / 50))
+        else:
+            green = np.random.default_rng(5).integers(1000, 60000, (lines, self.PIXELS))
+        return np.repeat(green[:, :, None], 3, axis=2).astype("<u2")
+
+    def preview_of(self, film: np.ndarray) -> np.ndarray:
+        n = len(film) // self.SCALE
+        return film[: n * self.SCALE].reshape(n, self.SCALE, self.PIXELS, 3).mean(axis=1).astype("<u2")
+
+    def test_the_lateness_to_the_line(self):
+        film = self.film(8400)
+        preview = self.preview_of(film)
+        at = 2405
+        for late in (-114, 5, 77, 0):
+            part = film[at - late : at - late + 1800]  # line i of the part shows line at + i - late of the film
+            self.assertEqual(scanner.late_by_preview(part, preview, at), late)
+
+    def test_ultra_is_thinned_to_3600_first(self):
+        film = self.film(8400)
+        preview = self.preview_of(film)
+        at, late = 2405, -101
+        part = film[at - late : at - late + 1800]
+        wide = np.repeat(np.repeat(part, 2, axis=0), 2, axis=1)  # 7200 lines, 10368 pixels of a line of 5184
+        self.assertEqual(scanner.late_by_preview(wide, preview, at, per=2), late)
+        f = {"first_line": 2 * at, "window": [0, 1, 0, 1]}
+        self.assertEqual(scanner.preview_place(wide, preview, f, ultra=True), 2 * (at - late))
+
+    def test_the_place_is_in_the_lines_of_the_cut(self):
+        """The plan puts the cut 98 lines before 12 x the preview's window: a part sent to first_line (of the cut's
+        lines) is looked for 98 lines later in the preview, and laid where its picture lies in the cut's lines."""
+        film = self.film(8400)
+        preview = self.preview_of(film)
+        at, late, off = 2405, -16, -98
+        part = film[at - off - late : at - off - late + 1800]
+        f = {"first_line": at, "window": [3000, 4000, 0, 1], "cut": [3000 + off, 4000 + off, 0, 1]}
+        self.assertEqual(scanner.preview_place(part, preview, f), at - late)
+        self.assertEqual(scanner.preview_place(self.film(1800)[::-1].copy(), preview, f), at)  # nothing matches: where it was sent
+
+    def test_a_match_at_the_end_of_the_reach_is_no_place(self):
+        film = self.film(8400, smooth=True)
+        preview = self.preview_of(film)
+        at = 2405
+        part = film[at - 480 : at - 480 + 2400]  # 480 lines late, past the reach of 384
+        self.assertEqual(scanner.late_by_preview(part, preview, at), 0)
+        self.assertEqual(scanner.late_by_preview(part, preview, at, reach=45), 480)
+        before = film[:6000]
+        part = film[at - 40 : at - 40 + 600]
+        self.assertEqual(scanner.late_lines(part, before, at), 0)  # reach 24
+        self.assertEqual(scanner.late_lines(part, before, at, reach=48), 40)
+
+    def test_frames_placed_by_the_preview_are_not_moved_against_the_pass_before(self):
+        whole = session.pass_lines(300)
+        film = self.film(whole)
+        with tempfile.TemporaryDirectory() as d:
+            base, out = Path(d, "base"), Path(d, "out")
+            base.mkdir(); out.mkdir()
+            np.zeros((whole, frames.WIDTH, 3), "<u2").tofile(base / "pass.raw")
+            data = np.memmap(base / "pass.raw", dtype="<u2", mode="r+").reshape(whole, frames.WIDTH, 3)
+            data[:, 1100 : 1100 + self.PIXELS] = film  # among the pixels late_lines compares
+            data.flush(); del data
+            part = np.zeros((300, frames.WIDTH, 3), "<u2")
+            part[:, 1100 : 1100 + self.PIXELS] = film[1000 - 10 : 1300 - 10]  # 10 lines late against the pass before
+            for placed, late in ((False, 10), (True, 0)):
+                part.tofile(out / "part-1.raw")
+                got = scanner.join_preview(out, [{"first_line": 1000}], base, [[0, 1, 0, 1]], placed=placed)
+                self.assertEqual(got, [late])

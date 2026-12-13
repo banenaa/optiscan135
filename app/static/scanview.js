@@ -39,7 +39,7 @@ view.append(picture, loupe, bar, empty);
 loupe.dataset.fit = "float";  // checked against the buttons by tools/uifit.mjs
 for (const el of [picture, loupe]) el.dataset.tip = "";  // no hint over the picture itself: it would lie on the grain
 const ctx = picture.getContext("2d"), glass = loupe.querySelector("canvas"), glassCtx = glass.getContext("2d");
-const HEAD = "The pass, large and raw: the negative as the sensor read it (the frames are developed on the Cut table and in Edit). ";
+const HEAD = "The pass, large and raw: the negative as the sensor read it (the frames are developed in Cut and in Edit). ";
 const HANDS = "Drag: move. Wheel: along the pass. Pinch, or Cmd/Ctrl and the wheel: zoom. Click: full size at that place. Right click: back to the size before. Double click: back to the width of the pass. Arrows move, 1 is 100 %, 0 or F the width, PageUp and PageDown the frame before and after.";
 
 const MARGIN = 10, TOP = 40;       // the room round the pass shown whole; TOP holds the buttons
@@ -179,7 +179,7 @@ function place() {
   else { cx = within(cx, rect.width / 2 / w, 1 - rect.width / 2 / w); x = rect.width / 2 - cx * w; }
   if (h <= room) { cy = 0.5; y = TOP + (room - h) / 2 - (mode === "whole" ? MARGIN / 2 : 0); }
   else {
-    if (src.live && follow) cy = (rect.height / 2 - (rect.height * 0.8 - ((sensor ? sensor.row : rows) / src.H) * h)) / h;  // the rows being read low in the view, what was read above them
+    if (src.live && follow) cy = (rect.height / 2 - (rect.height * (sensor?.back ? 0.2 : 0.8) - ((sensor ? sensor.row : rows) / src.H) * h)) / h;  // the rows being read low in the view, what was read above them; a backward pass: high, what was read below
     cy = within(cy, (rect.height / 2 - TOP) / h, 1 - rect.height / 2 / h);  // the first lines clear of the buttons
     y = rect.height / 2 - cy * h;
   }
@@ -442,7 +442,7 @@ window.addEventListener("optiscan:snapshot", (e) => {
 });
 window.addEventListener("optiscan:sensor", (e) => {  // scanner.js: the row of the live picture the scanner reads now
   const d = e.detail || {}, was = sensor;
-  sensor = d.on ? { row: d.row, dim: !!d.dim } : null;
+  sensor = d.on ? { row: d.row, dim: !!d.dim, back: !!d.back } : null;
   if (src?.live && sensor && !sensor.dim && sensor.row > 0 && snapPass?.frames_total && jobAt === null) jobAt = sensor.row / src.H;
   if (src?.live && shown() && (sensor || was)) draw();
 });

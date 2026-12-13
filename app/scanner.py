@@ -27,7 +27,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import frames, framescan, load as load_seq, meter, scan as scan_seq, session  # noqa: E402
-from optiscan.driver import Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning  # noqa: E402
+from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning  # noqa: E402
 from optiscan.usbio import ScannerNotFound  # noqa: E402
 from optiscan.picture import defects, fill  # noqa: E402  (numpy, like the rest of the station)
 
@@ -35,7 +35,7 @@ SCANS = ROOT / "local" / "scans"
 CALIBRATION_FILE = "scanner-calibration.json"  # in SCANS: what the last calibration found; a new one replaces it
 CALIBRATION_DIR = "calibration"  # in SCANS: the passes of the calibration (no pass.raw directly in it, so no scan list shows them)
 STRIP_PIXELS = 43          # every 43rd pixel of the sensor, as app/server.py's strip
-STRIP_WAIT_SECONDS = 600.0  # how long the holder waits at the far end after a preview for Scan; then it is brought home
+STRIP_WAIT_SECONDS = 600.0  # how long the holder waits away from the home sensor after a preview or a scan for the next Scan; then it is brought home
 LOAD_WAIT_SECONDS = 120.0  # how long Load waits for the holder to be pushed in
 LOG_LINES = 50
 DPIS = (300, 1200, 1800, 3600, 7200)  # below 3600: the fast passes of scan --dpi, in half steps, exposure 1
@@ -126,6 +126,7 @@ class Station:
         self._worker = None
         self._busy = None
         self._connected, self._stale = False, False
+        self._out_after = False  # the Stop that runs came from Eject: the holder comes out after it
         self._inside = False  # a pass stopped with the holder inside: Connect starts nothing until Eject has brought it out
         self._status, self._message, self._error = None, "", None
         self._holder = None  # True: loaded, False: out, None: not known
@@ -137,6 +138,7 @@ class Station:
         self._fine: list = []  # the same pass FINE times finer, for the large picture of the Scan window
         self._pending = bytearray()
         self._lines = 0
+        self._only = None  # (colours shown, factor) of a later pass of a frame while it runs: see _scan_frames
         self._back = None  # (first line, lines) of the strip a backward pass covers while it runs: its lines count down
         self._line_bytes = session.LINE_BYTES
         self._raw = None  # where the raw lines of the pass under way (or made last) are on the disk (Station.raw_lines)
@@ -157,10 +159,10 @@ class Station:
         self._revision = 0  # of the strip: +1 on every batch of rows rewritten after they were shown (_over, _strip_from)
         self._changes: dict = {"coarse": [], "fine": []}  # per rewrite batch: (revision, first row, end row)
         # The strip without idle moves (Driver.strip_preview, strip_frames; docs/protocol.md, "A strip without idle moves"):
-        # Preview leaves the holder at the far end and Scan starts backward from there. False: as before, the holder
-        # home after the preview.
+        # Preview leaves the holder at the far end and Scan goes on from there, and every Scan from where the one before
+        # left it ("Every scan from where the holder stands"). False: as before, the holder home after the preview.
         self.one_way = True
-        self._strip_since = None  # when the preview left the holder at the far end (time.monotonic)
+        self._strip_since = None  # when a preview or a scan left the holder away from the home sensor (time.monotonic)
 
     # ---- what the page asks ----
     def snapshot(self) -> dict:
@@ -169,6 +171,7 @@ class Station:
             if self._pass:
                 p = dict(self._pass)
                 end = p.pop("end", None)
+                p["id"] = int(p["start"] * 1000)  # which pass these rows are of: the page drops the rows of another one
                 p["seconds"] = round((end or time.monotonic()) - p.pop("start"), 1)
                 p["rows"] = len(self._rows)
                 p["fine_rows"] = len(self._fine)
@@ -182,6 +185,7 @@ class Station:
                 # of a frame the rows are there already, and only this says where the pass is
                 at = self._lines if self._back is None else max(self._back[0], 2 * self._back[0] + self._back[1] - self._lines)
                 p["at_line"] = at
+                p["backward"] = self._back is not None  # the rows are there and the pass comes up them: the page follows at_fine
                 p["at_fine"] = round(at / fine_step(p["dpi"]), 2)
             status = self._status
             model = status["usb"]["model"] if status else None
@@ -321,6 +325,7 @@ class Station:
                 return False
             self._plan, self._previewed, self._strip_root, self._scanned, self._loaded_at = None, {}, None, {}, time.time()
             self._rows, self._fine, self._pending, self._lines, self._back = [], [], bytearray(), 0, None
+            self._only = None
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass, self._error, self._folder, self._raw = None, None, None, None
             self._message = "New strip: Preview finds its frames."
@@ -412,7 +417,7 @@ class Station:
         """The scan frame by frame: `options` has "name" (the preview among the scans), "frames" (one entry per
         frame of its plan: {"exposure": a number from 1 to FRAME_MOST, or 0 to leave the frame out, "colours":
         true for a pass of their own for green and blue}; "exposures", a list of numbers, is the same without
-        "colours") and "mirror". With "preview" true every pass is a quick one at 300 dpi (framescan.preview_sweeps):
+        "colours") and "mirror". With "preview" true every pass is a quick one at 300 dpi (framescan.preview_weave):
         the frames as they come out at these exposures, in a fraction of the time."""
         with self._lock:
             if self._busy:
@@ -470,9 +475,12 @@ class Station:
             identity = dict(self._status["usb"]) if self._status else {}
         return defects.save(self.calibration_path(), result, identity, source)
 
-    def cancel(self) -> None:
+    def cancel(self, eject: bool = False) -> None:
+        """Stops what runs. A pass: the chip brings the holder home and it stays inside, ready for the next Preview or
+        Scan; with `eject` (the Eject button during a pass) it then comes out."""
         with self._lock:  # under the lock of _submit, so a Cancel cannot land on the next job after its reset
             if self._driver is not None and self._busy in ("load", "prepare", "scan", "calibrate"):
+                self._out_after = bool(eject)
                 self._driver.cancel()  # only sets an event: does not block
 
     # ---- machinery ----
@@ -503,7 +511,7 @@ class Station:
         with self._lock:
             if self._busy:
                 return False
-            self._busy, self._error = name, None
+            self._busy, self._error, self._out_after = name, None, False
             self._forget_cancel()  # a Cancel from here on belongs to this job, and is kept until a driver call sees it
             if self._worker is None:
                 self._worker = threading.Thread(target=self._work, daemon=True, name="scanner")
@@ -521,6 +529,18 @@ class Station:
     def _cancelled(self) -> bool:
         return bool(getattr(self._driver, "cancelled", False))
 
+    def _eject_if_asked(self) -> None:
+        """An Eject pressed while a job ran but no pass was reading (the way home before a scan, the join, the
+        development) stopped nothing: once the job is done the holder comes out. After a Stopped, _problem has
+        dealt with it already (the holder is out, or the state is stale)."""
+        with self._lock:
+            asked = (self._out_after and self._busy == "scan" and self._holder is True and self._connected
+                     and not self._stale)
+            self._out_after = False
+        if asked:
+            self._forget_cancel()  # the cancel of the Eject must not stop its own way out
+            self._eject()
+
     def _work(self) -> None:
         while True:
             try:
@@ -533,8 +553,12 @@ class Station:
                 continue
             self._heard = False  # a button pressed during a job is dropped, as the vendor's driver drops it
             try:
-                fn()
-            except Exception as e:  # nothing here may kill the worker
+                try:
+                    fn()
+                except Exception as e:  # nothing here may kill the worker
+                    self._fail("usb", f"{type(e).__name__}: {e}")
+                self._eject_if_asked()
+            except Exception as e:
                 self._fail("usb", f"{type(e).__name__}: {e}")
             finally:
                 with self._lock:
@@ -547,7 +571,7 @@ class Station:
         into the snapshot; the page then does what its own button does."""
         if (self._strip_since is not None and time.monotonic() - self._strip_since > STRIP_WAIT_SECONDS and self._strip_open()):
             self._strip_since = None
-            self._say("No scan followed the preview: the holder goes home.")
+            self._say(f"No scan for {STRIP_WAIT_SECONDS / 60:g} minutes: the holder goes home.")
             self._submit("home", self._strip_home)
             return
         with self._lock:
@@ -659,6 +683,13 @@ class Station:
 
     def _problem(self, e: Exception) -> None:
         """Turns what a driver call raised into the error of the snapshot."""
+        out = self._out_after or EJECT_PRESSED in str(getattr(e, "reason", ""))  # Eject of the page or of the scanner
+        if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False) and not out:
+            # Stop: the holder is back at the home sensor and stays inside; the next pass starts from what a pass ended
+            # early leaves (calibrate.after_pass_problem). The preview and its frames stay: the film has not moved.
+            self._say("Stopped. The holder is inside: Preview or Scan again, or Eject.")
+            self._holder, self._inside = True, False
+            return
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False):
             # the holder is back at the home sensor, as after a whole pass: the eject brings it out (no standby, as the
             # page's Eject: the next holder pushed in is loaded by itself)
@@ -738,7 +769,7 @@ class Station:
             self._say("Cancelled.")
             return
         if self._strip_open():
-            self._say("Ready: the holder waits at the far end for the scan.")
+            self._say("Ready: the holder waits inside for the scan.")
             return
         try:
             stage = driver.stage()["stage"]
@@ -787,29 +818,50 @@ class Station:
         return result
 
     def _strip_open(self) -> bool:
-        """The holder waits at the far end after a preview (Driver.strip_preview)."""
+        """The holder waits away from the home sensor: at the far end after a preview (Driver.strip_preview), or where
+        the last pass of a scan from there stopped (Driver.strip_frames)."""
         return bool(getattr(self._driver, "strip_open", False))
 
+    def _strip_far(self) -> bool:
+        """The holder waits at the far end, where a whole preview left it: the next preview runs backward from there."""
+        return self._strip_open() and bool(getattr(self._driver, "strip_far", True))
+
     def _strip_home(self) -> bool:
-        """The holder home from the far end, where a preview left it, before anything that starts at the home sensor.
-        True when it is home (or was there already)."""
+        """The holder home from where an open strip left it (the far end after a preview, or where a scan of frames
+        stopped), before anything that starts at the home sensor. True when it is home (or was there already)."""
         if not self._strip_open():
             return True
-        self._stage("returning", "Holder returning from the far end")
+        self._stage("returning", "Holder returning to the home sensor")
         self._strip_since = None
-        return self._call("scan", lambda d: d.strip_home(), "Holder home.") is not None
+        if self._call("scan", lambda d: d.strip_home(), "Holder home.") is not None:
+            return True
+        if self._strip_open():  # refused before anything was sent (a Cancel just before): the wait timer runs again
+            self._strip_since = time.monotonic()
+        return False
 
-    def settle(self, seconds: float = 40.0) -> None:
-        """Before the program closes: a holder waiting at the far end is brought home (nothing else knows afterwards
-        that it is there). Waits up to `seconds` for it."""
+    def settle(self, seconds: float = 60.0) -> None:
+        """Before the program closes: a holder waiting away from the home sensor is brought home (nothing else knows afterwards
+        that it is there). A job that runs is stopped if it is in a pass (cancel: the chip brings the holder home) and
+        waited for, then the way home; up to `seconds` for the job and again up to `seconds` for the way home."""
+        def idle(within: float) -> bool:
+            end = time.monotonic() + within
+            while time.monotonic() < end:
+                with self._lock:
+                    if self._busy is None:
+                        return True
+                time.sleep(0.1)
+            return False
+
+        with self._lock:
+            busy = self._busy
+        if busy is not None:
+            if busy == "scan":
+                self.cancel()
+            if not idle(seconds):
+                return
         if not self._strip_open() or not self._submit("home", self._strip_home):
             return
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            with self._lock:
-                if self._busy is None:
-                    return
-            time.sleep(0.1)
+        idle(seconds)
 
     def _loaded(self) -> None:
         """After a holder load: its frames are found by a new preview."""
@@ -894,8 +946,9 @@ class Station:
         one_way = (self.one_way and dpi == framescan.PREVIEW_DPI and speed == 2 and not calibration
                    and hasattr(self._driver, "strip_preview"))
         # a preview before left the holder at the far end: another preview runs backward from there and the chip
-        # brings the holder home (Driver.strip_preview); anything else has the holder brought home first
-        back = one_way and self._strip_open()
+        # brings the holder home (Driver.strip_preview); anything else has the holder brought home first (a holder
+        # left among the frames by a scan of them too: the whole preview starts at the home sensor)
+        back = one_way and self._strip_far()
         if not back and not self._strip_home():
             return
         self._strip_since = None
@@ -912,6 +965,7 @@ class Station:
             k = strip_step(dpi)
             self._line_bytes = session.LINE_BYTES * (3 - speed)  # speed 1: lines of 10368 pixels
             self._rows, self._fine, self._pending, self._lines, self._back = [], [], bytearray(), 0, None
+            self._only = None
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass = {"got": 0, "total": session.pass_lines(dpi), "of_rows": -(-session.pass_lines(dpi) // k),
                           "dpi": dpi, "exposure": exposure, "start": time.monotonic(),
@@ -1090,8 +1144,9 @@ class Station:
 
     def _scan_frames(self, chosen: list, mirror: bool, preview: bool = False, name: str = "", every: list = (), ultra: bool = False,
                      half: bool = False) -> None:
-        """Every frame of `chosen` by passes of its own (Driver.scan_frames), one per exposure of its "sweep", the
-        first forward and at 3600 dpi the later ones back and forth (framescan.there_and_back); the passes of a frame joined into one (tools/merge.py: every colour takes the light of every pass
+        """Every frame of `chosen` by passes of its own (Driver.scan_frames, or strip_frames from where the holder
+        waits), one per exposure of its "sweep", from where the holder stands, at 3600 dpi back and forth run by run
+        (framescan.from_where, ultra_weave, preview_weave); the passes of a frame joined into one (tools/merge.py: every colour takes the light of every pass
         that does not cut it off); then the frames put together as one pass.raw, each at its lines of a whole
         pass and nothing in between, with the windows of the plan as its cut: the scan opens like any other.
 
@@ -1109,15 +1164,21 @@ class Station:
             self._folder = out  # the page shows where the files of the passes go
         ultra = ultra and not preview
         half = half and not preview and not ultra
-        # After a preview that left the holder at the far end (Driver.strip_preview) a scan at 3600 dpi goes on from
-        # there: the first exposure of the frames backward, the last frame first, the further ones forward and backward
-        # in turn (framescan.from_far_end), with the preview's calibration. Anything else starts at the home sensor.
-        strip = not ultra and self._strip_open()  # a preview of the frames too: at 300 dpi, the holder home after it
-        if strip and preview and len({len(f["sweep"]) for f in chosen}) > 1:
-            strip = False  # frames previewed at different numbers of exposures: from the home sensor, as before
+        # With the holder away from the home sensor in an open strip (after a preview, Driver.strip_preview, or after
+        # a scan of frames that left it where its last pass stopped) a scan at 3600 dpi goes on from where it stands,
+        # with the preview's calibration: to the nearer end of the frames (a crossing at 300 dpi over what is not
+        # scanned), then run by run of neighbours the exposures back and forth (framescan.from_where); the holder then
+        # stays where the last pass stopped, for the next scan, until STRIP_WAIT_SECONDS. From the home sensor the same
+        # plan after one fast move, in a run of its own that is left open the same way (Driver.scan_frames with `stay`;
+        # 2026-12-13, before: framescan.there_and_back, home between frames apart and after every scan). Ultra
+        # resolution the same way with passes at 7200 dpi, every one forward, the holder going back by crossings at 300
+        # dpi (framescan.ultra_weave; from the home sensor a run of 7200 that ends there). A preview of the frames goes
+        # on from where the holder stands (framescan.preview_weave: forward first past the last frame when one lies
+        # beyond it, then backward) and stays too.
+        strip = self._strip_open()
+        position = getattr(self._driver, "strip_position", None) or framescan.far_end()
         if not strip and not self._strip_home():
             return
-        self._strip_since = None
         plan_name = name  # the preview whose plan the frames come from: a frame from the far end is placed against it
         dpi = framescan.PREVIEW_DPI if preview else 7200 if ultra else frames.DPI  # ultra: both rows kept, 7200 along
         speed = 2 if preview and not strip else 1  # from the far end with the calibration of the preview: both rows
@@ -1135,17 +1196,26 @@ class Station:
             return [window[0] * 2, window[1] * 2, *window[2:]] if ultra else list(window)
 
         # "frame": from 1 among the chosen; "at_line": the first line of the pass in a whole pass at `dpi`
-        # the frames in one go forward, each at its own exposure, no return between them (framescan.chain_sweeps)
-        # at 7200 the frames' lines twice as many, their pixels in lines of 10368
-        # at 3600 the later passes of a frame (OptiScan) run back and forth over it, the holder not coming home in
-        # between (framescan.there_and_back, the author's choice of 2026-12-12); a backward pass is made at 3600 only
-        passes = framescan.from_far_end(chosen, getattr(self._driver, "strip_position", None), dpi) if strip else framescan.there_and_back(chosen) if dpi == frames.DPI else framescan.chain_sweeps(
-            [{**f, "first_line": 2 * f["first_line"], "lines": 2 * f["lines"],
-              **({"pixels": [2 * v for v in f["pixels"]]} if "pixels" in f else {})} for f in chosen] if ultra else chosen, dpi)
+        # at 3600 the frames run by run, the later passes of a frame (OptiScan) back and forth over its run, the holder
+        # not coming home in between, from the home sensor or from where it waits (framescan.from_where); a backward
+        # pass is made at 3600 only
+        # at 7200 every pass forward, the holder back by a crossing at 300 dpi; the pixels in lines of 10368
+        # a preview: the exposures of the frames back and forth at 300 dpi, no way home in between (framescan.preview_weave)
+        opens = not strip and not preview and not ultra  # a run from the home sensor left open where it stops
+        try:
+            passes = (framescan.preview_weave(chosen, position if strip else None, stay=strip) if preview
+                      else framescan.ultra_weave([{**f, **({"pixels": [2 * v for v in f["pixels"]]} if "pixels" in f else {})} for f in chosen],
+                                                 position if strip else None, stay=strip) if ultra
+                      else framescan.from_where(chosen, position if strip else None, stay=True))
+        except ValueError as e:  # nothing sent: a holder waiting stays waiting, and goes home in time
+            self._fail("refused", f"Frames not scanned: {e}.")
+            return
+        self._strip_since = None
+        lead = next(p for p in passes if not p.get("crossing"))  # the first pass of a frame (a crossing is not one)
         first = {p["frame"]: p for p in passes if p["pass_of_frame"] == 0}
         if preview:  # where each frame lies in the scan's own lines
             per_line = frames.DPI // dpi
-            late = round(framescan.FAR_END_EARLY / per_line) if strip else 0  # where the picture of a pass from the far end lies
+            late = round(framescan.PREVIEW_EARLY / per_line) if strip else 0  # where the picture of a pass from the far end lies
             chosen = [{**f, "first_line": first[n]["at_line"] + late, "window": [f["window"][0] // per_line, -(-f["window"][1] // per_line), *f["window"][2:]]}
                       for n, f in enumerate(chosen, 1)]
         else:  # each frame's part of the chain begins half way from the frame before
@@ -1172,23 +1242,25 @@ class Station:
             """The rows of the strip from the end of `rows` up to row `upto`: of the preview before, else empty."""
             if kept is None:
                 return list(np.zeros((max(0, upto - len(rows)), width, 3), dtype="<u2"))
-            return [thin(kept[i * step], pixels) for i in range(len(rows), min(upto, -(-whole // step)))]
+            # the rows count lines of the pass made here; the scan before is in its own (half resolution: 1800 dpi)
+            return [thin(kept[i * step * out_whole // whole], pixels) for i in range(len(rows), min(upto, -(-whole // step)))]
 
         with self._lock:
             self._line_bytes = session.LINE_BYTES * (3 - speed)  # speed 1: the driver counts the lines of both rows (10368 pixels)
             self._rows, self._fine, self._pending, self._lines, self._back = [], [], bytearray(), 0, None
+            self._only = None
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass = {"got": 0, "total": sum(p["lines"] for p in passes), "of_rows": -(-whole // k), "frames_total": len(chosen),
-                          "dpi": dpi, "exposure": passes[0]["exposure"], "start": time.monotonic(), "frame": chosen[0]["number"],
+                          "dpi": dpi, "exposure": lead["exposure"], "start": time.monotonic(), "frame": chosen[lead["frame"] - 1]["number"],
                           "line_pixels": width, "raw": speed == 2}  # at speed 1 the raw lines are not served while it runs (raw_lines), only the rough strip
             self._raw = {"kind": "frames", "out": out, "passes": passes, "whole": whole, "width": width, "dpi": dpi, "mirror": mirror,
                          "kept": kept, "got": [0] * len(passes), "joined": False}
-            self._hist, self._hist_basis, self._hist_exposure = fill.Histogram(), "film", passes[0]["exposure"]
+            self._hist, self._hist_basis, self._hist_exposure = fill.Histogram(), "film", lead["exposure"]
             if strip:  # the frames come last first: the rows of the whole strip are there from the start and every pass is drawn over them
                 self._rows.extend(between(self._rows, -(-whole // k), k, STRIP_PIXELS, STRIP_WIDTH))
                 self._fine.extend(between(self._fine, -(-whole // kf), kf, FINE_PIXELS, FINE_WIDTH))
         at, got = [-1], [0] * len(passes)
-        count = {f: sum(1 for p in passes if p["frame"] == f) for f in range(1, len(chosen) + 1)}
+        count = {f: sum(1 for p in passes if p["frame"] == f and not p.get("crossing")) for f in range(1, len(chosen) + 1)}
 
         def where(p: dict) -> dict:
             return {"frame": chosen[p["frame"] - 1]["number"], "frame_index": p["frame"], "frames_total": len(chosen),
@@ -1203,7 +1275,15 @@ class Station:
             with self._lock:
                 self._pending = bytearray()
                 self._lines = p["at_line"]  # passes of one frame start at the same line: row i of each is row i of the strip
-                self._back = (p["at_line"], p["lines"]) if p.get("reverse") else None  # a backward pass: its lines come from the far end
+                # a crossing at 300 dpi in a scan at 3600: its lines (not shown) as lines of the scan, for where it is
+                span = p["lines"] * (dpi // p["dpi"]) if p.get("dpi", dpi) < dpi else p["lines"]
+                self._back = (p["at_line"], span) if p.get("reverse") else None  # a backward pass: its lines come from the far end
+                # A later pass of a frame is made for the colours that can take its exposure (the plan's "limits":
+                # red runs full first): only those are shown, brought to the light of the frame's first pass, the
+                # others dark. They are full in it and made red stripes of the picture (the author, 2026-12-12).
+                f, self._only = chosen[p["frame"] - 1], None
+                if p["pass_of_frame"] > 0 and len(f.get("limits") or ()) == 3:
+                    self._only = ([p["exposure"] <= 1.001 * limit for limit in f["limits"]], f["sweep"][0] / p["exposure"])
                 if p["pass_of_frame"] == 0:
                     self._rows.extend(between(self._rows, -(-p["at_line"] // k), k, STRIP_PIXELS, STRIP_WIDTH))
                     self._fine.extend(between(self._fine, -(-p["at_line"] // kf), kf, FINE_PIXELS, FINE_WIDTH))
@@ -1217,7 +1297,9 @@ class Station:
             # The fill shows the first pass of a frame. A later pass (a longer exposure) is shown by itself as it comes,
             # over the rows of the pass before and not rescaled by the exposures (that made the live picture red,
             # 2026-12-10, OptiScan of frames 2 and 3); the join shows the passes together.
-            if p["pass_of_frame"] == 0:
+            if p.get("crossing"):
+                pass  # the holder only passes here: nothing of it is shown
+            elif p["pass_of_frame"] == 0 and not strip:
                 self._on_data(data, k)
             else:
                 self._over(data, k)
@@ -1233,8 +1315,13 @@ class Station:
             p = passes[number]
             n, f = p["pass_of_frame"] + 1, p["frame"]
             label = f"Frame {f} of {len(chosen)}" + (f": pass {n} of {count[f]}" if count[f] > 1 else "")
+            if p.get("crossing"):
+                self._stage("moving", "On to the next frame")
+                return
             if lines_in < p["lines"]:
                 self._stage("pass", f"{label} at exposure {p['exposure']:g}", **where(p))
+            elif p.get("stay") and number + 1 == len(passes):  # the holder waits here for the next scan
+                self._stage("pass", f"{label} done: the holder waits there for the next scan", **where(p))
             elif p.get("stay"):  # the next pass starts from here: of the next frame, or of this one the other way
                 self._stage("pass", f"{label} done: on to the next {'pass' if passes[number + 1]['frame'] == f else 'frame'}", **where(p))
             elif number + 1 < len(passes):
@@ -1281,6 +1368,8 @@ class Station:
                     continue
                 begin(i)
                 fed[i] += len(data)
+                if p.get("crossing"):
+                    continue  # the holder only passes here
                 if p["pass_of_frame"] == 0 and not strip:
                     self._on_data(data, k, False)
                 else:  # a later pass of a frame is shown by itself, over the rows of the pass before
@@ -1293,35 +1382,51 @@ class Station:
             pass  # the scan's own check says what is wrong
         # derived: everything before the first data (the calibration and the move to the first frame) is shown as the calibration
         self._stage("calibrating", "Calibrating before the first frame")
-        more = {"dpi": dpi} if preview else {"sensor_speed": 1, "average": not ultra, **({"dpi": dpi} if dpi != frames.DPI else {})}
+        more = {"dpi": dpi} if preview else {"sensor_speed": 1, "average": not ultra, **({"dpi": dpi} if dpi != frames.DPI else {}),
+                                             **({"stay": True} if opens else {})}
         self._progress = progress if speed == 1 else None
         try:
             if strip:
-                result = self._call("scan", lambda d: d.strip_frames(out, passes, average=True),
+                result = self._call("scan", lambda d: d.strip_frames(out, passes, average=not ultra),
                                     f"Frames {'previewed' if preview else 'scanned'}: {out.name}")
             else:
                 result = self._call("scan", lambda d: d.scan_frames(out, passes, after_pass=after_pass, on_data=on_data, **more),
                                     f"Frames {'previewed' if preview else 'scanned'}: {out.name}")
         finally:
             self._progress = None
+            with self._lock:
+                self._back, self._only = None, None
+        waits = self._strip_open()  # the holder stays where the last pass stopped (or nothing was sent) and waits there
+        if waits:
+            self._strip_since = time.monotonic()
         if result is not None:
             self._say("Putting the frames together...")
             self._stage("joining", "Putting the frames together")
             try:
-                joined = join_passes(out, passes, len(chosen), dpi, width)
-                if strip and not preview:  # each frame where its picture lies in the preview that found it
+                # each frame of a strip where its picture lies in the preview that found it, at 7200 as well: every pass there
+                # starts where the pass before stopped, a forward one at 7200 after a crossing that may have run backward
+                seen, placed = None, False
+                if (strip or opens) and not preview:  # a run from home left open has crossings too
                     try:
                         seen = np.memmap(self.scans / plan_name / "pass.raw", dtype="<u2", mode="r").reshape(
                             session.pass_lines(framescan.PREVIEW_DPI), frames.WIDTH, 3)
-                        placed = []
+                    except (OSError, ValueError):
+                        seen = None  # no preview to go by: the frames stay where the arithmetic puts them
+                fills = own_fills(out, passes, chosen, width, preview, ultra, across, seen)  # before the join removes the passes
+                joined = join_passes(out, passes, len(chosen), dpi, width)
+                if seen is not None:
+                    try:
+                        at = []
                         for n, f in enumerate(chosen, 1):
                             part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
-                            at_line = f["first_line"] - late_by_preview(part, seen, f["first_line"])
-                            placed.append({**f, "first_line": min(max(0, at_line), whole - len(part))})
+                            # in the lines of the frame's cut, which is its window here
+                            # (a frame at the far end may reach past the last line of the pass: join_frames leaves those lines out;
+                            # held back to fit, its picture lay 126 lines off its window, the author's scan of 2026-12-13)
+                            at.append(min(max(0, preview_place(part, seen, f, ultra)), whole - 1))
                             del part
-                        chosen = placed
+                        chosen, placed = [{**f, "first_line": a} for f, a in zip(chosen, at)], True
                     except (OSError, ValueError):
-                        pass  # no preview to go by: the frames stay where the arithmetic puts them
+                        pass  # the frames stay where the arithmetic puts them
                 if half:  # each frame at 1800 dpi: its pairs of lines averaged, its place and window in those lines
                     from optiscan.picture import wide
 
@@ -1329,7 +1434,8 @@ class Station:
                         wide.halve(out / f"part-{n}.raw", width)
                     chosen = [{**f, "first_line": f["first_line"] // 2, "window": along(f["window"]),
                                **({"cut": along(f["cut"])} if f.get("cut") else {})} for f in chosen]
-                said = [{"number": f["number"], "exposure": f["exposure"], "passes": f["sweep"], **j} for f, j in zip(chosen, joined)]
+                said = [{"number": f["number"], "exposure": f["exposure"], "passes": f["sweep"], **j,
+                         **({"fill": fills[n]} if n in fills else {})} for n, (f, j) in enumerate(zip(chosen, joined), 1)]
                 about = {"dpi": out_dpi, "exposure": max(f["exposure"] for f in chosen), "mirror": mirror,
                          **({"sensor_speed": 1, "averaged": not ultra} if speed == 1 else {}), **({"halved": True} if half else {})}
                 if kept is None:
@@ -1354,7 +1460,7 @@ class Station:
                     windows = ([[f["window"][0] // PLAN_SCALE, -(-f["window"][1] // PLAN_SCALE), *f["window"][2:]] for f in there] if preview
                                else [list(was[f["number"]]["window"]) if f["number"] not in numbers and was.get(f["number"], {}).get("window")  # where the pass before laid it
                                      else along(across_window(f.get("cut", f["window"]), across)) for f in there])
-                    late = join_preview(out, chosen, base, windows, out_dpi, width)
+                    late = join_preview(out, chosen, base, windows, out_dpi, width, placed=placed)
                     new = {f["number"]: {**f, "late_lines": s} for f, s in zip(said, late)}
                     said = [{**(new.get(f["number"]) or {**was.get(f["number"], {"number": f["number"], "exposure": before.get("exposure", 1)}), "kept": True}),
                              "window": list(w)} for f, w in zip(there, windows)]
@@ -1400,6 +1506,8 @@ class Station:
                                  if kept is not None else "a new half resolution scan of the strip.")) if half else "Scan done." if not ultra else (
                     "Scan done: ultra resolution, added to the earlier ultra scan of this film." if kept is not None else
                     "Scan done: ultra resolution, a new ultra scan of the strip (no earlier ultra frames of this film to add to).")
+                if waits:
+                    self._message += " The holder waits where it stopped for the next scan."
 
     def _strip_from(self, path: Path, whole: int, width: int, k: int, kf: int, passes: list) -> None:
         """The live strip (coarse and fine rows, and the fill) from the pass.raw of a scan frames made at sensor speed 1,
@@ -1488,10 +1596,24 @@ class Station:
             block, first = got  # lines, which a picture this rough does not show)
             got = block[::-1], max(0, 2 * self._back[0] + self._back[1] - first - len(block))
         (fine_at, fine), (rows_at, rows) = self._reduce(*got, k)
+        only = self._only
+
+        def shown(row: np.ndarray, was: np.ndarray) -> np.ndarray:
+            """The row as the page gets it: of a pass made for some colours, those colours only and the others dark. Laid
+            over the colours of the pass before they made fringes: a pass the other way lies some lines off it
+            (the author's picture of 2026-12-12); the join brings the passes together when the scan is over."""
+            if only is None:
+                return row
+            out = np.zeros_like(was, dtype="<u2")
+            for c, mine in enumerate(only[0]):
+                if mine:
+                    out[:, c] = np.clip(np.rint(row[:, c] * only[1]), 0, 65535)
+            return out
+
         with self._lock:
             revision, rewrote = self._revision + 1, False
             for kind, now, numbers, made in (("coarse", self._rows, rows_at, rows), ("fine", self._fine, fine_at, fine)):
-                put = [(n, row) for n, row in zip(numbers, made) if n < len(now)]
+                put = [(n, shown(row, now[n])) for n, row in zip(numbers, made) if n < len(now)]
                 for n, row in put:
                     now[n] = row
                 if put:
@@ -1502,7 +1624,7 @@ class Station:
 
 
 PREVIEW_JOIN = (24, 64, 24)  # for passes at 300 dpi: tools/backtest.py's SKIP_LINES, BLOCK and BLOCK_REACH (made for 3600: 100, 200, 130)
-PREVIEW_REACH = 16  # lines of the preview either way within which a frame scanned from the far end is looked for in it (192 lines of 3600 dpi)
+PREVIEW_REACH = 32  # lines of the preview either way within which a frame of a strip is looked for in it (384 lines of 3600 dpi: a backward pass from the far end lay 227 lines late against its cut, 2026-12-13)
 PLACE_REACH = 24  # lines either way within which a frame of a preview is looked for in the preview before (PREVIEW_MARGIN is more)
 
 
@@ -1517,6 +1639,64 @@ def thin(row: np.ndarray, pixels: int) -> np.ndarray:
 def across_window(window, across: int) -> list:
     """A window [line0, line1, pixel0, pixel1] of the plan (pixels of 5184 a line) in the pixels of a line `across` times as wide."""
     return [*window[:2], *(v * across for v in window[2:])]
+
+
+SHOWN_CLIPPED = 0.001  # the share of a colour's samples at the top above which a pass is not that colour's own (quality.js: SHOW_CLIPPED)
+
+
+SENSOR_FULL = 0.98  # the share of the pixel's well at the thinnest film from which a colour counts as run full in a pass
+
+
+def ran_full(measured: dict, c: int, exposure: float) -> bool:
+    """Colour `c` of a pass measured by optiscan/picture/fill.py ran full: the converter clipped, or the pixel's well
+    was full, which the converter does not show at the gain of the long exposures (quality.js shows the bars the same
+    way: red at exposure 10.7 read 94 % of the scale with no sample clipped and 108 % of the well, 2026-12-12)."""
+    ch = measured["channels"][c]
+    well = measured.get("well")
+    share = max(1.0, well[1 if exposure > 2 else 0][c]) if well and measured.get("basis") == "film" else 1.0
+    return ch.get("clipped", 0) > SHOWN_CLIPPED or ch["peak"] * share >= SENSOR_FULL
+
+
+def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, ultra: bool, across: int, seen=None) -> dict:
+    """For every frame of `chosen` (place from 1) scanned by several passes (OptiScan): how full the sensor was,
+    each colour measured in its own pass, the longest one in which it did not run full. As optiscan/picture/fill.py
+    measures a frame, on the passes themselves (frame-N.raw in `out`, before the join); "each" has the exposure of
+    every colour's pass. Scan quality shows these: the joined picture is brought to the first pass and would show
+    the same bars whatever the further passes gave. A frame that cannot be measured is left out. `seen`: the
+    preview the frames of a strip are placed by (preview_place), each pass where its own picture lies in it (a
+    pass that turned round lies some 80 lines off one that did not); else each pass at the frame's "first_line"."""
+    said = {}
+    for n, f in enumerate(chosen, 1):
+        mine = [(i, p) for i, p in enumerate(passes, 1) if p["frame"] == n and not p.get("crossing")]
+        if len(mine) < 2:
+            continue
+        window = list(f["window"]) if preview else across_window(f.get("cut", f["window"]), across)
+        if ultra and not preview:
+            window = [window[0] * 2, window[1] * 2, *window[2:]]
+        got = []
+        try:
+            for i, p in mine:
+                lines = np.memmap(out / f"frame-{i}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+                if p.get("reverse"):
+                    lines = lines[::-1]
+                at = f["first_line"] if seen is None else preview_place(lines, seen, f, ultra)
+                inside = [max(0, window[0] - at), min(len(lines), window[1] - at), *window[2:]]
+                if inside[1] - inside[0] < 8:
+                    raise ValueError("the window is not in the pass")
+                got.append((p["exposure"], fill.measure_samples(fill.window_samples(lines, inside), p["exposure"], "film", EXPOSURES)))
+                del lines
+        except (OSError, ValueError):
+            continue
+        channels, each = [], []
+        for c in range(3):
+            exposure, measured = got[0]
+            for e, m in got[1:]:
+                if e > exposure and not ran_full(m, c, e):
+                    exposure, measured = e, m
+            channels.append(measured["channels"][c])
+            each.append(exposure)
+        said[n] = json.loads(json.dumps({**got[0][1], "channels": channels, "each": each}, default=float))
+    return said
 
 
 def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, width: int = frames.WIDTH) -> list:
@@ -1541,7 +1721,7 @@ def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, widt
 def _join_passes(out: Path, passes: list, count: int, merge, recs: list) -> list:
     said = []
     for frame in range(1, count + 1):
-        mine = [r for r in recs if passes[r["number"] - 1]["frame"] == frame]
+        mine = [r for r in recs if passes[r["number"] - 1]["frame"] == frame and not passes[r["number"] - 1].get("crossing")]
         if len(mine) == 1:
             if mine[0].get("backward"):  # the only pass of the frame ran backwards: its lines turned round along the holder
                 size = mine[0]["path"].stat().st_size // max(1, passes[mine[0]["number"] - 1]["lines"])
@@ -1559,6 +1739,10 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list) -> list
                      "noise": {c: round(v["ratio"], 3) for c, v in noise.items() if isinstance(v, dict) and v.get("ratio") is not None}})
         for r in mine:
             r["path"].unlink()
+    for r in recs:
+        if passes[r["number"] - 1].get("crossing"):
+            r["path"].unlink(missing_ok=True)  # the holder only passed there
+            (out / f"frame-{r['number']}-sensor.raw").unlink(missing_ok=True)  # kept by an ultra scan, not of a frame
     return said
 
 
@@ -1577,9 +1761,11 @@ def join_frames(out: Path, chosen: list, dpi: int = frames.DPI, width: int = fra
         dst.truncate(session.pass_lines(dpi) * size)
         for n, f in enumerate(chosen, 1):
             dst.seek(f["first_line"] * size)
+            room = (session.pass_lines(dpi) - f["first_line"]) * size  # lines past the end of the pass are left out
             with open(out / f"part-{n}.raw", "rb") as src:
-                while block := src.read(1 << 24):
+                while room > 0 and (block := src.read(min(1 << 24, room))):
                     dst.write(block)
+                    room -= len(block)
     (out / CUT_FILE).write_text(json.dumps({"windows": [f["window"] for f in chosen]}))
     write_width(out, width, dpi)
     for n in range(1, len(chosen) + 1):
@@ -1589,7 +1775,9 @@ def join_frames(out: Path, chosen: list, dpi: int = frames.DPI, width: int = fra
 def late_lines(part, before, at: int, reach: int = PLACE_REACH) -> int:
     """Lines by which the picture of `part` (lines x pixels x 3) comes later than `before` (a whole pass) has it,
     were its first line put at line `at`: the best match of the green of every fourth pixel within `reach` lines
-    either way. 0 when nothing matches well (another film, an empty frame)."""
+    either way. 0 when nothing matches well (another film, an empty frame), and when the best match is at the end of
+    the reach: the picture lies further off, and a match there is no place (the author's scan 20261213-002819 was
+    moved by 24, the reach, against a frame of the pass before that lay 113 lines early itself)."""
     n = len(part)
     if n < 4 * reach:
         return 0
@@ -1606,37 +1794,78 @@ def late_lines(part, before, at: int, reach: int = PLACE_REACH) -> int:
         c = float((x * y).sum() / np.sqrt((x * x).sum() * (y * y).sum() + 1e-12))
         if c > best:
             best, late = c, s
-    return late
+    return 0 if abs(late) == reach else late
 
 
-def late_by_preview(part, preview, at: int, reach: int = PREVIEW_REACH) -> int:
+def _preview_green(part, pixels: int, per: int) -> np.ndarray:
+    """The green of `part` at the pixels late_by_preview compares (every eighth of the middle three fifths of a line of
+    `pixels`), as floats in lines of 3600 dpi: a part twice as wide as the preview (ultra resolution) has each pair of
+    pixels (2i, 2i+1) averaged, and `per` lines of it (2 at 7200 dpi) are averaged into one."""
+    lo, hi = pixels // 5, pixels * 4 // 5
+    if part.shape[1] == 2 * pixels:
+        g = (part[:, 2 * lo : 2 * hi : 16, 1].astype(np.float64) + part[:, 2 * lo + 1 : 2 * hi : 16, 1]) / 2
+    else:
+        g = part[:, lo:hi:8, 1].astype(np.float64)
+    if per > 1:
+        g = g[: len(g) // per * per].reshape(-1, per, g.shape[1]).mean(axis=1)
+    return g
+
+
+def late_by_preview(part, preview, at: int, reach: int = PREVIEW_REACH, per: int = 1) -> int:
     """Lines (of 3600 dpi) by which the picture of `part` (a frame at 3600 dpi, lines x pixels x 3) comes later than the
     preview (a whole pass at 300 dpi, lines of the same pixels) has it, were its first line put at line `at`: a pass
     that starts where the pass before stopped (the strip from the far end) is not at the line the arithmetic gives it,
     and one that ran backwards lies some 80 lines off a forward one. The best match of the green of every eighth
-    pixel, of the frame thinned to the preview's lines at four places within a line of it, `reach` lines of the
-    preview either way. 0 when nothing matches well."""
+    pixel, of the frame thinned to the preview's lines at each of the 12 places within a line of it, `reach` lines of
+    the preview either way. `per` 2: a part at 7200 dpi (ultra resolution, lines of 10368 pixels), its pairs of lines
+    and of pixels averaged first; `at` and the answer are in lines of 3600 still. 0 when nothing matches well, and when
+    the best match is at the end of the reach.
+
+    For each lateness L = 12 s + sub the blocks of 12 lines of `part` start where a line of the preview begins once the
+    part is moved by L: (at + first - sub) is a whole number of lines of the preview. (Before 2026-12-13 every place
+    within a line compared the blocks of place 0 a line of the preview over and was told as another lateness: the
+    places came out up to 9 lines off and in steps of 12; the author's scan 20261213-001225 read -129 for -114.)"""
     scale = frames.DPI // framescan.PREVIEW_DPI
-    cols = slice(part.shape[1] // 5, part.shape[1] * 4 // 5, 8)
+    pixels = preview.shape[1]
+    cols = slice(pixels // 5, pixels * 4 // 5, 8)
+    g = _preview_green(part, pixels, per)
+    if (len(g) - scale) // scale < 4 * reach:
+        return 0
+    seen = np.asarray(preview[:, cols, 1], dtype=np.float64)
     best, late = 0.5, 0
-    for sub in range(0, scale, scale // 4):
-        first = -(at + sub) % scale + sub  # the first line of `part` that begins a line of the preview, moved by sub
-        count = (len(part) - first) // scale
-        if count < 4 * reach:
-            return 0
-        x = part[first : first + count * scale, cols, 1].reshape(count, scale, -1).mean(axis=1, dtype=np.float64)[reach : count - reach]
-        x -= x.mean()
+    for sub in range(scale):
+        first = (sub - at) % scale  # the first line of `part` that begins a line of the preview when the part is sub lines late
+        count = (len(g) - first) // scale
+        x = g[first : first + count * scale].reshape(count, scale, -1).mean(axis=1)[reach : count - reach]
+        x = x - x.mean()
+        xx = (x * x).sum()
         row = (at + first - sub) // scale + reach  # the line of the preview the first of them would be, with no lateness
         for s in range(-reach, reach + 1):
+            if s * scale + sub > reach * scale:  # the same reach either way
+                break
             lo = row - s
-            if lo < 0 or lo + len(x) > len(preview):
+            if lo < 0 or lo + len(x) > len(seen):
                 continue
-            y = preview[lo : lo + len(x), cols, 1].astype(np.float64)
-            y -= y.mean()
-            c = float((x * y).sum() / np.sqrt((x * x).sum() * (y * y).sum() + 1e-12))
+            y = seen[lo : lo + len(x)]
+            y = y - y.mean()
+            c = float((x * y).sum() / np.sqrt(xx * (y * y).sum() + 1e-12))
             if c > best:
                 best, late = c, s * scale + sub
-    return late
+    return 0 if abs(late) == reach * scale else late
+
+
+def preview_place(part, preview, f: dict, ultra: bool = False) -> int:
+    """The line of the pass made here at which the first line of `part` (a pass or the joined passes of frame `f` of a
+    plan, sent to its "first_line") lies, by where its picture lies in the preview that found the frame
+    (late_by_preview), in the lines of the frame's cut, which is its window in the pass made here. The plan puts the
+    cut (cut - window) lines off 12 lines a line of the preview (its window there: meter.to_3600), so the part is
+    looked for in the preview that much the other way from "first_line", and moved by what it comes late by from
+    there: picture and window agree whatever that offset is. Nothing matching, the part stays at "first_line".
+    `ultra`: `part` and "first_line" at 7200 dpi, the answer too."""
+    per = 2 if ultra else 1
+    at = f["first_line"] // per
+    off = f["cut"][0] - f["window"][0] if f.get("cut") else 0
+    return per * (at - late_by_preview(part, preview, at - off, per=per))
 
 
 def copy(src: Path, dst: Path) -> None:
@@ -1664,11 +1893,13 @@ def carry_settings(base: Path, out: Path, was: list, now: list) -> None:
             write_atomic(out / file, json.dumps({key: moved} if key else moved, indent=1))
 
 
-def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = framescan.PREVIEW_DPI, width: int = frames.WIDTH) -> list:
+def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = framescan.PREVIEW_DPI, width: int = frames.WIDTH,
+                 placed: bool = False) -> list:
     """pass.raw in `out`: the preview in `base` with the frames of `chosen` (part-F.raw, as for join_frames) laid
     over it, each where its picture lies in `base` (late_lines: a pass after a move does not start to the line where
-    the arithmetic puts it). `windows` (of every frame of the holder) go to cut.json. Returns the lines each frame
-    came late by."""
+    the arithmetic puts it). `placed`: the frames were placed by the preview already (preview_place) and are laid at
+    their "first_line": `base` may hold a frame laid off its picture, and a match against it would move the new one
+    off too. `windows` (of every frame of the holder) go to cut.json. Returns the lines each frame came late by."""
     size, whole = width * 6, session.pass_lines(dpi)
     before = np.memmap(base / "pass.raw", dtype="<u2", mode="r").reshape(whole, width, 3)
     copy(base / "pass.raw", out / "pass.raw")
@@ -1676,7 +1907,7 @@ def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = 
     with open(out / "pass.raw", "r+b") as dst:
         for n, f in enumerate(chosen, 1):
             part = np.fromfile(out / f"part-{n}.raw", dtype="<u2").reshape(-1, width, 3)
-            late.append(late_lines(part, before, f["first_line"]))
+            late.append(0 if placed else late_lines(part, before, f["first_line"]))
             at = f["first_line"] - late[-1]
             lo, hi = max(0, -at), min(len(part), whole - at)
             dst.seek((at + lo) * size)
@@ -1734,6 +1965,7 @@ class SimulatedDriver:
 
     def close(self) -> None:
         self.io, self.state = None, "off"
+        self.strip_open, self.strip_far = False, False  # as Driver.close: a new connection reads the state afresh
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -1856,14 +2088,17 @@ class SimulatedDriver:
             self._lock.release()
 
     def scan_frames(self, out: Path, passes: list, after_pass: bool = False, on_data=None, dpi: int = 3600,
-                    sensor_speed: int = 2, average: bool = True) -> dict:
-        """The frames from the stored pass (taken as a whole pass at 3600 dpi; zeros past its end); at 300 dpi
+                    sensor_speed: int = 2, average: bool = True, stay: bool = False) -> dict:
+        """The frames from the stored pass (taken as a whole pass at 3600 dpi; zeros past its end); with `stay` a last
+        pass that stays leaves the strip open, as Driver.scan_frames; at 300 dpi
         from the stored preview, every pass from its "at_line"; at 7200 each line of the stored pass twice. At `sensor_speed` 1 as the driver: no on_data, the
         data events count the sensor's bytes (two rows), "develop" before "done", and frame-N.raw is of lines of 5184
         pixels (`average`) or of 10368 (each pixel twice)."""
         wide = sensor_speed == 1
         if sensor_speed not in (1, 2) or (wide and dpi not in (3600, 7200) and not passes[0].get("here")):
             raise Refused("a scan frame by frame at sensor speed 1 is made at 3600 or 7200 dpi", "state")
+        if stay and (not wide or self.strip_open):
+            raise Refused("a run left open is made at sensor speed 1, with no strip open", "state")
         rows = 2 if wide else 1
         self._enter(("loaded", "scanned"), "the holder is not loaded: press Connect first")
         try:
@@ -1893,7 +2128,9 @@ class SimulatedDriver:
                     src.seek({3600: p["first_line"], 7200: p["at_line"] // 2}.get(dpi, p["at_line"]) * size)
                     left = p["lines"] * size
                     back = None
-                    if p.get("reverse"):  # the lines before first_line, the last of them first
+                    if p.get("dpi", dpi) != dpi:  # a crossing at 300 dpi in a run of 3600: the join drops what it gives
+                        back = io.BytesIO(bytes(left))
+                    elif p.get("reverse"):  # the lines before first_line, the last of them first
                         src.seek((p["first_line"] - p["lines"] if dpi >= 3600 else p["at_line"]) * size)
                         back = io.BytesIO(np.frombuffer(src.read(left).ljust(left, b"\0"), "u1").reshape(-1, size)[::-1].tobytes())
                     with open(paths[-1], "wb") as dst, (open(out / f"frame-{number + 1}-sensor.raw", "wb") if wide else contextlib.nullcontext()) as raw:
@@ -1923,6 +2160,8 @@ class SimulatedDriver:
             if cancelled:
                 self._emit("scan", "stopped")
                 raise Stopped("cancelled", cancelled=True, raw=paths[0], lines=got // size, of_lines=total // size, home=True)
+            if stay:
+                self._wait_at(passes[-1])
             if wide:
                 self._emit("scan", "develop")
             self._emit("scan", "done")
@@ -1930,8 +2169,21 @@ class SimulatedDriver:
         finally:
             self._lock.release()
 
-    strip_open = False  # the holder waits at the far end after strip_preview
-    strip_position = None  # the line of a whole pass the far end is at (None: framescan.far_end); a test makes it nearer
+    def _wait_at(self, last: dict) -> None:
+        """After a last pass that stays: the strip open where it stopped, as Driver's strip_open, strip_position
+        (framescan.FramePasses.position, no further than a whole pass) and strip_far."""
+        if not last.get("stay"):
+            return
+        span = round(last["lines"] * 3600 / last.get("dpi", 3600))
+        at = last["first_line"] - span if last.get("reverse") else last["first_line"] + span
+        self.state, self.strip_open = "away", True
+        self.strip_position = min(session.pass_lines(3600), at)
+        self.strip_far = self.strip_position >= session.pass_lines(3600)
+
+    strip_open = False  # the holder waits away from the home sensor: after strip_preview, or strip_frames whose last pass stays
+    strip_far = False  # it waits at the far end, where strip_preview left it
+    strip_position = None  # where it waits, a line of a whole pass at 3600 dpi (None: framescan.far_end())
+    far_position = None  # strip_position after strip_preview (None: framescan.far_end()); a test makes it nearer
 
     def strip_preview(self, out: Path, after_pass: bool = False, on_data=None) -> dict:
         """As Driver.strip_preview: the stored preview as a pass with both rows of the sensor (the data events count
@@ -1940,9 +2192,11 @@ class SimulatedDriver:
         options = ScanOptions(scan_seq.HALF, scan_seq.FLAT, 1, meter.PRESCAN_DPI, sensor_speed=1)
         if not self.strip_open:
             r = self.scan(out, options, on_data=on_data, average=True)
-            self.state, self.strip_open = "away", True
+            self.state, self.strip_open, self.strip_far, self.strip_position = "away", True, True, self.far_position
             return {**r, "away": True, "position": framescan.far_end()}
-        self.state, self.strip_open = "scanned", False  # whatever happens, the holder ends at the home sensor
+        if not self.strip_far:
+            raise Refused("the holder is not at the far end: strip_home first", "state")
+        self.state, self.strip_open, self.strip_far = "scanned", False, False  # whatever happens, the holder ends at the home sensor
         stored, size = self.preview_raw, session.LINE_BYTES
         if stored:  # the stored preview with its lines turned round, as a backward pass gives them
             out.mkdir(parents=True, exist_ok=True)
@@ -1962,14 +2216,17 @@ class SimulatedDriver:
     def strip_frames(self, out: Path, passes: list, average: bool = True) -> dict:
         if not self.strip_open:
             raise Refused("no strip is open: strip_preview comes first", "state")
-        self.state, self.strip_open = "scanned", False  # whatever happens, the holder ends at the home sensor
-        return self.scan_frames(out, passes, dpi=passes[0].get("dpi", 3600), sensor_speed=1, average=average)
+        self.state, self.strip_open, self.strip_far = "scanned", False, False  # a stop: the holder ends at the home sensor
+        r = self.scan_frames(out, passes, dpi=max(p.get("dpi", 3600) for p in passes), sensor_speed=1, average=average)
+        self._wait_at(passes[-1])  # the holder stays where the last pass stopped (framescan.FramePasses.position)
+        return r
 
     def strip_home(self) -> dict:
         if not self.strip_open:
-            raise Refused("no strip is open: the holder is not at the far end", "state")
+            raise Refused("no strip is open", "state")
+        self.status()  # as Driver.strip_home: the state is read before anything is sent
         time.sleep(self.pause)
-        self.state, self.strip_open = "scanned", False
+        self.state, self.strip_open, self.strip_far = "scanned", False, False
         return {"after": {}}
 
     HOT_COLUMN = (1234, 1)  # the simulated sensor has one hot pixel: column 1234, green

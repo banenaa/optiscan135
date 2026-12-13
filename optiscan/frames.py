@@ -82,11 +82,25 @@ def shift(dpi: int = DPI) -> tuple:
     return tuple(s * dpi // DPI for s in SHIFT)
 
 
+PREVIEW_LATE = -8.1  # lines of 300 dpi; nine previews of 2026-12-11..13 against 3600 passes of the same load
+
+
+def late(dpi: int) -> float:
+    """Lines of a pass at `dpi` its picture lies after the same place of a 3600
+    pass from the home sensor. Measured for the 300 dpi preview (it lies early,
+    about 97 lines of 3600: docs/protocol.md, "The preview lies early"); the
+    arithmetic of scan.ramp_lag for the resolutions nobody has measured."""
+    if dpi == DPI:
+        return 0.0
+    if dpi == 300:
+        return PREVIEW_LATE
+    return scan.ramp_lag(dpi) - scan.ramp_lag(DPI) * dpi / DPI
+
+
 def _windows(dpi: int) -> tuple:
     if dpi == DPI:
         return WINDOWS
-    late = scan.ramp_lag(dpi) - scan.ramp_lag(DPI) * dpi / DPI
-    return tuple(tuple(round(line * dpi / DPI + late) for line in w) for w in WINDOWS)
+    return tuple(tuple(round(line * dpi / DPI + late(dpi)) for line in w) for w in WINDOWS)
 
 
 def words(data, width: int = WIDTH):

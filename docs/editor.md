@@ -11,7 +11,60 @@ them and not scaled by the exposure. The line of the sensor follows the pass tha
 goes from the far end of the frame down. At 3600 dpi the later passes run back and forth
 (`framescan.there_and_back`), see "There and back in the editor" in `docs/protocol.md`. Tried in the simulation.
 
-## Cut table: frames put upright
+## Scan: the holder waits where the last pass stopped
+
+After Preview, and after every Scan of frames that went on from there (the frame buttons of the list too, ultra
+resolution too), the holder stays where the last pass stopped and the next Scan goes on from there with the
+preview's calibration: a quick pass at 300 dpi crosses what is not scanned, then the frames' passes
+(`framescan.from_where`, `ultra_weave`). Eject, a whole Preview, Calibrate, closing the app and ten minutes
+without a scan bring it home first. See "Every scan from where the holder stands" in `docs/protocol.md`. Tried in
+the simulation only.
+
+## The colours of a film: one set of numbers whatever the scan
+
+The look of a frame (densest place, film base, the balance of the colours, the exposure; `develop.measure`) is
+the film's, not the frame's. A scan made of a preview (scan.json "of") takes them from that preview, measured as
+the preview opens in the editor (its cut, its streaks taken out; `server.strip_numbers`), whatever the scan holds:
+one frame or all, 300, 3600 or 7200 dpi, one pass or more. Only the black, the white and the pivot of each frame
+are measured on the frame's own picture. A scan with no preview measures its own.
+
+- A pass at 3600 dpi or more is measured on its previews (binned 3: 1200 per inch, 2400 for a wide pass), one at
+  300 dpi at 300 dpi (`server.measure_binning`). The margin left out and the step between samples
+  (`negative.inner`) are in proportion to the frame's size: 40 pixels and every fourth at 1200 dpi. Until
+  2026-12-13 they were fixed in pixels, and a 300 dpi scan binned to 100 dpi was measured on 64 samples a frame:
+  crushed blacks, blown whites, acid reds.
+- Rows and columns whose mean green is below `frames.THRESHOLD` (the holder, the zeros of lines no pass went over
+  when a window lies off its frame) are left out of the measure (`negative.film_only`): they once made a frame
+  scanned alone flat grey.
+- The cutting table's positive is kept per side of the film and made again when the numbers change at two
+  significant digits (`Scan.table_key`); the Edit strip draws each frame with its own black, white and pivot.
+- Tried on the stored scans of 2026-12-12/13 (frame 6 of one film): six frames at 300 dpi, the frame alone at
+  3600 forward and backward, at 7200, the six frames at 3600 all take low 6360-6440 / 2095-2146 / 1020-1045 and
+  exposure 30.8-31.2; the median brightness of the frame is 0.51-0.53 at 3600 and 7200, 0.54-0.56 at 300 dpi.
+
+## The kind of film: Colour, B&W, Positive
+
+Scan, "How the next pass is made", Film. The choice is kept with the open scan (`scan.json`, `"film"`: `colour`, `bw`,
+`positive`; scans made before 2026-12-13 say `"bw": true/false`) and is the one a new scan starts with.
+
+- Colour and B&W are the same negative with the same numbers; B&W only takes the colour and the colour corrections out
+  of the settings (`chain.mono`).
+- Positive is a slide (E6). The picture is the light the film lets through (`develop.measure_slide`,
+  `develop.slide_density`): white is the clearest place of the strip (99.9th percentile, the lightest of the three
+  colours, the same for the three), black is no light, no balance is taken from the pictures and no exposure factor is
+  applied; the frames stay as light or dark as they are on the film. It goes through the same chain and shader as a
+  negative: the density handed to them is 1 + log10(light) / 2.5 with the spread of the three colours (`chain.PURITY`)
+  taken back beforehand, which gives the light back to within 1e-6. Contrast and Saturation are counted from the
+  film's own (`chain.slide`): the defaults 1.80 and 1.15 leave the slide as it is.
+- The numbers of a positive are not those of a negative, so the meta and the strip of the cache are kept apart
+  (`-pos`), and changing to or from Positive opens the scan anew (the page loads again).
+- The scanner works the same for a slide: the meter takes the clearest place of a frame, which on a slide is its
+  highlights, so a light slide gets exposure 1 and a dense one more.
+- Not tried on a slide: no E6 film was at hand on 2026-12-13; a negative opened as Positive shows the orange film
+  as it is. Open light reads the same in the three colours (65349, 65393, 65406 at exposure 1), which is what the one
+  white for the three colours rests on. Only the strip holder is known; the holder for mounted slides is not.
+
+## Cut: frames put upright
 
 `app/orient.py` asks a model (`local/models/orientation_model_v2_0.9882.onnx`, onnxruntime) how many quarter turns a
 frame is turned. The frame is asked about in all four positions; the turn is taken when the four answers agree

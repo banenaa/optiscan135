@@ -72,11 +72,19 @@ FAST_STEPS_PER_SECOND = 4800  # half steps; the holder speed is the same in fine
 MOVE_SPARE_SECONDS = 2.0
 STATUS_AT_FRAME = PWRBIT | BUFEMPTY | FEEDFSH | SCANFSH | LAMP  # 0xf4: as after the load's forward move, lamp on
 LEAST_FIRST_LINE = RAMP_STEPS + 1
-# Lines by which the picture of a pass from the far end lies later than the lines it was sent over: the frame scanned
-# backward right after the preview had its picture 108 and 120 lines later than the preview has it (2026-12-12, two
-# runs, frame 6; app/scanner.py's late_by_preview). The bounds between the frames are sent that much earlier, so that
-# each frame's picture is whole in its own pass; the editor places each frame by its picture.
-FAR_END_EARLY = 110
+# Lines by which the picture of a pass of a strip lies later than the lines it was sent over, in the lines of the
+# frames' cuts (a pass from the home sensor): measured 2026-12-13 against the preview that left the holder at the far
+# end, 227 for six frames backward in a row and 242 for a forward pass after a crossing (app/scanner.py's
+# late_by_preview, with the preview 97 lines early: frames.late). The bounds between the frames are sent that much
+# earlier, so that each frame's picture is whole in its own pass; the editor places each frame by its picture.
+# (110 till then, from two runs measured against windows that were not found: the picture began 80 to 100 lines into
+# its pass for the 200 planned.)
+FAR_END_EARLY = 230
+# The same for a pass of the strip at 300 dpi (the preview of the frames, the whole preview backward), in lines of 3600
+# against the preview from the home sensor that found the frames: its picture lies earlier, not later. Six frames
+# backward from among the frames, 2026-12-13: sent with 230 (19 lines of 300 dpi) the pictures lay 27 to 32 lines of
+# 300 dpi after their windows.
+PREVIEW_EARLY = -120
 TURN_PAUSE = 0.5  # seconds with the motor stopped before a pass in the other direction (the author's wish, 2026-12-12)
 STOP_LIMIT_SECONDS = 3.0  # for the motor to stop after the last data of a pass that stays
 HOME_LINES = 64  # the short pass with AGOHOME that brings the holder home after a cancel in a pass that stays
@@ -84,6 +92,10 @@ PASS_DPIS = (300, 3600, 7200)  # of the passes of a scan frame by frame (7200: b
 PREVIEW_DPI = 300
 LEAST_PREVIEW_ROW = -(-(LEAST_FIRST_LINE + 3600 // PREVIEW_DPI * 9) // (3600 // PREVIEW_DPI))  # the move to it is still a move
 PREVIEW_MARGIN = 32  # lines of the preview before and after a frame's window (the one run on the scanner, 2026-12-10, came 13 lines late with 16)
+# A stretch of the strip the holder only passes over (no frame of the scan in it) is crossed by a pass at 300 dpi and
+# exposure 1, twelve times as quick as a pass at 3600 and exposure 1 (from_where); one shorter than this many lines
+# of 3600 dpi goes into the pass of the frame next to it instead, as the margins between frames next to each other.
+CROSS_LEAST = 600
 
 
 PREVIEW_LATE = (4.9, 0.115)  # lines of 300 dpi: measured, see preview_start
@@ -268,78 +280,339 @@ def far_end() -> int:
     return session.pass_lines(PREVIEW_DPI) * (3600 // PREVIEW_DPI)
 
 
-def from_far_end(frames, position: int | None = None, dpi: int = 3600) -> list:
+def from_far_end(frames, position: int | None = None, stay: bool = False) -> list:
     """The passes of `frames` ("first_line", "lines", "sweep", "pixels", "number" as for there_and_back) for a
-    holder that stands at the far end after `strip_preview`, at line `position`: the first exposures backward, from
-    the far end over the frames from the last to the first, each pass ending half way to the frame before it; the
-    second exposures forward over the same lines, the third backward, and the chip brings the holder home after the
-    last pass. No fast move and no return until then. The strip between the first and the last of `frames` is
-    passed whole (a frame left out in between is crossed at its neighbour's exposure), and the first pass begins
-    where the holder stands, whatever lies between there and the last frame: there is no fast move backward to
-    skip it yet. Once the frames that have a further exposure are not all of them, the pass before brings the
-    holder home and the rest is there_and_back's. Every pass has "frame" (place in `frames`, from 1),
-    "pass_of_frame" and "at_line" (the first line of the strip it covers). Ran on the scanner 2026-12-12 (one frame,
-    one and three exposures). `dpi` 300: the frames' preview from the far end, every pass at 300 dpi ("lines" and
-    "at_line" in lines of a whole pass at 300 dpi, "first_line" of 3600 as ever); written 2026-12-12, not run."""
-    if dpi not in (3600, PREVIEW_DPI):
-        raise ValueError("the passes from the far end are made at 3600 dpi, or at %d for a preview" % PREVIEW_DPI)
-    per = 3600 // dpi
-    end = session.pass_lines(3600)
-    position = min(end, far_end() if position is None else position)
-    if not frames:
-        return []
+    holder that stands at the far end after `strip_preview`, at line `position` (None: far_end()): from_where's.
+    Ran on the scanner 2026-12-12 before the crossings (one frame, one and three exposures, the first pass from the
+    far end itself). Its preview of the frames at 300 dpi (no caller) went 2026-12-13: the editor previews the
+    frames by preview_weave."""
+    return from_where(frames, far_end() if position is None else position, stay)
+
+
+def crossing_pass(start: int, stop: int, frame: int) -> dict:
+    """The pass at 300 dpi and exposure 1 that takes the holder from line `start` to line `stop` (of 3600 dpi, a
+    whole number of lines of 300 apart) over a stretch where nothing is scanned: "crossing", "pass_of_frame" -1,
+    "frame" the frame it goes to; its data is dropped by the join. "at_line" here is the first line of the strip it
+    covers in lines of 3600 dpi, as the frames' passes of the run have it."""
+    per = 3600 // PREVIEW_DPI
+    p = {"first_line": start, "lines": abs(start - stop) // per, "exposure": 1, "dpi": PREVIEW_DPI, "frame": frame,
+         "pass_of_frame": -1, "at_line": min(start, stop), "here": True, "stay": True, "crossing": True}
+    if stop < start:
+        p["reverse"] = True
+    return p
+
+
+def neighbours(frames) -> list:
+    """For each of `frames` but the last: True when it and the next meet half way (next to each other by "number",
+    or closer than CROSS_LEAST lines)."""
+    numbers = [f.get("number") for f in frames]
+    return [(numbers[k] is not None and numbers[k + 1] == numbers[k] + 1)
+            or frames[k]["first_line"] + frames[k]["lines"] + CROSS_LEAST > frames[k + 1]["first_line"]
+            for k in range(len(frames) - 1)]
+
+
+def frame_runs(frames, joined=None) -> list:
+    """`frames` (their places from 0) in runs: neighbours (`joined`, else `neighbours`) with as many exposures each.
+    The passes weave back and forth over one run, then go on to the next: the holder crosses a run again only to get
+    past it after an even number of exposures, never the whole strip for a frame at the other end."""
+    joined = neighbours(frames) if joined is None else joined
+    runs = []
+    for k, f in enumerate(frames):
+        if runs and joined[k - 1] and len(f["sweep"]) == len(frames[k - 1]["sweep"]):
+            runs[-1].append(k)
+        else:
+            runs.append([k])
+    return runs
+
+
+INTO_LEAST = 32  # lines of 3600 between where the holder stands inside a frame's stretch and the frame's cut
+
+
+def cut_lines(frame):
+    """[first, end] of the lines of `frame` that make its picture (its "cut", else its "window"), or None."""
+    w = frame.get("cut") or frame.get("window")
+    return (w[0], w[1]) if w else None
+
+
+def frame_bounds(frames, origin: int, early: int = 0) -> list:
+    """[first line, end] of the one stretch every pass of each of `frames` ("first_line", "lines", "sweep",
+    "number") covers, in lines of 3600 dpi: its lines sent `early` lines early; frames next to each other by
+    "number", or closer than CROSS_LEAST lines, meet half way between them. Every bound lies a whole number of lines
+    of 300 dpi from line `origin` (where the holder stands, or where it starts), within the lines a pass may have."""
+    per, end = 3600 // PREVIEW_DPI, session.pass_lines(3600)
     spans = [(f["first_line"], f["first_line"] + f["lines"]) for f in frames]
-    # the windows of neighbours overlap by their margins and the last may reach past the far end: the passes meet
-    # half way between two frames and the first one begins where the holder stands
-    if any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(spans, spans[1:])) or spans[-1][0] >= position:
-        raise ValueError("the frames must be in their order along the holder, before line %d" % position)
+    if any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(spans, spans[1:])):
+        raise ValueError("the frames must be in their order along the holder")
     for number, f in enumerate(frames, 1):
         if not f["sweep"]:
             raise ValueError("frame %d has no exposure" % number)
-    bounds = []
-    def early(line: int) -> int:
-        """Where a pass is sent for the picture of `line`: FAR_END_EARLY lines before it."""
-        return line - FAR_END_EARLY if line - FAR_END_EARLY >= LEAST_FIRST_LINE else line
+    n = len(frames)
+    joined = neighbours(frames)
 
-    for k in range(len(frames)):
-        lo = early((spans[k - 1][1] + spans[k][0]) // 2 if k else spans[0][0])
-        hi = early((spans[k][1] + spans[k + 1][0]) // 2) if k + 1 < len(frames) else position
-        bounds.append((lo, hi))
-    out, backward, tail = [], True, None  # tail: the last pass of the chain from the far end
-    where = None  # the line the holder stands at after the pass before
-    for i in range(max(len(f["sweep"]) for f in frames)):
-        have = [k for k, f in enumerate(frames) if len(f["sweep"]) > i]
-        if len(have) < len(frames):  # the holder comes home and the frames that go on are passed from there
-            if dpi != 3600:
-                raise ValueError("a preview from the far end has as many exposures for every frame")
-            rest = there_and_back([{**frames[k], "sweep": frames[k]["sweep"][i:]} for k in have])
-            for p in rest:
-                p["frame"], p["pass_of_frame"] = have[p["frame"] - 1] + 1, p["pass_of_frame"] + i
-            out.extend(rest)
-            break
-        for k in (reversed(range(len(frames))) if backward else range(len(frames))):
-            lo, hi = bounds[k]
-            # whole lines of the pass, from where the pass before stopped (the bounds are those of 3600 dpi)
-            if backward:
-                hi = where if where is not None else hi
-                lines = (hi - lo) // per
-                lo = where = hi - lines * per
-            else:
-                lo = where if where is not None else lo
-                lines = (hi - lo) // per
-                where = lo + lines * per
-            p = {"first_line": hi if backward else lo, "lines": lines, "exposure": frames[k]["sweep"][i],
-                 "frame": k + 1, "pass_of_frame": i, "at_line": lo // per, "here": True, "stay": True}
-            if dpi != 3600:
-                p["dpi"] = dpi
-            if backward:
-                p["reverse"] = True
-            if "pixels" in frames[k]:
-                p["window_pixels"] = list(frames[k]["pixels"])
-            out.append(p)
-        tail = len(out) - 1
-        backward = not backward
-    out[tail].pop("stay")  # the chip brings the holder home after it
+    def down(line: int) -> int:
+        """`line` on the grid of whole lines of 300 dpi from `origin`, at or before it."""
+        return origin + (line - origin) // per * per
+
+    def up(line: int) -> int:
+        return origin - (origin - line) // per * per
+
+    least, most = up(LEAST_FIRST_LINE), down(end)
+    bounds = []
+    for k in range(n):
+        lo = down((spans[k - 1][1] + spans[k][0]) // 2 - early) if k and joined[k - 1] else down(spans[k][0] - early)
+        hi = down((spans[k][1] + spans[k + 1][0]) // 2 - early) if k + 1 < n and joined[k] else up(spans[k][1] - early)
+        bounds.append([max(least, lo), min(most, hi)])
+    if any(hi <= lo for lo, hi in bounds):
+        raise ValueError("a frame's pass cannot lie within lines %d to %d" % (LEAST_FIRST_LINE, end))
+    return bounds
+
+
+def from_where(frames, position: int | None, stay: bool = False) -> list:
+    """The passes at 3600 dpi of `frames` ("first_line", "lines", "sweep", "pixels", "number", "window" or "cut" as
+    for there_and_back) for a holder that stands at line `position` of an open run (after `strip_preview`, or after
+    passes of this kind that stayed): no fast move and no way home, every pass starts where the one before stopped
+    and only the direction changes. `position` None: the holder is at the home sensor; the fast move takes it to the
+    first frame's stretch and everything after is as from a holder standing there (a run of its own, with its own
+    calibration: Driver.scan_frames with `stay`; written 2026-12-13, not run on the scanner).
+
+    Each frame has one stretch of the strip that every pass of it covers: its lines, sent FAR_END_EARLY lines early
+    (the picture of a pass that turned round lies that much later); frames next to each other by "number", or
+    closer than CROSS_LEAST lines, meet half way between them. The holder goes first to the end of the frames
+    nearer to it, then over the frames towards the other end run by run (`frame_runs`: neighbours with as many
+    exposures): the first exposures over the run, the second ones back over it, the third as the first, then on to
+    the next run (2026-12-13: before, every exposure level went over all frames, and OptiScan of frames 1 and 6
+    crossed the whole strip twice). A stretch where nothing is scanned on the way (from where the holder stands to
+    the frames, a frame left out, a run passed again after an even number of exposures) is crossed by a pass at 300
+    dpi and exposure 1 (`crossing_pass`) instead of being scanned at 3600. Every bound lies a whole number of lines
+    of 300 dpi from `position`, so every crossing ends on one. A stretch shorter than CROSS_LEAST between the
+    holder and the frames is scanned with the frame next to it, and so is the start of the first frame's stretch when
+    the holder stands a little way into it but before its cut (INTO_LEAST; the end of the last frame's backward the
+    same, FAR_END_EARLY more away from the cut): the holder then goes on without turning round for a few lines.
+
+    The last pass has the chip bring the holder home; with `stay` it stays where that pass stopped and the run is
+    left open for the next scan (`FramePasses.more`). Every pass has "frame" (place in `frames`, from 1),
+    "pass_of_frame" (-1 for a crossing) and "at_line" (the first line of the strip it covers, lines of 3600 dpi).
+
+    Written 2026-12-12, not run on the scanner as a whole. What ran: backward passes at 3600 from the far end
+    after the preview (one frame, one and three exposures, 2026-12-12), backward crossings and passes at 300 dpi
+    after the preview (the editor's preview of the frames, 2026-12-12), forward passes one after the other at 3600
+    (2026-12-10 and 12), a pass in eighth steps after one in half steps in one run (the oneway runs). New: a pass
+    at 3600 right after a crossing at 300, a forward crossing at sensor speed 1, two backward passes at 3600 one
+    after the other, a run left open after passes of frames."""
+    if not frames:
+        return []
+    home = position is None
+    # from the home sensor: the grid of the bounds starts where the fast move takes the holder, the first frame's stretch
+    position = frames[0]["first_line"] - FAR_END_EARLY if home else min(session.pass_lines(3600), position)
+    bounds = frame_bounds(frames, position, FAR_END_EARLY)
+    if not home:
+        # a short way between the holder and the frames is scanned with the frame next to it
+        if 0 < position - bounds[-1][1] < CROSS_LEAST:
+            bounds[-1][1] = position
+        if 0 < bounds[0][0] - position < CROSS_LEAST:
+            bounds[0][0] = position
+        # the holder a little way into the first frame's stretch, before its cut (the next ▶ after the frame before):
+        # forward from there, no short crossing back and turn; the same backward into the last frame's, where the
+        # picture of a backward pass lies FAR_END_EARLY late
+        head, tail = cut_lines(frames[0]), cut_lines(frames[-1])
+        if (head and bounds[0][0] < position < min(bounds[0][1], bounds[0][0] + CROSS_LEAST)
+                and position <= head[0] - INTO_LEAST):
+            bounds[0][0] = position
+        elif (tail and max(bounds[-1][0], bounds[-1][1] - CROSS_LEAST) < position < bounds[-1][1]
+              and position >= tail[1] + FAR_END_EARLY + INTO_LEAST):
+            bounds[-1][1] = position
+    low, high = bounds[0][0], bounds[-1][1]
+    if home or position <= low:
+        backward = False
+    elif position >= high:
+        backward = True
+    else:  # the holder stands among the frames: to the nearer end of them first
+        backward = high - position <= position - low
+    out, where = [], None if home else position
+    for run in frame_runs(frames)[::-1 if backward else 1]:
+        way = backward  # each run begins in the holder's direction of travel
+        for i in range(len(frames[run[0]]["sweep"])):
+            for k in (reversed(run) if way else run):
+                lo, hi = bounds[k]
+                first, last = (hi, lo) if way else (lo, hi)
+                if where is not None and where != first:  # over what is not scanned on the way, quickly
+                    out.append(crossing_pass(where, first, k + 1))
+                p = {"first_line": first, "lines": hi - lo, "exposure": frames[k]["sweep"][i], "frame": k + 1,
+                     "pass_of_frame": i, "at_line": lo, "stay": True}
+                if where is not None:
+                    p["here"] = True
+                if way:
+                    p["reverse"] = True
+                if "pixels" in frames[k]:
+                    p["window_pixels"] = list(frames[k]["pixels"])
+                out.append(p)
+                where = last
+            way = not way
+    if not stay:
+        del out[-1]["stay"]  # the chip brings the holder home after it
+    return out
+
+
+def ultra_weave(frames, position: int | None = None, stay: bool = False) -> list:
+    """The passes at 7200 dpi (ultra resolution: both rows of the sensor kept, widescan.py) of `frames` (as for
+    from_where, in lines of 3600 dpi). A pass at 7200 is made forward only, so every pass of a frame runs forward
+    over the frame's stretch (frame_bounds, not sent early: the holder has turned forward before it); the holder
+    goes back between them by a crossing at 300 dpi, and over what is not scanned on the way forward too. Run by
+    run (`frame_runs`): the first exposures of the run's frames in one go, a crossing back to the run's start, the
+    second ones, and so on, then on to the next run: the holder never comes home in between.
+
+    `position` None: the holder is at the home sensor and the fast move takes it to the first frame (a run of its
+    own at 7200 dpi). Else it stands at line `position` of an open run (the strip of the preview, a run of 3600 in
+    which passes at 7200 are allowed with both rows): a crossing to the first frame, back or forward. The chip brings
+    the holder home after the last pass, or with `stay` it stays there. Every frame pass has "dpi" 7200, "lines"
+    and "at_line" in lines of 7200 dpi, "first_line" of 3600 as ever; a crossing's "at_line" is in lines of 7200 too.
+
+    Written 2026-12-12, not run on the scanner. What ran: frames at 7200 with both rows from the home sensor, one
+    pass per exposure, each after a fast move and with the chip's return (chain_sweeps, 2026-12-11 and 12);
+    crossings at 300 dpi backward. New: a crossing at 300 dpi in a run of 7200, a pass at 7200 in the strip's run of
+    3600 and right after a crossing, a forward crossing at sensor speed 1."""
+    if not frames:
+        return []
+    end = session.pass_lines(3600)
+    home = position is None
+    origin = frames[0]["first_line"] if home else min(end, position)
+    bounds = frame_bounds(frames, origin)
+    if not home and 0 < bounds[0][0] - origin < CROSS_LEAST:  # a short way to the first frame: scanned with it
+        bounds[0][0] = origin
+    head = cut_lines(frames[0])
+    if not home and head and bounds[0][0] < origin < bounds[0][1] and origin <= head[0] - INTO_LEAST:
+        bounds[0][0] = origin  # a little way into the first frame's stretch, before its cut: on from there, no crossing back
+    if home and bounds[0][0] < LEAST_FIRST_LINE:
+        raise ValueError(f"a frame's pass cannot begin before line {LEAST_FIRST_LINE}")
+    out, where = [], None if home else origin
+    for run in frame_runs(frames):  # run by run (2026-12-13; before, each exposure level went over all frames)
+        for i in range(len(frames[run[0]]["sweep"])):
+            for k in run:
+                lo, hi = bounds[k]
+                if where is not None and where != lo:  # back to the frame, or forward over what is not scanned
+                    crossing = crossing_pass(where, lo, k + 1)
+                    crossing["at_line"] *= 2
+                    out.append(crossing)
+                p = {"first_line": lo, "lines": 2 * (hi - lo), "exposure": frames[k]["sweep"][i], "dpi": 7200, "frame": k + 1,
+                     "pass_of_frame": i, "at_line": 2 * lo, "stay": True}
+                if where is not None:
+                    p["here"] = True
+                if "pixels" in frames[k]:
+                    p["window_pixels"] = list(frames[k]["pixels"])
+                out.append(p)
+                where = hi
+    if not stay:
+        del out[-1]["stay"]  # the chip brings the holder home after it
+    return out
+
+
+def preview_weave(frames, position: int | None = None, stay: bool = False) -> list:
+    """The passes at 300 dpi of a preview of `frames` ("window", "sweep", "pixels", "number") with no way home
+    between the exposures: run by run (`frame_runs`: frames next to each other with as many exposures), the first
+    exposures of the run's frames in one go, the second ones over the same lines the other way, the third as the
+    first, then on to the next run; the chip brings the holder home after the last pass only, or with `stay` (a
+    holder away from the home sensor only) the holder stays where the last pass stopped and the run is left open for
+    the scan that follows (from_where). `position` None: the holder is at the home sensor, the fast move goes to the
+    first frame and the first exposures run forward. Else it stands at line `position` after `strip_preview` (or
+    after passes that stayed) and they run backward from there, the last frame first (sent FAR_END_EARLY lines
+    early, as from_far_end's); when a frame reaches beyond the holder, a crossing forward to the end of the last
+    frame comes first (2026-12-13, not run on the scanner).
+
+    A run the holder must get past again (after an even number of exposures) is crossed at exposure 1, and so is
+    the strip between the far end and the last frame ("crossing" true: the quickest way there is, its data is not
+    part of any frame; "frame" says which one it lies at, "pass_of_frame" is -1). The passes of a frame all cover the same lines: the bounds between the
+    frames lie whole lines of 300 dpi from where the holder starts. Every pass has "frame", "pass_of_frame",
+    "at_line" (the first line it covers in a whole pass at 300 dpi) and "dpi". Written 2026-12-12; ran in the
+    editor the same evening from the far end with one exposure per frame and the holder home after it (scans
+    20261212-222710, -225149, -233716, -233913: the crossing and six backward passes at 300 dpi). Not run: further
+    exposures, `stay`."""
+    if stay and position is None:
+        raise ValueError("a preview of the frames from the home sensor is a run of its own: it ends at the home sensor")
+    if not frames:
+        return []
+    per, end = 3600 // PREVIEW_DPI, session.pass_lines(3600)
+    far = position is not None
+    spans = []
+    for number, f in enumerate(frames, 1):
+        if not f["sweep"]:
+            raise ValueError("frame %d has no exposure" % number)
+        lo, hi = preview_span(f["window"])
+        spans.append((lo * per, hi * per))
+    if any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(spans, spans[1:])):
+        raise ValueError("the frames must be in their order along the holder")
+    out = []
+    if far:
+        position = min(end, position)
+        # a frame reaches beyond the holder (it stands among the frames after a scan): first forward, at 300 dpi and
+        # exposure 1, to where the last frame's stretch ends, then backward from there as from the far end (written
+        # 2026-12-13, not run on the scanner; before, the holder went home and the preview began there)
+        reach = position + -(-(spans[-1][1] - PREVIEW_EARLY - position) // per) * per
+        while reach > end:
+            reach -= per
+        if reach - position >= per:
+            out.append({"first_line": position, "lines": (reach - position) // per, "exposure": 1, "dpi": PREVIEW_DPI,
+                        "frame": len(frames), "pass_of_frame": -1, "at_line": position // per, "here": True, "stay": True,
+                        "crossing": True})
+            position = reach
+    origin = position if far else spans[0][0]
+    early = PREVIEW_EARLY if far else 0
+
+    def grid(line: int) -> int:
+        """`line` on a whole line of the passes, which are counted from where the holder starts; from the far end
+        `early` lines before it (rounded towards the holder)."""
+        return origin - (origin - line + early) // per * per if far else origin + (line - origin) // per * per
+
+    # the last frame's end: from the far end no further than where the holder stands (grid() has the lines early
+    # already; before 2026-12-13 they were taken early twice there)
+    edges = [grid(spans[0][0]), *(grid((a[1] + b[0]) // 2) for a, b in zip(spans, spans[1:])),
+             min(grid(spans[-1][1]), origin) if far else grid(min(spans[-1][1], end))]
+    bounds = list(zip(edges, edges[1:]))
+    if any(lo < LEAST_FIRST_LINE or hi <= lo for lo, hi in bounds):
+        raise ValueError("a frame's pass cannot begin before line %d" % LEAST_FIRST_LINE)
+    if far and position - edges[-1] >= per:  # the way from the far end to the last frame
+        out.append({"first_line": position, "lines": (position - edges[-1]) // per, "exposure": 1, "dpi": PREVIEW_DPI,
+                    "frame": len(frames), "pass_of_frame": -1, "at_line": edges[-1] // per, "here": True, "stay": True,
+                    "reverse": True, "crossing": True})
+    at = len(frames) if far else 0  # the bound the holder stands at: frames at..n-1 lie beyond it
+
+    def add(k: int, backward: bool, e: float, level: int) -> None:
+        """The pass over frame k's stretch; `level` -1: a crossing at exposure 1."""
+        lo, hi = bounds[k]
+        p = {"first_line": hi if backward else lo, "lines": (hi - lo) // per, "exposure": e, "dpi": PREVIEW_DPI,
+             "frame": k + 1, "pass_of_frame": level, "at_line": lo // per, "here": True, "stay": True}
+        if not out and not far:  # the fast move from the home sensor
+            del p["here"]
+            p["first_line"] = preview_start(lo // per, e)
+        if backward:
+            p["reverse"] = True
+        if level < 0:
+            p["crossing"] = True
+        if "pixels" in frames[k]:
+            p["window_pixels"] = list(frames[k]["pixels"])
+        out.append(p)
+
+    # run by run (frames next to each other with as many exposures): the levels back and forth over a run, then on
+    # to the next; a run passed again to get beyond it is crossed at exposure 1
+    numbers = [f.get("number") for f in frames]
+    joined = [(numbers[k] is not None and numbers[k + 1] == numbers[k] + 1) or spans[k][1] + CROSS_LEAST > spans[k + 1][0]
+              for k in range(len(frames) - 1)]
+    for run in frame_runs(frames, joined)[::-1 if far else 1]:
+        a, b, way = run[0], run[-1] + 1, far
+        for i in range(len(frames[a]["sweep"])):
+            target = b if way else a
+            while at != target:  # across what lies between the holder and the run's end it starts from
+                if at > target:
+                    add(at - 1, True, 1, -1)
+                    at -= 1
+                else:
+                    add(at, False, 1, -1)
+                    at += 1
+            for k in (range(b - 1, a - 1, -1) if way else range(a, b)):
+                add(k, way, frames[k]["sweep"][i], i)
+            at = a if way else b
+            way = not way
+    if not stay:
+        del out[-1]["stay"]  # the chip brings the holder home after it
     return out
 
 
@@ -355,6 +628,9 @@ def feed_steps(first_line: int) -> int:
 class FramePasses(Scan):
     exposures = EXPOSURES
     pause_seconds = 0.0  # wait with the motor stopped before a "here" pass; nothing is written
+    # both rows of the sensor (widescan.WideFramePasses): a run of 3600 dpi may have passes at 7200 too, made in the
+    # same eighth steps (ultra resolution in a strip left open by the preview; written 2026-12-12, not run)
+    two_rows = False
 
     def __init__(self, io, sink, passes, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False,
                  after_pass: bool = False, dpi: int = 3600, open_end: bool = False):
@@ -367,8 +643,9 @@ class FramePasses(Scan):
         optiscan/scan.py) over the frame alone: the frames at their exposures
         in a fraction of the time. Not the vendor's; run once on the scanner, 2026-12-10 (one frame, exposures 3.3, 5.5, 12).
 
-        Three more things for a strip scanned without idle moves (written 2026-12-12, none run on the scanner; see
-        `from_far_end`). A pass with "home" starts at the home sensor with no move before it (the first pass of a run
+        Three more things for a strip scanned without idle moves (written 2026-12-12; the preview that stays, passes
+        from where it stopped and `home_now` ran in `oneway` the same day, docs/protocol.md "A strip without idle
+        moves"; see `from_where`). A pass with "home" starts at the home sensor with no move before it (the first pass of a run
         only): with "stay" it is the preview that leaves the holder at the far end. A pass with "dpi" is made at
         that resolution instead of the run's (300: the preview, in half steps, inside a run of 3600). `open_end`:
         the last pass may "stay" and the run is not finished: `more(passes)` goes on from where the holder stands,
@@ -393,7 +670,7 @@ class FramePasses(Scan):
         first = previous is None
         for n, p in enumerate(passes):
             dpi = p.get("dpi", self.run_dpi)
-            if dpi not in PASS_DPIS or dpi > self.run_dpi:
+            if dpi not in PASS_DPIS or (dpi > self.run_dpi and not (self.two_rows and self.run_dpi >= 3600)):
                 raise ValueError("a pass of this run is made at %d dpi or below, at one of %s" % (self.run_dpi, PASS_DPIS))
             per_line = 3600 / dpi  # a line of the pass in lines of 3600 dpi
             if p.get("home", False):
@@ -479,15 +756,26 @@ class FramePasses(Scan):
             self._finish()
         return {**self.calibration, "passes": done, "lines": self.lines, "blocks": self.blocks, "status": self.status}
 
+    @property
+    def position(self) -> int | None:
+        """Where the holder stands while the run is open: the line (of a whole pass at 3600 dpi) the last pass
+        stopped at, by the arithmetic of the passes (no more than the lines of a whole pass). None when the run is
+        not open (the holder at the home sensor)."""
+        if not self.open:
+            return None
+        last = self.passes[-1]
+        dpi = last.get("dpi", self.run_dpi)
+        span = round(last["lines"] * 3600 / dpi)
+        at = last["first_line"] - span if last.get("reverse") else last["first_line"] + span
+        return min(session.pass_lines(3600), at)
+
     def home_now(self) -> dict:
         """The holder home from where an open run left it: a short pass with AGOHOME (HOME_LINES lines, the data
         dropped), as after a cancel in a pass that stays, and the end of the run."""
         if not self.open:
             raise ValueError("the run is not open: the holder is at the home sensor")
         last = self.passes[-1]
-        per_line = 3600 // last.get("dpi", self.run_dpi) if last.get("dpi", self.run_dpi) <= 3600 else 1
-        at = last["first_line"] - last["lines"] * per_line if last.get("reverse") else last["first_line"] + last["lines"] * per_line
-        at = min(session.pass_lines(3600), max(LEAST_FIRST_LINE + HOME_LINES, at))
+        at = min(session.pass_lines(3600), max(LEAST_FIRST_LINE + HOME_LINES, self.position))
         # backward: forward from the far end there may be no way left, and a backward pass with AGOHOME brought
         # the holder home on the scanner (2026-12-07)
         short = {"first_line": at, "lines": HOME_LINES, "exposure": 1, "here": True, "reverse": True, "dropped": True}

@@ -14,7 +14,7 @@ PURITY = 0.2
 SATURATION = 1.15
 CONTRAST = 1.8
 # grain, sharpen and microcontrast are the detail controls (optiscan/picture/detail.py), applied to the finished picture, not by render()
-LIMITS = {"brightness": (-60.0, 60.0), "contrast": (1.0, 3.0), "saturation": (0.0, 2.0),
+LIMITS = {"brightness": (-60.0, 60.0), "contrast": (0.5, 3.0), "saturation": (0.0, 2.0),
           "grain": (-100.0, 100.0), "sharpen": (0.0, 100.0), "microcontrast": (0.0, 100.0)}
 PATCH_SIZE = (0.05, 1.5)
 STEPS = (2.5, 5.0, 10.0, 20.0)
@@ -98,6 +98,16 @@ def mono(settings: dict) -> dict:
         r["cmy"] = [0.0, 0.0, 0.0]
     for c in CURVES[1:]:
         s["curves"][c] = [[0.0, 0.0], [1.0, 1.0]]
+    return s
+
+
+def slide(settings: dict) -> dict:
+    """Cleaned settings as a positive film (a slide, E6) takes them: its contrast and saturation are counted from the
+    film's own, so the defaults (CONTRAST, SATURATION: what a negative needs) leave the slide as it is: contrast 1,
+    saturation 1. The sliders turn it from there; a contrast below the default flattens the film's own."""
+    s = copy.deepcopy(settings)
+    s["contrast"] = float(s["contrast"]) / CONTRAST
+    s["saturation"] = float(s["saturation"]) / SATURATION
     return s
 
 

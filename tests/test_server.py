@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import shutil
 import sys
 import tempfile
 import threading
@@ -82,7 +83,7 @@ class HttpTest(unittest.TestCase):
 
     def test_body_of_the_wrong_shape_is_400(self):
         # a list where an object is expected: .get() on it is an AttributeError, a bad request and not a fault
-        status, data = self.ask("POST", "/api/bw", body=b"[1]", headers={"Content-Type": "application/json"})
+        status, data = self.ask("POST", "/api/film", body=b"[1]", headers={"Content-Type": "application/json"})
         self.assertEqual(status, 400)
         self.assertIn("error", json.loads(data))
 
@@ -106,3 +107,68 @@ class HttpTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def textured_pass(path: Path, seed: int = 3) -> None:
+    """A 300 dpi pass: the holder dark, in each window of the holder a negative of three colours with some texture."""
+    import numpy as np
+    from optiscan import frames, session
+    rng = np.random.default_rng(seed)
+    w, tint = frames.WIDTH, np.array([1.0, 0.6, 0.35]) * np.array([1.0, 1.0 + 0.3 * (seed % 2), 1.0])
+    data = np.full((session.pass_lines(300), w, 3), 600, "<u2")
+    y0, y1 = frames.ACROSS
+    for a, b in frames._windows(300):
+        base = rng.uniform(3000, 40000, (b - a, y1 - y0))
+        data[a:b, y0:y1] = np.minimum(base[..., None] * tint, 65535).astype("<u2")
+    path.write_bytes(data.tobytes())
+
+
+class StripNumbers(unittest.TestCase):
+    """A scan of a preview's frames is developed by the numbers the preview itself shows, measured the same way at any
+    resolution; the table's positive follows the numbers."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.preview, self.frames = root / "preview", root / "frames"
+        for d in (self.preview, self.frames):
+            d.mkdir()
+        textured_pass(self.preview / "pass.raw")
+        textured_pass(self.frames / "pass.raw", seed=4)  # as many frames as the preview has, of other colours
+        (self.frames / "scan.json").write_text(json.dumps({"of": "preview"}))
+
+    def opened(self, folder):
+        s = server.Scan(folder, False)
+        s.load()
+        self.assertIsNone(s.error)
+        return s
+
+    def test_a_scan_of_as_many_frames_takes_the_numbers_of_its_preview(self):
+        preview, scan = self.opened(self.preview), self.opened(self.frames)
+        for k in ("low", "high", "balance", "exposure"):
+            self.assertEqual(scan.numbers[k], preview.numbers[k])
+        self.assertEqual(len(preview.numbers["frames"]), 6)
+        self.assertEqual(len(scan.numbers["frames"]), 6)
+        (self.frames / "scan.json").unlink()
+        shutil.rmtree(self.frames / "app-cache")
+        self.assertNotEqual(self.opened(self.frames).numbers["low"], preview.numbers["low"])  # its own colours
+
+    def test_a_300_dpi_pass_is_measured_at_300_dpi(self):
+        import numpy as np
+        from optiscan.picture import develop, negative
+        s = self.opened(self.preview)
+        data = np.fromfile(self.preview / "pass.raw", "<u2").reshape(-1, s.width, 3)
+        self.assertEqual(s.numbers, develop.measure([negative.window(data, *w, 300, False, s.gains) for w in s.windows]))
+
+    def test_the_table_is_made_again_for_other_numbers(self):
+        s = self.opened(self.preview)
+        s.table_jpg(), s.table_jpg(raw=True)
+        first = sorted(p.name for p in s.cache.glob("table2-*.jpg"))
+        self.assertEqual(len(first), 2)
+        s.numbers = dict(s.numbers, low=[v / 3 for v in s.numbers["low"]])  # numbers of another kind
+        s.table_jpg()
+        again = sorted(p.name for p in s.cache.glob("table2-*.jpg"))
+        self.assertEqual(len(again), 2)
+        self.assertNotEqual(first, again)
+        self.assertIn("table2-raw-p.jpg", again)

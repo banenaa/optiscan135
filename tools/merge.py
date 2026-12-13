@@ -262,7 +262,8 @@ def fit_scale(short: np.ndarray, longr: np.ndarray, valid: np.ndarray, c: int) -
     and the level at which the long pass clips (65535 if it does not).
     First a line through the darker half of the blocks; the blocks where the
     long pass falls under it by more than 3 % in the brightest 15 % say
-    whether and where the long pass clips (their 90th percentile); then the
+    whether and where the long pass clips (their 90th percentile), and so do
+    the brightest hundredth of the blocks alone (their median); then the
     fit again on the blocks below 0.8 of the clip level."""
     x, y = block_means(short, longr, valid, c)
     if x.size < 200:
@@ -275,6 +276,12 @@ def fit_scale(short: np.ndarray, longr: np.ndarray, valid: np.ndarray, c: int) -
     clip = FULL
     if sag.sum() > 0.5 * top.sum():
         clip = float(np.percentile(y[top], 90))
+    # a pass that clips only in the thinnest places of the negative (a hundredth of the blocks): the rule above
+    # does not see it and the clipped light was averaged in (red of the frame of 2026-12-13 at exposures 2.9, 4.9
+    # and 10.8 came out 3 % low at 32000, 8 % at 41000 and 12 % at 47000 against the pass at 2.9 alone)
+    peak = pred >= np.sort(pred)[-max(50, pred.size // 100)]
+    if np.median(y[peak]) < 0.97 * np.median(pred[peak]):
+        clip = min(clip, float(np.median(y[peak])))
     use = y < 0.8 * clip
     if use.sum() < 200:
         raise MergeError("too few pixels inside the range to fit the scale (%s)" % NAMES[c])
@@ -379,15 +386,6 @@ def noise(img: np.ndarray, sel: np.ndarray, size: int = 32) -> float:
         v = img[r * size : (r + 1) * size, c * size : (c + 1) * size].astype(np.float64)
         sds.append(np.diff(v, axis=1).std() / np.sqrt(2))
     return float(np.median(sds)) if sds else float("nan")
-
-
-def dense_blocks(lvl: np.ndarray, full: np.ndarray, dark: float) -> np.ndarray:
-    """Blocks (mask) among `full` that are well exposed (above dark + 0.15 of the
-    way to the 90th percentile) and in the darkest tenth of those."""
-    if not full.any():
-        return full
-    cand = full & (lvl > dark + 0.15 * (np.percentile(lvl[full], 90) - dark))
-    return cand & (lvl <= np.percentile(lvl[cand], 10)) if cand.any() else cand
 
 
 def check(j: Joiner, merged: np.ndarray, n_passes: int, size: int = 32) -> dict:

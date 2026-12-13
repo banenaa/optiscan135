@@ -262,11 +262,10 @@ def channel_balance(base) -> dict:
 def to_3600(line: float, dpi: int) -> int:
     """Line of a pass at 3600 dpi that sees the place line `line` of a pass at
     `dpi` sees: the scale, and the lines the lower resolution comes late by
-    (scan.ramp_lag)."""
+    (frames.late)."""
     if dpi == frames.DPI:
         return round(line)
-    late = scan.ramp_lag(dpi) - scan.ramp_lag(frames.DPI) * dpi / frames.DPI
-    return round((line - late) * frames.DPI / dpi)
+    return round((line - frames.late(dpi)) * frames.DPI / dpi)
 
 
 def measure(samples, dpi: int | None = None, white_line=None) -> dict:

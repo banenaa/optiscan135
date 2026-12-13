@@ -62,7 +62,7 @@ class LowerResolution(unittest.TestCase):
     def test_windows_are_looked_for_at_their_scaled_places(self):
         lines = 3019
         data = array("H", [620]) * (lines * W * 3)
-        lit = [(302, 728), (750, 1175), (1198, 1623), (1646, 2070), (2094, 2517), (2540, 2964)]
+        lit = [(288, 714), (736, 1161), (1184, 1609), (1632, 2056), (2080, 2503), (2526, 2950)]
         a, b = frames.ACROSS
         for first, last in lit:
             for line in range(first + 1, last + 1):  # green lags one line

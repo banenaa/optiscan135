@@ -79,6 +79,55 @@ class WidePass(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, "numpy is not installed")
+class NumbersOfTheWholeFilm(unittest.TestCase):
+    """A scan that holds one frame of a film is developed by the numbers of the whole film, not by its own colours."""
+
+    def test_a_frame_takes_the_numbers_of_its_strip(self):
+        frame = negative.window(made_up(smooth=True), *WINDOW)
+        other = frame * np.array([0.5, 0.8, 1.0], dtype=np.float32)  # the rest of the film: another colour
+        film = develop.measure([frame, other])
+        alone, within = develop.measure([frame]), develop.measure([frame], film)
+        for k in ("low", "high", "balance", "exposure"):
+            self.assertEqual(within[k], film[k])
+        self.assertNotEqual(alone["low"], film["low"])
+        self.assertEqual(within["frames"], film["frames"][:1])  # the frame comes out as it does in the scan of the whole film
+        self.assertEqual(len(within["frames"]), 1)
+
+
+@unittest.skipIf(np is None, "numpy is not installed")
+class NumbersWhateverTheSize(unittest.TestCase):
+    """A frame gives the same numbers however many pixels its picture has: a 300 dpi preview binned to 100 dpi once
+    kept 64 samples a frame inside a margin of 40 pixels, and its strip numbers were the ends of those."""
+
+    def frame(self):
+        return negative.window(made_up(smooth=False), *WINDOW)  # 180 x 300
+
+    def assertClose(self, a, b, rel):
+        np.testing.assert_allclose(np.asarray(a, dtype=float), np.asarray(b, dtype=float), rtol=rel)
+
+    def test_one_frame_at_three_sizes(self):
+        small = negative.binned(self.frame(), 2)  # 90 x 150, as a frame of a preview at 100 dpi
+        got = [develop.measure([np.repeat(np.repeat(small, k, axis=0), k, axis=1)]) for k in (1, 3, 12)]
+        for numbers in got[1:]:
+            self.assertClose(numbers["low"], got[0]["low"], 0.03)
+            self.assertClose(numbers["high"], got[0]["high"], 0.03)
+            self.assertClose(numbers["exposure"], got[0]["exposure"], 0.03)
+            for k in ("black", "white", "pivot"):
+                self.assertAlmostEqual(numbers["frames"][0][k], got[0]["frames"][0][k], delta=0.02)
+
+    def test_lines_of_no_pass_are_left_out(self):
+        frame = self.frame()
+        holed = frame.copy()
+        holed[:, :40] = 0     # a window of a scan frame by frame that lies 40 lines off its frame
+        holed[:, 40:46] = 620  # and the holder
+        clean, got = develop.measure([frame[:, 46:]]), develop.measure([holed])
+        for k in ("low", "high"):
+            self.assertClose(got[k], clean[k], 0.001)
+        self.assertAlmostEqual(got["frames"][0]["white"], clean["frames"][0]["white"], delta=0.001)
+        self.assertIs(negative.film_only(frame), frame)
+
+
+@unittest.skipIf(np is None, "numpy is not installed")
 class ExportWithRangesAndCurves(unittest.TestCase):
     def test_a_curve_and_a_range_change_the_export_in_their_direction(self):
         data = made_up(smooth=True)
@@ -287,6 +336,40 @@ class Touched(unittest.TestCase):
     def test_code_is_a_short_text_that_stays(self):
         self.assertEqual(develop.code(), develop.code())
         self.assertEqual(len(develop.code()), 12)
+
+
+class Slide(unittest.TestCase):
+    """A positive film (E6): the picture is the light the film lets through."""
+
+    def picture(self):
+        rng = np.random.default_rng(3)
+        return rng.uniform(300.0, 60000.0, (300, 260, 3))
+
+    def test_the_default_settings_give_the_light_of_the_film(self):
+        p = self.picture()
+        n = develop.measure([p], positive=True)
+        self.assertTrue(n["positive"])
+        self.assertEqual(len(set(n["high"])), 1)  # one white for the three colours: no balance from the picture
+        self.assertEqual((n["exposure"], n["frames"][0]["black"], n["frames"][0]["white"]), (1.0, 0.0, 1.0))
+        v = develop.render(develop.density(p, n), n, 1, chain.slide(chain.clean(None)))
+        floor = 10.0**-chain.RANGE
+        t = (develop.slide_light(p, n["high"]) - floor) / (1.0 - floor)
+        self.assertLess(np.abs(v - np.where(t <= 0.0031308, t * 12.92, 1.055 * t ** (1 / 2.4) - 0.055)).max(), 1e-4)
+
+    def test_a_lighter_place_of_the_film_is_lighter_in_the_picture(self):
+        p = np.full((300, 260, 3), 2000.0)
+        p[:, 130:] = 40000.0
+        n = develop.measure([p], positive=True)
+        v = develop.render(develop.density(p, n), n, 1, chain.slide(chain.clean(None)))
+        self.assertLess(v[150, 50].mean(), v[150, 200].mean())
+        negative_numbers = develop.measure([p])
+        w = develop.render(develop.density(p, negative_numbers), negative_numbers, 1, chain.clean(None))
+        self.assertGreater(w[150, 50].mean(), w[150, 200].mean())  # the same samples as a negative: the other way
+
+    def test_a_scan_of_some_frames_takes_the_white_of_the_whole_film(self):
+        strip = develop.measure([self.picture()], positive=True)
+        n = develop.measure([np.full((300, 260, 3), 9000.0)], strip, positive=True)
+        self.assertEqual(n["high"], strip["high"])
 
 
 if __name__ == "__main__":

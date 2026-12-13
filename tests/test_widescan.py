@@ -454,16 +454,122 @@ class StripWithoutIdleMoves(unittest.TestCase):
         with self.assertRaises(ValueError):  # only the first pass starts at the home sensor
             widescan.WideFramePasses(None, None, [dict(PASSES[0]), dict(self.PREVIEW)], open_end=True)
 
-    def test_when_not_every_frame_goes_on_the_holder_comes_home_first(self):
+    def check_chain(self, passes, position):
+        """Every pass starts where the one before stopped, from `position`; returns where the last one stopped."""
+        where = position
+        for p in passes:
+            self.assertTrue(p.get("here"))
+            self.assertEqual(p["first_line"], where)
+            span = p["lines"] * 3600 // p.get("dpi", 3600)
+            where = p["first_line"] - span if p.get("reverse") else p["first_line"] + span
+            low = where if p.get("reverse") else p["first_line"]
+            self.assertGreaterEqual(low, framescan.LEAST_FIRST_LINE)
+            self.assertLessEqual(low + span, session.pass_lines(3600))
+        return where
+
+    def test_what_is_not_scanned_is_crossed_quickly_and_the_holder_never_comes_home_in_between(self):
+        # frames 4 and 6 only: the way from the far end and frame 5 crossed at 300 dpi, the further exposures of
+        # frame 4 and frame 6 back and forth from where the holder stands, home only after the last pass
         frames_ = [{"first_line": 19666, "lines": 5100, "sweep": [2.8, 4.7], "number": 4},
                    {"first_line": 30406, "lines": 5088, "sweep": [2.9, 4.9, 10.8], "number": 6}]
+        end = session.pass_lines(3600)
         passes = framescan.from_far_end(frames_)
-        self.assertEqual(passes[0]["first_line"], session.pass_lines(3600))  # from where the holder stands
-        self.assertEqual(passes[0]["at_line"] + passes[0]["lines"], passes[0]["first_line"])
-        self.assertEqual(passes[1]["first_line"], passes[0]["at_line"])  # the strip in between is passed whole
-        third = [p for p in passes if p["pass_of_frame"] == 2]
-        self.assertEqual([(p["frame"], bool(p.get("here"))) for p in third], [(2, False)])  # a move from home
-        self.assertNotIn("stay", passes[3])  # the pass before it lets the chip bring the holder home
+        self.check_chain(passes, end)
+        # run by run (2026-12-13): frame 6's three exposures back and forth, then across frame 5 to frame 4 and its
+        # two; the holder no longer crosses back over frame 5 for frame 6's further exposures
+        self.assertEqual([(p["frame"], p["pass_of_frame"], bool(p.get("reverse"))) for p in passes],
+                         [(2, -1, True), (2, 0, True), (2, 1, False), (2, 2, True), (1, -1, True), (1, 0, True), (1, 1, False)])
+        crossings = [p for p in passes if p.get("crossing")]
+        self.assertTrue(all(p["dpi"] == 300 and p["exposure"] == 1 for p in crossings))
+        self.assertEqual([bool(p.get("stay")) for p in passes], [True] * (len(passes) - 1) + [False])
+        for k, f in enumerate(frames_, 1):  # every pass of a frame over the same lines: its own and no more
+            mine = [p for p in passes if p["frame"] == k and not p.get("crossing")]
+            self.assertEqual([p["exposure"] for p in mine], f["sweep"])
+            self.assertEqual(len({(p["at_line"], p["lines"]) for p in mine}), 1)
+            self.assertLess(abs(mine[0]["at_line"] - (f["first_line"] - framescan.FAR_END_EARLY)), 12)
+            self.assertLess(abs(mine[0]["at_line"] + mine[0]["lines"] - (f["first_line"] + f["lines"] - framescan.FAR_END_EARLY)), 12)
+        self.assertNotIn("stay", passes[-1])  # the chip brings the holder home after the last
+        self.assertIn("stay", framescan.from_far_end(frames_, stay=True)[-1])  # or it stays for the next scan
+
+    def test_one_frame_from_the_far_end_is_passed_over_its_own_lines_only(self):
+        # the author, 2026-12-12: the Scan button of one frame scanned from the far end down to the frame, and every
+        # further exposure from the frame up to the far end and back (a pass of 11640 lines for frame 5)
+        frame5 = {"first_line": 24700, "lines": 5500, "sweep": [3, 5, 11], "number": 5}
+        end = session.pass_lines(3600)
+        passes = framescan.from_where([frame5], end, stay=True)
+        where = self.check_chain(passes, end)
+        self.assertTrue(passes[0]["crossing"] and passes[0]["reverse"] and passes[0]["dpi"] == 300)
+        self.assertEqual([(p["pass_of_frame"], bool(p.get("reverse"))) for p in passes[1:]], [(0, True), (1, False), (2, True)])
+        self.assertEqual({p["lines"] for p in passes[1:]}, {5520})  # the frame and its margins, sent FAR_END_EARLY lines early
+        self.assertTrue(all("stay" in p for p in passes))
+        self.assertEqual(where, passes[1]["at_line"])  # the holder waits at the near end of the frame
+        # the next frame on either side goes on from there: forward to frame 6, or backward to frame 1
+        frame6 = {"first_line": 30068, "lines": 5500, "sweep": [2.9], "number": 6}
+        frame1 = {"first_line": 3040, "lines": 5500, "sweep": [2.9], "number": 1}
+        on = framescan.from_where([frame6], where, stay=True)
+        self.check_chain(on, where)
+        self.assertEqual([(bool(p.get("crossing")), bool(p.get("reverse"))) for p in on], [(True, False), (False, False)])
+        back = framescan.from_where([frame1], where, stay=True)
+        self.check_chain(back, where)
+        self.assertEqual([(bool(p.get("crossing")), bool(p.get("reverse"))) for p in back], [(True, True), (False, True)])
+        # a short way to the frame is scanned with it rather than crossed
+        near = framescan.from_where([frame5], passes[1]["first_line"] + 120)
+        self.assertEqual(len(near), 3)
+        self.assertEqual(near[0]["first_line"], passes[1]["first_line"] + 120)
+        # a holder among the frames goes to the nearer end of them first
+        among = framescan.from_where([frame1, frame6], 20000)
+        self.check_chain(among, 20000)
+        self.assertEqual([(p["frame"], bool(p.get("crossing")), bool(p.get("reverse"))) for p in among], [(2, True, False), (2, False, True), (1, True, True), (1, False, True)])
+
+    def test_ultra_resolution_runs_forward_and_goes_back_by_crossings(self):
+        frame6 = {"first_line": 30068, "lines": 5500, "sweep": [3, 5, 11], "number": 6, "pixels": [200, 10000]}
+        end = session.pass_lines(3600)
+        for position in (end, None):  # from the far end in the strip, from the home sensor in a run of its own
+            passes = framescan.ultra_weave([frame6], position, stay=position is not None)
+            scanned = [p for p in passes if not p.get("crossing")]
+            self.assertEqual([p["exposure"] for p in scanned], [3, 5, 11])
+            self.assertTrue(all(p["dpi"] == 7200 and not p.get("reverse") for p in scanned))
+            self.assertEqual(len({(p["first_line"], p["lines"], p["at_line"]) for p in scanned}), 1)  # the same lines each time
+            self.assertEqual(scanned[0]["at_line"], 2 * scanned[0]["first_line"])
+            self.assertTrue(all(p["dpi"] == 300 and p["reverse"] and p["exposure"] == 1 for p in passes if p.get("crossing")))
+            self.assertEqual(["here" in p for p in passes], [position is not None] + [True] * (len(passes) - 1))
+            if position is not None:
+                self.check_chain(passes, position)
+            self.assertEqual("stay" in passes[-1], position is not None)
+        self.assertEqual(passes[0]["first_line"], frame6["first_line"])  # the fast move to the frame, as chain_sweeps had it
+        # passes at 7200 are allowed in the strip's run of 3600 with both rows, not in a run of one row
+        model, run, result, got = self.open_run()
+        passes = framescan.ultra_weave([{**frame6, "first_line": 1000, "lines": 400}], run.position, stay=True)
+        run.more(passes)
+        self.assertTrue(run.open)
+        self.assertEqual(model.moves, [])
+        self.assertEqual({n: got[n] for n in range(1, len(passes) + 1)}, {n: p["lines"] * 62208 for n, p in enumerate(passes, 1)})
+        self.assertEqual(run.position, passes[-1]["first_line"] + passes[-1]["lines"] // 2)  # the end of the frame
+        run.home_now()
+        self.assertEqual((model.place, model.regs[0x32]), (0, 0x9D))
+        with self.assertRaises(ValueError):
+            framescan.FramePasses(None, None, [{"first_line": 1000, "lines": 80, "exposure": 2, "dpi": 7200}])
+
+    def test_the_holder_stays_and_the_next_scan_goes_on_from_there(self):
+        model, run, result, got = self.open_run()
+        here = run.position
+        self.assertEqual(here, 40 * 12)
+        frame = {"first_line": 1500, "lines": 600, "sweep": [2.9, 4.9], "number": 2}
+        passes = framescan.from_where([frame], here, stay=True)
+        self.assertTrue(passes[0]["crossing"] and not passes[0].get("reverse"))  # forward over what lies before the frame
+        run.more(passes)
+        self.assertTrue(run.open)  # the holder waits where the last pass stopped
+        self.assertEqual(run.position, passes[-1]["at_line"])
+        self.assertEqual(model.regs[0x32] & 0x80, 0)  # the run is not finished: still the registers of sensor speed 1
+        before = {"first_line": 600, "lines": 300, "sweep": [3], "number": 1}
+        more = framescan.from_where([before], run.position, stay=True)
+        run.more(more)
+        self.assertTrue(run.open)
+        self.assertEqual(model.moves, [])  # not one fast move
+        run.home_now()
+        self.assertEqual((model.place, model.regs[0x32]), (0, 0x9D))
+        self.assertFalse(run.open)
+        self.assertIsNone(run.position)
 
     def test_frames_whose_margins_overlap_and_a_last_one_past_the_far_end(self):
         # the plan of a preview: each window with its margins, so neighbours overlap and the sixth ends past the pass
@@ -473,10 +579,79 @@ class StripWithoutIdleMoves(unittest.TestCase):
         self.assertEqual([p["frame"] for p in passes], [2, 1])
         self.assertEqual(passes[0]["first_line"], session.pass_lines(3600))
         self.assertEqual(passes[1]["first_line"], passes[0]["at_line"])  # they meet half way between the frames
-        self.assertEqual(passes[0]["at_line"], (30600 + 30300) // 2 - framescan.FAR_END_EARLY)
+        self.assertTrue(0 <= (30600 + 30300) // 2 - framescan.FAR_END_EARLY - passes[0]["at_line"] < 12)  # on whole lines of 300 dpi
         with self.assertRaises(ValueError):
             framescan.from_far_end(frames_[::-1])
 
+
+    def test_a_preview_weaves_the_exposures_back_and_forth(self):
+        frames_ = [{"window": [2000 + 6000 * i, 7000 + 6000 * i, 0, 5184], "sweep": sweep, "number": i + 1}
+                   for i, sweep in enumerate([[3, 6], [3], [3, 6, 11], [3, 6]])]
+        for position in (None, session.pass_lines(3600)):
+            passes = framescan.preview_weave(frames_, position)
+            self.assertEqual(["here" in p for p in passes], [position is not None] + [True] * (len(passes) - 1))
+            self.assertEqual(["stay" in p for p in passes], [True] * (len(passes) - 1) + [False])  # home only after the last
+            self.assertTrue(all(p["dpi"] == 300 for p in passes))
+            where = None
+            for p in passes:  # each pass starts where the one before stopped
+                if where is not None:
+                    self.assertEqual(p["first_line"], where)
+                where = p["first_line"] - 12 * p["lines"] if p.get("reverse") else ((p["first_line"] if "here" in p else 12 * p["at_line"]) + 12 * p["lines"])
+            real = [p for p in passes if not p.get("crossing")]
+            for k, f in enumerate(frames_, 1):
+                mine = [p for p in real if p["frame"] == k]
+                self.assertEqual([p["exposure"] for p in mine], f["sweep"])
+                self.assertEqual([p["pass_of_frame"] for p in mine], list(range(len(f["sweep"]))))
+                self.assertEqual(len({(p["at_line"], p["lines"]) for p in mine}), 1)  # the same lines every time
+            self.assertTrue(all(p["exposure"] == 1 and p["pass_of_frame"] == -1 for p in passes if p.get("crossing")))
+            # run by run (frames next to each other with as many exposures, 2026-12-13): each run's exposures back
+            # and forth where the holder meets it; a run is crossed again only to get past it after an even number
+            order = [(p["frame"], p["pass_of_frame"], bool(p.get("reverse"))) for p in passes]
+            self.assertEqual(order, [(1, 0, False), (1, 1, True), (1, -1, False), (2, 0, False), (3, 0, False), (3, 1, True),
+                                     (3, 2, False), (4, 0, False), (4, 1, True)] if position is None else
+                             [(4, -1, True), (4, 0, True), (4, 1, False), (4, -1, True), (3, 0, True), (3, 1, False),
+                              (3, 2, True), (2, 0, True), (1, 0, True), (1, 1, False)])
+        self.assertTrue(passes[0]["crossing"] and passes[0]["reverse"])  # from the far end to the last frame
+
+    def test_a_preview_of_frames_beyond_the_holder_goes_forward_past_them_first(self):
+        # the holder among the frames after a scan: no way home, a crossing forward past the last frame, then backward
+        frames_ = [{"window": [2000 + 6000 * i, 7000 + 6000 * i, 0, 5184], "sweep": [3], "number": i + 1} for i in range(4)]
+        here = 14000
+        passes = framescan.preview_weave(frames_, here, stay=True)
+        self.assertTrue(passes[0]["crossing"] and not passes[0].get("reverse") and passes[0]["first_line"] == here)
+        reach = here + 12 * passes[0]["lines"]
+        self.assertEqual(passes[1]["first_line"], reach)  # the last frame's stretch begins where the crossing stopped
+        self.assertGreaterEqual(reach + framescan.FAR_END_EARLY, framescan.preview_span(frames_[-1]["window"])[1] * 12)
+        self.assertEqual([p["frame"] for p in passes[1:]], [4, 3, 2, 1])
+        self.assertTrue(all(p.get("reverse") and p.get("here") and p.get("stay") for p in passes[1:]))
+
+    def test_frames_from_the_home_sensor_by_one_fast_move(self):
+        # 2026-12-13: from the home sensor the plan of from_where after one fast move, and the holder stays at the end
+        frames_ = [{"first_line": 3350, "lines": 5537, "sweep": [3], "number": 1},
+                   {"first_line": 19460, "lines": 5537, "sweep": [2.9, 4.9], "number": 4}]
+        passes = framescan.from_where(frames_, None, stay=True)
+        self.assertNotIn("here", passes[0])  # the fast move to frame 1's stretch
+        self.assertEqual(passes[0]["first_line"], frames_[0]["first_line"] - framescan.FAR_END_EARLY)
+        self.assertTrue(all(p.get("here") for p in passes[1:]))
+        self.assertEqual([(p["frame"], p["pass_of_frame"], bool(p.get("reverse"))) for p in passes],
+                         [(1, 0, False), (2, -1, False), (2, 0, False), (2, 1, True)])  # frames 2 and 3 crossed
+        self.check_chain(passes[1:], passes[0]["first_line"] + passes[0]["lines"])
+        self.assertTrue(all(p.get("stay") for p in passes))
+        run = framescan.FramePasses(None, None, passes, open_end=True)  # a run that may be left open
+        self.assertEqual(run.passes, passes)
+
+    def test_a_holder_a_little_way_into_the_next_frame_goes_on_without_turning(self):
+        # the ▶ of the next row: the holder stopped at the end of the frame before, inside this frame's stretch but
+        # before its cut; before 2026-12-13 a crossing of 15 lines back and two turns
+        frame = {"first_line": 8714, "lines": 5537, "sweep": [3], "number": 2, "cut": [8914, 14026, 0, 5184]}
+        here = 8787
+        passes = framescan.from_where([frame], here, stay=True)
+        self.assertEqual(len(passes), 1)
+        self.assertEqual((passes[0]["first_line"], bool(passes[0].get("reverse"))), (here, False))
+        too_far = framescan.from_where([frame], frame["cut"][0] - 10, stay=True)  # past the cut's start: back first
+        self.assertTrue(too_far[0]["crossing"] and too_far[0]["reverse"])
+        ultra = framescan.ultra_weave([frame], here, stay=True)
+        self.assertEqual((len(ultra), ultra[0]["first_line"]), (1, here))
 
 
 class DarkLinesBetween(unittest.TestCase):

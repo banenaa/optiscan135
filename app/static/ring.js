@@ -11,7 +11,7 @@ export const DEFAULTS = {
   ranges: Object.fromEntries(RANGES.map((r) => [r, { cmy: [0, 0, 0], brightness: 0 }])),
   curves: Object.fromEntries(CURVES.map((c) => [c, IDENTITY()])),
 };
-export const LIMITS = { brightness: [-60, 60], contrast: [1, 3], saturation: [0, 2], grain: [-100, 100], sharpen: [0, 100], microcontrast: [0, 100] };
+export const LIMITS = { brightness: [-60, 60], contrast: [0.5, 3], saturation: [0, 2], grain: [-100, 100], sharpen: [0, 100], microcontrast: [0, 100] };
 export const PATCH_SIZE = [0.05, 1.5];  // 1.5: a 3:2 frame fits the square in both rotations
 export const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round4 = (v) => Math.round(v * 1e4) / 1e4;
@@ -110,6 +110,15 @@ export function mono(s) {
   o.cmy = [0, 0, 0];
   for (const r of RANGES) o.ranges[r].cmy = [0, 0, 0];
   for (const c of CURVES.slice(1)) o.curves[c] = [[0, 0], [1, 1]];
+  return o;
+}
+
+// Cleaned settings as a positive film (a slide, E6) takes them (chain.slide): contrast and saturation counted from
+// the film's own, so the defaults leave the slide as it is.
+export function slide(s) {
+  const o = clean(s);
+  o.contrast /= DEFAULTS.contrast;
+  o.saturation /= DEFAULTS.saturation;
   return o;
 }
 

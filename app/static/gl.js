@@ -304,5 +304,11 @@ export function createRenderer(canvas) {
     gl.readPixels(x, canvas.height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     return Array.from(px.slice(0, 3));
   };
-  return { gl, makeTexture, makePlain, draw, free, read, setCurves, space };
+  // The pixels of a rectangle of the canvas (device pixels, y down), RGBA, rows from the bottom: for the histogram.
+  const readRect = (x, y, w, h) => {
+    const px = new Uint8Array(w * h * 4);
+    gl.readPixels(x, canvas.height - y - h, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return px;
+  };
+  return { gl, makeTexture, makePlain, draw, free, read, readRect, setCurves, space };
 }

@@ -147,6 +147,7 @@ class WideScan(Wide, Scan):
 
 class WideFramePasses(Wide, FramePasses):
     exposures = ChannelPasses.exposures  # the extra passes of a frame (OptiScan) go up to 12
+    two_rows = True  # a run of 3600 dpi (the strip of the preview) may have passes at 7200 with "dpi" 7200
 
     def __init__(self, io, sink, passes, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False,
                  after_pass: bool = False, dpi: int = 3600, open_end: bool = False):

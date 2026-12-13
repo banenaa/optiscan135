@@ -234,7 +234,7 @@ def main() -> int:
     else:
         webview.start(no_toolbar_items, private_mode=False, storage_path=str(storage))
     try:
-        server.Handler.station.settle()  # a holder left at the far end by a preview goes home first
+        server.Handler.station.settle()  # a holder left away from the home sensor (a preview, a scan) goes home first
     except Exception:
         pass
     httpd.shutdown()

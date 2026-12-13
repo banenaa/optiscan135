@@ -21,7 +21,7 @@ class Pack(unittest.TestCase):
     def test_clean_puts_everything_in_range(self):
         s = chain.clean({"cmy": [20, 20, 30], "brightness": 99, "contrast": 0.2, "saturation": 5, "rotation": 450, "patch": [2, -1, 9]})
         self.assertEqual(s["cmy"], [0, 0, 10])
-        self.assertEqual((s["brightness"], s["contrast"], s["saturation"], s["rotation"]), (60, 1.0, 2.0, 90))
+        self.assertEqual((s["brightness"], s["contrast"], s["saturation"], s["rotation"]), (60, 0.5, 2.0, 90))  # the slider stops at 1; below is what a positive film takes (chain.slide)
         self.assertEqual(s["patch"], [1.0, 0.0, 1.5])
         self.assertEqual(chain.clean(None), chain.clean({}))
 

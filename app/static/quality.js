@@ -31,7 +31,8 @@ function hint(n, f) {
     return `${NAMES[ch.name]}: ${Math.round(100 * (ch.floor ?? 0))}–${Math.round(100 * ch.peak)} % of the scale, ${stops(ch.peak, ch.floor ?? 0)} stops`
       + (z ? `; signal to noise ${Math.round(z.snr)}, ${Math.round(z.dense_snr)} in the densest film; ${stops(ch.peak * 65535, z.dense_noise)} stops above the noise` : "");
   });
-  const then = (f.passes?.length > 1 ? `\nScanned with OptiScan, passes at ${f.passes.join(", ")}: the bars are the first pass.` : "")
+  const then = (f.passes?.length > 1 ? `\nScanned with OptiScan, passes at ${f.passes.join(", ")}: `
+    + (f.each ? `each colour is shown in its own pass (red at ${f.each[0]}, green at ${f.each[1]}, blue at ${f.each[2]}).` : "the bars are the first pass.") : "")
     + "\nThe bars show how full the sensor is: the pixel or the converter, whichever fills first.";
   return `Frame ${window.optiscanLabel?.(n) ?? n}, as scanned at exposure ${f.exposure ?? "?"}\n${lines.join("\n")}\nNoise is that of the scanner and the grain of the film together.${then}`;
 }
@@ -46,7 +47,7 @@ function show() {
   box.append(head);
   box.classList.toggle("waiting", scanning);
   for (const [n, measured] of Object.entries(frameFills)) {
-    const f = { ...measured, channels: onSensor(measured, Array(3).fill(measured.exposure ?? 1)) };
+    const f = { ...measured, channels: onSensor(measured, measured.each || Array(3).fill(measured.exposure ?? 1)) };
     const top = f.headroom ?? HEADROOM, low = top * LOW;
     const lead = f.channels.reduce((a, b) => (b.peak > a.peak ? b : a));
     const set = document.createElement("div");

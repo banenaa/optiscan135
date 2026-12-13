@@ -59,7 +59,7 @@ document.addEventListener("click", (e) => { if (e.detail > 0) e.target.closest?.
 
 // ---------- panels: what is shown ----------
 // ["scans", "Scans"] is left out since 2026-12-11: opening other scans is put away.
-const PANELS = [["scanner", "Scanner"], ["quality", "Scan quality"], ["sc-frames", "Frames"], ["calibration", "Calibration"], ["frames-cut", "Cut table"], ["frame-section", "Frame"],
+const PANELS = [["scanner", "Scanner"], ["quality", "Scan quality"], ["sc-frames", "Frames"], ["calibration", "Calibration"], ["frames-cut", "Cut"], ["frame-section", "Frame"],
   ["detail-section", "Detail"], ["steps-section", "Correction steps"], ["strip", "Pass strip"], ["filmstrip", "Frame strip"],
   ["navigator", "Navigator"], ["viewbar", "View buttons"], ["status", "Status line"]];
 function applyPanels() {

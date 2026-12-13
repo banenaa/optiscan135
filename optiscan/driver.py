@@ -134,7 +134,7 @@ EJECT_PRESSED = "cancelled; Eject pressed on the scanner"
 def whole_pass(raw: Path, preview: dict) -> None:
     """pass.raw of a preview that ran backward (framescan.strip_preview_back; its lines from the far end, 5184
     pixels) made into the lines of a whole pass at 300 dpi: turned round and put where its picture lies, which is
-    framescan.FAR_END_EARLY lines of 3600 dpi later than the lines it was sent over (measured at 3600); black where
+    framescan.PREVIEW_EARLY lines of 3600 dpi later than the lines it was sent over (measured 2026-12-13: earlier); black where
     the pass did not go. pass.json beside it is told the lines."""
     import numpy as np
     size = session.LINE_BYTES
@@ -142,7 +142,7 @@ def whole_pass(raw: Path, preview: dict) -> None:
     whole = session.pass_lines(preview["dpi"])
     got = np.fromfile(raw, dtype="u1")
     got = got[: len(got) // size * size].reshape(-1, size)[::-1]
-    first = min(max(0, round((preview["at_line"] + framescan.FAR_END_EARLY) / per_line)), whole)
+    first = min(max(0, round((preview["at_line"] + framescan.PREVIEW_EARLY) / per_line)), whole)
     got = got[: whole - first]
     with open(raw, "wb") as f:
         f.write(bytes(first * size))
@@ -196,6 +196,7 @@ class Driver:
         if self.io is not None and self._owns:
             self.io.close()
         self.io, self._owns = None, False
+        self._strip = None  # a new connection reads the holder's state afresh
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -479,7 +480,7 @@ class Driver:
             self._lock.release()
 
     def scan_frames(self, out: Path, passes: list, after_pass: bool = False, on_data=None, dpi: int = 3600,
-                    sensor_speed: int = 2, average: bool = True) -> dict:
+                    sensor_speed: int = 2, average: bool = True, stay: bool = False) -> dict:
         """The scan frame by frame of optiscan/framescan.py (`dpi` 300: every pass a quick one, the "lines" of
         `passes` at 300 dpi): one calibration, then every pass of `passes` (dicts
         with "first_line", "lines", "exposure") into frame-N.raw in `out`, with the calibration .bin files and
@@ -494,9 +495,17 @@ class Driver:
         called at speed 1: the data as it comes is not yet a picture. "lines" and "of_lines" count sensor lines.
 
         Cancelling ends the pass under way as a whole pass is ended (the chip brings the holder home); from the
-        middle of the holder that has never been run on the scanner."""
+        middle of the holder that has never been run on the scanner.
+
+        `stay` (sensor speed 1 only; framescan.from_where from the home sensor): the last pass may stay, and the run is
+        then left open as a strip, as strip_preview leaves it (strip_open, strip_position): strip_frames goes on from
+        there with this calibration, strip_home brings the holder home. Written 2026-12-13, not run on the scanner."""
         self._enter(True)
         try:
+            if self.strip_open:
+                raise Refused("a strip is open: the holder is away from the home sensor (strip_frames or strip_home)")
+            if stay and sensor_speed != 1:
+                raise Refused("a run left open is made with both rows of the sensor (sensor speed 1)")
             io, rq = self.io, start_seq.BREQUEST
             state = tuple(io.read_reg(reg, rq) for reg in calibrate.AFTER_LOAD_REGS)
             reg03, status = io.read_reg(0x03, rq), io.read_reg(0x101, rq)
@@ -510,7 +519,8 @@ class Driver:
                 raise Refused("a scan frame by frame at sensor speed 1 is made at 3600 or 7200 dpi")
             try:
                 if wide:
-                    run = self._wide_frames_class(io, None, passes, sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30, after_pass=after_pass, dpi=dpi)
+                    run = self._wide_frames_class(io, None, passes, sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30, after_pass=after_pass, dpi=dpi,
+                                                  open_end=stay)
                 else:
                     run = self._frames_class(io, None, passes, sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30, after_pass=after_pass, **({"dpi": dpi} if dpi != 3600 else {}))
             except ValueError as e:
@@ -554,6 +564,8 @@ class Driver:
                 self._emit("scan", "stopped")
                 raise Stopped(str(stopped), run.status, after, isinstance(stopped, Cancelled), captured[0], lines, of_lines,
                               home=isinstance(stopped, Cancelled) and getattr(run, "home", False)) from stopped
+            if stay and run.open:
+                self._strip = (run, out)  # the holder waits where the last pass stopped
             more = {"sensor_speed": 1, "averaged": average} if wide else {}
             (out / "passes.json").write_text(json.dumps({"dpi": dpi, "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
                                                          "table_level": list(scan_seq.FLAT[1]), **more}, indent=1) + "\n")
@@ -564,13 +576,30 @@ class Driver:
         finally:
             self._lock.release()
 
-    # A strip without idle moves (optiscan/framescan.py `strip_preview`, `from_far_end`): written 2026-12-12, not
-    # run on the scanner.
+    # A strip without idle moves (optiscan/framescan.py `strip_preview`, `from_far_end`, `from_where`): written and
+    # run on the scanner 2026-12-12 (docs/protocol.md, "A strip without idle moves"); a strip left open after
+    # strip_frames and the crossings at 300 dpi written the same day, not run.
 
     @property
     def strip_open(self) -> bool:
-        """The holder stands at the far end after strip_preview: strip_frames or strip_home follows."""
+        """The holder stands away from the home sensor where the last pass of an open strip stopped (at the far end
+        after strip_preview, or after strip_frames whose last pass stays): strip_frames or strip_home follows."""
         return self._strip is not None and self._strip[0].open
+
+    @property
+    def strip_position(self) -> int | None:
+        """Where the holder of an open strip stands: the line of a whole pass at 3600 dpi the last pass stopped at
+        (framescan.FramePasses.position; the lines of a whole pass after strip_preview). None with no strip open."""
+        return self._strip[0].position if self.strip_open else None
+
+    @property
+    def strip_far(self) -> bool:
+        """The holder of an open strip stands at the far end: where strip_preview left it (or at the end of a whole
+        pass), so the next preview can run backward from there. False with no strip open."""
+        if not self.strip_open:
+            return False
+        last = self._strip[0].passes[-1]
+        return bool(last.get("preview") and not last.get("reverse")) or self.strip_position >= session.pass_lines(3600)
 
     def _strip_part(self, out: Path, run, do, captured: list, lines: int, first: int = 0, on_data=None):
         """One part of a strip's run (`do`), its data into the files `captured` (of the passes numbered from `first`);
@@ -597,6 +626,9 @@ class Driver:
             r = do()
         except Aborted as e:
             stopped = e
+        except BaseException:
+            self._strip = None  # a USB error or any other failure: where the holder stands is no longer known
+            raise
         finally:
             for f in files:
                 f.close()
@@ -627,6 +659,8 @@ class Driver:
             out = Path(out)
             if self.strip_open:
                 run, _ = self._strip
+                if not self.strip_far:
+                    raise Refused("the holder stands at line %d, not at the far end: strip_home first" % self.strip_position)
                 status = io.read_reg(0x101, rq)
                 if status & (LOADER | MOTORENB):
                     raise Refused("reg 0x101 reads %02x: the holder is not where the preview left it" % status)
@@ -676,9 +710,10 @@ class Driver:
             self._lock.release()
 
     def strip_frames(self, out: Path, passes: list, average: bool = True) -> dict:
-        """The passes of framescan.from_far_end (or any that begin with a "here" pass) after strip_preview, with its
-        calibration: frame-N.raw in `out` as scan_frames writes them at sensor speed 1, passes.json, the still lines.
-        The holder is home afterwards unless the last pass stays."""
+        """The passes of framescan.from_where (or any that begin with a "here" pass) after strip_preview, with its
+        calibration: frame-N.raw in `out` as scan_frames writes them at sensor speed 1 (crossings too: the join drops
+        them), passes.json, the still lines. The holder is home afterwards unless the last pass stays: the strip is
+        then still open where it stopped (strip_position), for the next strip_frames or strip_home."""
         self._enter(True)
         try:
             if not self.strip_open:
@@ -698,7 +733,7 @@ class Driver:
             r, lines = self._strip_part(out, run, lambda: run.more(passes), captured, of_lines, len(run.passes))
             if not run.open:
                 self._strip = None
-            (out / "passes.json").write_text(json.dumps({"dpi": passes[0].get("dpi", 3600), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
+            (out / "passes.json").write_text(json.dumps({"dpi": max(p.get("dpi", 3600) for p in passes), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
                                                          "table_level": list(scan_seq.FLAT[1]), "sensor_speed": 1, "averaged": average,
                                                          "from_far_end": True}, indent=1) + "\n")
             self._develop_frames(out, run, passes, captured, paths, average)
@@ -709,13 +744,16 @@ class Driver:
             self._lock.release()
 
     def strip_home(self) -> dict:
-        """The holder home from the far end without a scan (framescan.FramePasses.home_now)."""
+        """The holder home from where an open strip left it, without a scan (framescan.FramePasses.home_now)."""
         self._enter(True)
         try:
             if not self.strip_open:
-                raise Refused("no strip is open: the holder is not at the far end")
+                raise Refused("no strip is open")
             run, _ = self._strip
-            self._strip = None
+            status = self.io.read_reg(0x101, start_seq.BREQUEST)
+            self._strip = None  # refused or not, the strip is over; a refusal leaves the state to be read afresh
+            if status & (LOADER | MOTORENB):
+                raise Refused("reg 0x101 reads %02x: the holder is not where the strip left it" % status)
             try:
                 r = run.home_now()
             except Aborted as e:

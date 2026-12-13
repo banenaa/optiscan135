@@ -54,7 +54,7 @@ from . import init as init_seq
 from pathlib import Path
 
 from . import backtest, calibrate, frames, framescan, frametest, load, meter, models, moves, movetest, preview, quit, scan, session, speedtest, start, steptest, sweep, tiff, widescan
-from .driver import STATUS_BITS, STATUS_REGS, Busy, Driver, Refused, ScanOptions, Stopped, collect, vendor_app_running
+from .driver import STATUS_REGS, Driver, Refused, ScanOptions, Stopped, collect, vendor_app_running
 from .sequence import Aborted
 from .tables import BASE_REGS, EXT_REGS
 from .usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo, why_not_writable
@@ -639,10 +639,12 @@ def run_prescan(io: UsbIo, out: Path, after_pass: bool = False) -> int:
 def run_oneway(io: UsbIo, out: Path, only=None, single: bool = False, after_pass: bool = False, keep: bool = False,
                preview_only: bool = False) -> int:
     """`oneway`: a strip with no idle move of the holder (optiscan/framescan.py strip_preview, from_far_end; written
-    2026-12-12, not run on the scanner). One calibration with both rows of the sensor; the preview at 300 dpi
+    and run on the scanner 2026-12-12). One calibration with both rows of the sensor; the preview at 300 dpi
     forward, the holder left at the far end; the frames measured (as `prescan` does); their passes from there, the
     first exposures backward, the further ones (`single`: none) forward and backward in turn; the chip brings the
-    holder home after the last. `only`: the frames to scan, numbered as the preview finds them. `preview_only`: the
+    holder home after the last. The way from the far end to the last frame, and a frame left out between two that
+    are scanned, are crossed by passes at 300 dpi (framescan.from_where; written 2026-12-12 after those runs, not
+    run on the scanner). `only`: the frames to scan, numbered as the preview finds them. `preview_only`: the
     preview, then the holder home. Whatever goes wrong after the preview, the holder is brought home."""
     driver = Driver.over(io)
     try:
@@ -684,8 +686,9 @@ def run_oneway(io: UsbIo, out: Path, only=None, single: bool = False, after_pass
         return code
     print("%d passes, %.1f minutes of passes; no move before them" % (len(passes), framescan.sweep_seconds(passes) / 60))
     for n, p in enumerate(passes, 1):
-        print("  pass %d: frame %d, exposure %g, lines %d to %d, %s%s" % (
-            n, p["frame"], p["exposure"], p["at_line"], p["at_line"] + p["lines"], "backward" if p.get("reverse") else "forward",
+        print("  pass %d: %s, exposure %g, lines %d to %d, %s%s" % (
+            n, "crossing at 300 dpi to frame %d" % p["frame"] if p.get("crossing") else "frame %d" % p["frame"], p["exposure"],
+            p["at_line"], p["at_line"] + p["lines"] * 3600 // p.get("dpi", 3600), "backward" if p.get("reverse") else "forward",
             "" if p.get("here") else ", after the way home and a move"))
     try:
         s = driver.strip_frames(out, passes, average=True)

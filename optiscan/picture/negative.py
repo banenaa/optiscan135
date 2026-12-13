@@ -82,15 +82,30 @@ LOW, HIGH = 0.1, 99.9  # percentiles: densest place and film base
 KNOTS = (2, 10, 25, 50, 75, 90, 98)  # percentiles where the balance matches red and blue to green
 SATURATION = 1.15      # --saturation by default
 CONTRAST = 1.8         # --contrast by default
-MARGIN = 40            # pixels left out at the edges of a window when measuring
+MARGIN = 40            # pixels left out at the edges of a window when measuring, in a picture SIDE pixels high
+STEP = 4               # every STEP-th sample read when measuring, in such a picture
+SIDE = 1164            # the shorter side of a frame in the editor's previews of a 3600 dpi pass (1200 per inch)
 
 
 def inner(p: np.ndarray) -> np.ndarray:
-    """Every fourth sample of a picture inside the MARGIN; the whole picture
-    when it is too small to have one."""
-    if min(p.shape[:2]) > 2 * MARGIN:
-        return p[MARGIN:-MARGIN:4, MARGIN:-MARGIN:4]
-    return p[::4, ::4]
+    """The samples of a picture that are measured: inside a margin, every so many, both in proportion to the
+    shorter side (MARGIN and STEP at SIDE), so that a frame gives the same numbers whatever its size in pixels:
+    40 pixels and every fourth at 1200 dpi, 10 and every one at 300 dpi. (A margin of 40 pixels at any size left
+    a 300 dpi preview binned to 100 dpi 64 samples a frame, and its strip numbers were the ends of those.)"""
+    k = min(p.shape[:2]) / SIDE
+    m, step = round(MARGIN * k), max(1, round(STEP * k))
+    return p[m : p.shape[0] - m : step, m : p.shape[1] - m : step]
+
+
+def film_only(p: np.ndarray) -> np.ndarray:
+    """The picture without the rows and columns whose mean green is below frames.THRESHOLD: the holder, and the zeros
+    of the lines no pass went over when a window of a scan frame by frame lies off its frame. Those read as denser than
+    any film, and would set the densest place and the white of the frame. The whole picture when nothing is left."""
+    g = p[..., frames.GREEN]
+    rows, cols = g.mean(axis=1) >= frames.THRESHOLD, g.mean(axis=0) >= frames.THRESHOLD
+    if not rows.any() or not cols.any() or (rows.all() and cols.all()):
+        return p
+    return p[rows][:, cols]
 
 
 def window(data: np.ndarray, x0: int, x1: int, y0: int, y1: int, dpi: int = frames.DPI, mirror: bool = False,

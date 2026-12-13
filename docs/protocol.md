@@ -4062,6 +4062,14 @@ pass takes e8 as well as f8 (`STATUS_BACK_CUT`), and `quit` starts from
 a cancel. Whether the registers written after the return put 0x33 back to 0e
 is not known.
 
+Stop that keeps the holder in (written 2026-12-12, not run on the scanner): the Stop of the editor's Preview and Scan
+buttons ends the pass the same way and sends nothing after the holder is home; the Eject button during a pass (and
+the scanner's own) still brings it out. The next pass starts from what the cut pass left:
+`calibrate.after_pass_problem` takes reg 0x33 = 2e and reg 0x101 = e8 or c8 as the state after a pass, and a run
+begun after a pass takes the status with "scan finished" clear wherever it takes it set, because it is not known
+which transfer sets the bit again. The writes are those of any pass after a pass. If the chip answers otherwise the
+run stops by its own checks, and the eject from the cut state has run.
+
 A second cancel, in the first lines of a pass (2026-12-10 00:04, once; 16 of 36219 lines taken): the motor was off and
 reg `0x101` read `c8`: the home sensor on, "scan finished" and "feed finished" both clear. The holder had not left the
 sensor, so the chip had no way back to make and no feed to finish. The driver of that day took only `f8` and `e8`,
@@ -4184,6 +4192,131 @@ starts from where the holder is and only the direction changes:
   `Driver.strip_preview`); before, the picture came only when the pass was over.
 - `from_far_end` took the windows of the editor's plan (neighbours overlap by their margins, the sixth may end
   past the pass) for frames out of order; only the order of their first lines is checked now.
+- `framescan.preview_weave(frames, position)` plans every preview of the frames (from the home sensor and from
+  the far end): the first exposures in one go, the second ones over the same lines the other way, the third as the
+  first, home only after the last pass. A frame without an exposure at a level that lies on the way, and the strip
+  between the far end and the last frame, are crossed at exposure 1 ("crossing", "pass_of_frame" -1): the editor
+  shows and joins nothing of them. Before, the holder came home between the exposures (`chain_sweeps` at 300).
+- While a later pass of a frame runs the editor shows only the colours that pass is made for (those whose limit
+  in the plan is at or above its exposure), brought to the light of the first pass: red is full in the passes for
+  green and blue and made red stripes of the live picture.
+- The page follows a backward pass (`pass.backward`, `at_fine`): the line and Follow go up the strip with it.
+
+### Every scan from where the holder stands (written 2026-12-12, not run on the scanner)
+
+The author, the installed app on the scanner, 2026-12-12 (late): the Scan button of one frame still had the holder
+come out to the home sensor and the scan begin from the start. What the code did (the scans of that evening in
+`~/Documents/OptiScan` agree):
+
+- Ultra resolution (7200 dpi) never went on in the strip: `Station._scan_frames` brought the holder home from the
+  far end (`strip_home`), calibrated again at the home sensor and ran `chain_sweeps` at 7200, where every further
+  exposure of a lone frame is a run of its own. Scan `20261212-234532`, frame 6 alone in ultra with OptiScan 3, 5, 11
+  right after the preview `-234351`: the holder home, a new calibration (dark lines at 3, 5, 11), then three times
+  the fast move from the home sensor, a pass of 11026 lines at 7200 and the chip's return. This is the scan
+  complained of.
+- At 3600 dpi after a preview (`from_far_end` as it was): the pass of the last frame chosen ran from where the holder
+  stood, the far end, so its first exposure scanned at 3600 dpi everything between the far end and the frame, and
+  the second and third went from the frame up to the far end and down again. Frame 5 alone with 3, 5, 11: three
+  passes of about 11600 lines instead of 5520, some 20 minutes instead of 10. A frame left out between two chosen
+  ones was scanned at its neighbour's exposure; once not every frame had the next exposure, the holder came home
+  and the rest went out again from the home sensor.
+- The last pass always had AGOHOME: after any scan the holder was home and the strip closed, so the next frame
+  began with a new calibration at the home sensor and the fast move (`Driver.scan_frames`). So did a scan after the
+  editor's preview of the frames (`preview_weave`, home after its last pass): scans `20261212-233813` and
+  `-234159` began that way after the previews of the frames `-233716` and `-233913`.
+
+Now (`framescan.from_where`, `framescan.ultra_weave`, `Station._scan_frames`):
+
+- Every frame has one stretch (`frame_bounds`), its own lines and margins, the same for all its passes; frames next
+  to each other (or closer than `CROSS_LEAST` = 600 lines) meet half way. Every bound lies a whole number of lines
+  of 300 dpi from where the holder stands. At 3600 the stretch is sent `FAR_END_EARLY` lines early as before; at
+  7200, where every pass runs forward, not.
+- Whatever lies on the way and is not scanned at that level (from the holder to the frames, a frame left out, a
+  frame without a further exposure, at 7200 the way back to the start of a frame) is crossed by a pass at 300 dpi
+  and exposure 1 ("crossing", the data dropped by the join): 12 times as quick as a pass at 3600 and exposure 1.
+  A way shorter than `CROSS_LEAST` between the holder and the frames goes into the frame's pass instead.
+- 3600: the holder goes to the nearer end of the frames, the first exposures run over all of them towards the other
+  end, the further ones back and forth over the frames that have them. 7200 (ultra): a crossing to the first frame,
+  the first exposures forward over all frames, a crossing back to the first frame with a second exposure, and so on.
+  In neither does the holder come home in between. From the home sensor (no strip open) ultra makes the same plan
+  after the fast move to the first frame, in a run of its own, the chip's return after the last pass.
+- A run of 3600 dpi with both rows of the sensor (`WideFramePasses.two_rows`) may have passes at 7200 with "dpi"
+  7200: the calibration does not depend on the run's dpi, and a pass sets the registers of its own dpi as in a run
+  of 7200 (same eighth steps).
+- In the editor the last pass stays (reg 0x02 = 10 or 14): the strip stays open where the holder stopped
+  (`Driver.strip_position`, `FramePasses.position`), and the next Scan of any frames, ultra or not, goes on from
+  there with the preview's calibration, forward or backward. So does the editor's preview of the frames from the
+  far end (when every frame lies before the holder), and the scan after it. Eject, a whole Preview (from anywhere
+  but the far end, `Driver.strip_far`), Calibrate, a preview of frames beyond the holder and the closing of the app
+  bring the holder home first (`strip_home`: the short backward pass with AGOHOME), and so does a wait of
+  `STRIP_WAIT_SECONDS` after the last scan. Stop in a pass that stays brings it home as before
+  (`_cancelled_away`). `python -m optiscan oneway` still ends with the holder home.
+
+Examples from the far end (six frames as the evening's preview found them): frame 5 alone with OptiScan 3, 5, 11 at
+3600: a crossing of 510 lines of 300 dpi backward (about 3 s), then 5520 lines backward at 3, forward at 5,
+backward at 11; the holder waits at the near end of frame 5. Frame 6 next: a crossing forward over 5376 lines (448
+of 300 dpi), frame 6 forward; or frame 1: a crossing backward, frame 1 backward. Frame 6 alone in ultra with 3, 5,
+11: a crossing of 513 lines back to the start of frame 6, 11016 lines of 7200 forward at 3, a crossing of 459 back,
+forward at 5, the same again at 11; the holder waits at the end of frame 6.
+
+What has run of it, one by one: backward passes at 3600 from the far end after the preview, crossings and backward
+passes at 300 dpi after the preview (the editor's previews of the frames that evening: scans `20261212-222710`,
+`-225149`, `-233716`, `-233913`, one exposure per frame, the holder home after them), forward passes at 3600 one
+after another at sensor speed 1, passes at 7200 with both rows after a fast move, a pass in eighth steps after one
+in half steps, a wait of minutes with the holder away after the preview. New: a pass at 3600 or 7200 right after a
+crossing at 300, a forward crossing at sensor speed 1, two backward passes at 3600 one after the other, a pass at
+7200 in the strip's run of 3600, a crossing in a run of 7200, the strip left open after passes of frames and the
+wait there, `home_now` from among the frames. A scan after the wait limit or after Stop still starts at the home
+sensor (3600: `there_and_back`, the holder home after it).
+
+### One plan from wherever the holder stands (written 2026-12-13, not run on the scanner)
+
+A review of the Scan tab on the plan of preview `20261213-002751` found the holder still jerking back and forth:
+
+- From the home sensor (after Stop, after the 10-minute wait, after Calibrate, after a preview of frames that began
+  there) a Scan at 3600 or 1800 still ran `there_and_back`: home between frames that are not neighbours, home after
+  every Scan, and so a new calibration and a fast move before the next one.
+- A preview of frames after any Scan went home first: frame 6's preview span ends at line 35976 and no scan leaves
+  the holder past 35727, so "frames all before the holder" never held with frame 6 ticked.
+- Every exposure level went over all chosen frames: OptiScan on frames 1 and 6 crossed the whole strip twice
+  (600 + 21480 + 21480 lines), on frame 6 alone among six it crossed back over frames 2 to 5.
+- The ▶ of the next row (the holder 180 lines into the next frame's stretch, before its cut) crossed 15 lines back
+  at 300 dpi and turned twice.
+
+Now:
+
+- `framescan.from_where(frames, None, stay=True)`: from the home sensor the same plan after one fast move to the first
+  frame's stretch (the stretches sent `FAR_END_EARLY` early, as from the strip). `Driver.scan_frames(..., stay=True)`
+  (sensor speed 1 only) makes it a run with `open_end` and keeps it as the open strip, as `strip_preview` does; the
+  next Scan goes on with `strip_frames` and this calibration. The editor uses it for 3600 and 1800 from the home
+  sensor; such frames are placed by the preview as those from the strip are. Ultra from the home sensor is still
+  `ultra_weave` in a run of 7200 that ends at the home sensor (a run of 7200 left open would take the following
+  passes of 3600 at 7200).
+- `framescan.frame_runs`: neighbours (by number, or closer than `CROSS_LEAST`) with as many exposures make a run;
+  `from_where`, `ultra_weave` and `preview_weave` weave the levels of one run where the holder meets it, then go on to
+  the next run. Crossings only join runs, or get past a run after an even number of exposures. On the plan above:
+  OptiScan on 1 and 6 from the far end 600 + 21300 lines of crossing, frames 2 and 5 with OptiScan 5964 + 10572.
+  More turns than before (each run turns on its own), far less travel.
+- `preview_weave` from a holder among the frames: when a frame reaches beyond the holder, a crossing at 300 dpi
+  forward to where the last frame's stretch ends (its end `FAR_END_EARLY` early), then backward as from the far end;
+  the strip stays open. The last frame's stretch from the far end is no longer taken early twice (it ended about 220
+  lines early, now 110).
+- The holder a little way into the first frame's stretch, at least `INTO_LEAST` = 32 lines before the frame's cut:
+  the frame's passes start where it stands, forward, no crossing back (`from_where`, `ultra_weave`); backward into the
+  last frame's stretch the same when it stands `FAR_END_EARLY` + 32 lines past the cut. Rows 3 to 6 in turn after a
+  preview now go on without a turn; rows 6 to 1 keep their crossing of 14-16 lines (the backward picture lies late).
+- `Driver`: the strip is given up on any failure in a strip part (a USB error, not only an abort) and on `close()`,
+  so a reconnect reads the state again; `strip_home` reads reg 0x101 before it writes and refuses with the loader or
+  the motor bit set. `scan_frames` refuses while a strip is open.
+- The editor: an Eject pressed while no pass reads (the way home, the join, the development) brings the holder out
+  once the job is done; closing the app during a job stops its pass, waits for it and then brings the holder home;
+  the wait timer runs again when the way home was refused.
+
+New on the scanner: a run from the home sensor left open after passes of frames (the fast move, passes that stay,
+crossings), `preview_weave`'s forward crossing at 300 dpi followed by backward passes in the strip, a forward 3600
+pass starting a few lines into a frame's stretch right after the pass before. Not changed: the cancel's short pass
+(forward at the pass's own dpi after a forward pass that stays), the backward whole preview from the far end with
+AGOHOME (Stop in it is still the bare motor stop), the cut-state tolerance of `FrontEnd.expect` after every pass.
 
 ## Sharpness of a frame joined in the editor against one pass (measured 2026-12-12, no new scanner run)
 
@@ -4225,3 +4358,30 @@ What the join does about it (`tools/merge.py`, `after_overflow`): in a longer pa
 clipped pixels of a channel in a line to the end of that line, that channel is not used. Frames joined before
 this keep their patches until they are scanned again. Not done: keeping the exposure of the extra passes, or of
 the red channel alone (the shutter per channel, `TGMODE`), below the point where a channel overflows.
+
+### The run of 2026-12-13 on the scanner: what the strip plans do and where their pictures lie **[hw]**
+
+One load, film in the holder, no Eject, through the editor's API (scans in `local/scans/rev-1213`).
+
+- Preview from home (24 s, holder left at the far end), six frames at 3600 backward in a row with no move between
+  them (536 s), one frame from among the frames (a 300 dpi crossing of 7.6 s, then the pass), a frame with three
+  exposures forward, backward, forward in place, a frame at 7200 right after a 3600 pass with no crossing between,
+  a preview of the frames from among the frames (a crossing, six backward passes, three passes there and back on
+  one frame), Stop in a pass of the strip (4 s and 13 s; the holder home, 0x101 = f8, 0x32 = 9d), the holder brought
+  home after ten minutes without a scan. No pass went home between frames and none calibrated again.
+- **The preview lies early.** The frames of a 300 dpi preview from home are at lines 288..292 for frame 1, not at the
+  304 `scan.ramp_lag` gives: against a 3600 pass from home the preview's picture is about 97 lines of 3600 early
+  (`frames.PREVIEW_LATE` = -8.1 lines of 300). With the old sign no window of any preview since 2026-12-11 was found
+  (the defaults were kept) and every plan's cut lay about 190 lines off.
+- **A 3600 pass of the strip lies late.** Against the frame's cut the picture came 227 lines late for the backward
+  passes and 242 for a forward pass after a crossing (`framescan.FAR_END_EARLY` = 230, 110 before; the editor looks
+  for the frame in the preview 384 lines either way, 192 before, which was not enough: the frames stayed where the
+  arithmetic put them, 210 lines off their windows). With both: a frame alone +7/+11 lines off its window, joined
+  from three passes +10/+13, at 7200 +38/+27 lines of 7200.
+- **A 300 dpi pass of the strip lies early**, not late: sent as the 3600 passes are, the frames of the preview of the
+  frames lay 27 to 32 lines of 300 after their windows; `framescan.PREVIEW_EARLY` = -120 lines of 3600 puts them
+  within a line.
+- **A pass that clips only in the thinnest places.** Frame 5 joined from exposures 2.9, 4.9 and 10.8 had red 3 % low
+  at 32000, 8 % at 41000 and 12 % at 47000 against the pass at 2.9 alone (green and blue within 1 %): red of the
+  4.9 pass was full in a hundredth of the blocks, which `merge.fit_scale` did not take for clipping. It now also
+  looks at the brightest hundredth of the blocks; the same frame scanned again: red within 0.8 % at every level.

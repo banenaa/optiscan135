@@ -347,15 +347,15 @@ class Changed(Bed):
     def test_a_turn_after_marking_carries_the_marks_over(self):
         x, y = int(SPECK[0]), int(SPECK[1])
         self.marks.put(1, {"marks": [MARK], "checked": [[270, 90, 300, 120]], "review": [{"box": [0, 0, 213, 145], "verdict": "good"}]})
-        self.assertEqual(self.kept_file()["frames"]["1"]["size"], [426, 290])
-        review = {90: [145, 0, 290, 213], 270: [0, 213, 145, 426], 180: [213, 145, 426, 290], 0: [0, 0, 213, 145]}  # the top left quarter
+        self.assertEqual(self.kept_file()["frames"]["1"]["size"], [427, 290])
+        review = {90: [145, 0, 290, 213], 270: [0, 214, 145, 427], 180: [214, 145, 427, 290], 0: [0, 0, 213, 145]}  # the top left quarter
         for rotation in (90, 270, 180, 0):
             self.scan.put_settings(1, {"rotation": rotation})
             want = self.turned(False, rotation)
             got = self.picture("tiff")
             entry = self.kept_file()["frames"]["1"]
             self.assertEqual(entry["marks"][0]["points"], [list(want)], rotation)
-            self.assertEqual((entry["rotation"], entry["size"]), (rotation, [426, 290] if rotation % 180 == 0 else [290, 426]))
+            self.assertEqual((entry["rotation"], entry["size"]), (rotation, [427, 290] if rotation % 180 == 0 else [290, 427]))
             x0, y0, x1, y1 = entry["checked"][0]
             self.assertTrue(x0 < want[0] < x1 and y0 < want[1] < y1 and (x1 - x0) * (y1 - y0) == 900, entry["checked"])
             self.assertEqual((entry["review"][0]["box"], entry["review"][0]["verdict"]), (review[rotation], "good"), rotation)
@@ -466,7 +466,7 @@ class CutAnew(Bed):
 
     def test_an_old_record_without_a_window(self):
         self.marks.out.mkdir()
-        old = {"size": [426, 290], "mirror": False, "rotation": 0, "marks": [MARK], "repaired": {"marks": 1, "pixels": 99}}
+        old = {"size": [427, 290], "mirror": False, "rotation": 0, "marks": [MARK], "repaired": {"marks": 1, "pixels": 99}}
         self.marks.file.write_text(json.dumps({"frames": {"1": old, "2": {**old, "size": [400, 290]}}}))
         with mock.patch.object(dust, "_open", None):
             marks = dust.marks_of(self.scan)
@@ -476,7 +476,7 @@ class CutAnew(Bed):
             self.assertIn("cut anew", marks.kept(2)["misfit"])
             self.assertNotIn("window", marks.entry(2))
             self.scan.put_settings(1, {"rotation": 180})  # an old record is carried over a turn as well
-            self.assertEqual(marks.kept(1)["marks"][0]["points"], [[426 - SPECK[0], 290 - SPECK[1]]])
+            self.assertEqual(marks.kept(1)["marks"][0]["points"], [[427 - SPECK[0], 290 - SPECK[1]]])
 
 
 class NoModel(Bed):

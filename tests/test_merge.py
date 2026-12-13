@@ -327,3 +327,25 @@ class ReadPassesTest(unittest.TestCase):
             recs = merge.read_passes(d)
         self.assertEqual([r["path"].name for r in recs], ["frame-1.raw", "frame-2.raw"])
         self.assertEqual([r["exposure"] for r in recs], [2.8, 1])
+
+
+class ClipInTheThinnestPlacesOnly(unittest.TestCase):
+    """A long pass that clips in a hundredth of the picture only: the clip level is found all the same."""
+
+    def test_the_clip_level_is_found(self):
+        rng = np.random.default_rng(5)
+        level = rng.uniform(5000, 30000, (400, 800))
+        level[:40, :80] = 47000  # the film base beside the picture: 1 % of the frame
+        short = np.stack([level, level * 0.5, level * 0.3], axis=2)
+        long = short.copy()
+        long[:, :, 0] = np.minimum(long[:, :, 0], 38800)  # red of the long pass is full there
+        short = (short + rng.normal(0, 100, short.shape)).astype(np.uint16)
+        long = (long + rng.normal(0, 60, long.shape)).astype(np.uint16)
+        valid = np.ones(level.shape, bool)
+        a, b, _, clip = merge.fit_scale(short, long, valid, 0)
+        self.assertAlmostEqual(clip, 38800, delta=400)
+        self.assertAlmostEqual(a, 1.0, delta=0.01)
+        self.assertEqual(merge.fit_scale(short, long, valid, 1)[3], merge.FULL)  # green does not clip
+        fits = [merge.fit_scale(short, long, valid, c) for c in range(3)]
+        merged, _ = merge.merge(short, long, valid, fits)
+        self.assertAlmostEqual(float(merged[:40, :80, 0].mean()), 47000, delta=150)  # the short pass alone there

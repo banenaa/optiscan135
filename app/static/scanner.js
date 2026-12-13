@@ -108,14 +108,14 @@ const STOPPABLE = ["load", "prepare", "scan", "calibrate"];
 // The button that started the work is its Stop while a pass runs (Preview, or the scan button of the frames).
 let starter = null;
 const stopper = () => (snap?.busy === "scan" ? starter || (snap.pass?.dpi === 300 || !plan ? "sc-preview" : "sc-frames-go") : null);
-const stopNow = () => press("cancel");  // the pass stops, then the holder comes out
+const stopNow = (eject = false) => press("cancel", { eject });  // the pass stops and the holder comes home and stays inside; with `eject` it then comes out
 function paintButtons() {
   const stop = stopper(), pre = $("sc-preview"), go = $("sc-frames-go");
   for (const [b, word] of [[pre, plan ? "Preview again" : "Preview"], [go, "Scan"]]) {
     const on = stop === b.id, text = on ? "Stop" : word;
     b.dataset.title ??= b.title;
     if (b.textContent !== text) b.textContent = text;
-    b.title = on ? "Stop the pass: the holder comes out. The Stop on the Eject button does the same" : b.dataset.title;
+    b.title = on ? "Stop the pass: the holder comes home and stays inside (a pass running backward to the home sensor stops where it is; the message then says how to get the holder out). Eject stops the scan and brings the holder out" : b.dataset.title;
   }
 }
 const mirror = () => $("sc-side").value === "up";
@@ -288,7 +288,7 @@ window.addEventListener("optiscan:frame", (e) => {
   const same = document.querySelectorAll("#strip-box .win").length === frameRows().length;  // a scan of some frames only numbers them anew
   for (const r of frameRows()) r.classList.toggle("shown", same && +r.dataset.n === e.detail?.frame);
 });
-$("sc-eject").onclick = () => (STOPPABLE.includes(snap?.busy) ? stopNow() : press("eject"));  // during a pass: stop it; the holder then comes out
+$("sc-eject").onclick = () => (STOPPABLE.includes(snap?.busy) ? stopNow(snap.busy === "scan") : press("eject"));  // during a scan: stop it, the holder then comes out (once the job is done if no pass reads)
 
 // The person's choices are the defaults from then on: kept with the other choices, put back on load.
 const FIELDS = { dpi: "sc-dpi", side: "sc-side" };
@@ -368,16 +368,24 @@ function apply(s) {
   framesNote();
   if (plan) for (const s of document.querySelectorAll("#sc-frame-list input, #sc-frames-best, #sc-frames-colours")) s.disabled = !!busy || s.dataset.none === "1";
   for (const id of ["connect", "preview"]) $(`sc-${id}`).disabled = !!busy && stopper() !== `sc-${id}`;
-  // Eject stops what runs and brings the holder out: while a job can be stopped, the button says so
-  const stop = STOPPABLE.includes(busy), eject = $("sc-eject");
+  // Eject during a pass stops it and brings the holder out (the Stop of Preview and Scan keeps it inside); a load or
+  // a calibration it only stops, and says so
+  const stop = STOPPABLE.includes(busy), eject = $("sc-eject"), word = stop && busy !== "scan" ? "Stop" : "Eject";
   eject.disabled = !!busy && !stop;
-  if (eject.textContent !== (stop ? "Stop" : "Eject")) eject.textContent = stop ? "Stop" : "Eject";
+  if (eject.textContent !== word) eject.textContent = word;
   nextStep();
   paintButtons();
   for (const id of ["sc-dpi", "sc-side"]) $(id).disabled = !!busy;
   // The raw rows show while a pass runs, and stay after one that ended with nothing to open (stopped, cancelled); a
   // finished scan is opened, and its strip with the frame boxes takes the place back (the cut table needs them).
   const opening = !busy && before?.busy === "scan" && s.last_scan && s.last_scan !== seenLast && !s.error;  // the page is about to load anew with this scan: the rows stay till then
+  // The rows the page holds are those of one pass (pass.id). A pass that was asked for starts a moment after the
+  // server says it is busy: rows pulled in between were the pass before's, and the new one's never came, no picture
+  // and no line (the author, 2026-12-12). Rows of another pass are dropped here.
+  if (p && Number.isFinite(p.id) && live.pass !== p.id) {
+    Object.assign(live, { rows: [], shown: 0, revision: 0, edge: null, pass: p.id });
+    if (live.canvas?.isConnected) redrawLive();
+  }
   if (p && p.of_rows && (busy || s.error)) { showLive(); pullRows(); }
   else if (!busy && !opening && !inPlace) hideLive();
   placeLine();
@@ -545,17 +553,17 @@ function showActivity(s, before) {
 }
 let sensorStage = "pass";
 // The row of the live strip the scanner reads now: the newest row shown; in a later pass of a frame, whose rows are
-// there already, the row the server tells (pass.at_fine), glided from one report to the next.
-const GLIDE = 600, glide = { on: false, from: 0, to: 0, t: 0, raf: 0 };
-const glideRow = (now) => glide.from + (glide.to - glide.from) * Math.min(1, (now - glide.t) / GLIDE);
+// there already, and in a backward pass, which comes up the strip, the row the server tells (pass.at_fine).
+// The rows themselves come by another request, after the snapshot that tells the row: a line put at the row told
+// stood behind the picture (below it in a backward pass: the author, 2026-12-12). The line stands at the edge of
+// the rows rewritten last (live.edge, pullChanges) when that is further on in the way the pass goes.
 function sensorRow() {
   const at = snap?.pass?.at_fine;
-  if (!((snap?.activity?.pass_of_frame ?? 1) > 1) || !Number.isFinite(at)) { glide.on = false; return live.shown; }
-  const now = performance.now();
-  if (!glide.on) Object.assign(glide, { on: true, from: at, to: at, t: now });
-  else if (at !== glide.to) Object.assign(glide, { from: at < glide.to ? at : glideRow(now), to: at, t: now });  // back at once, on smoothly
-  if (now - glide.t < GLIDE && !glide.raf) glide.raf = requestAnimationFrame(() => { glide.raf = 0; placeLine(); });
-  return Math.min(live.height, glideRow(now));
+  const back = !!snap?.pass?.backward;
+  if (!(back || (snap?.activity?.pass_of_frame ?? 1) > 1) || !Number.isFinite(at)) return live.shown;
+  const edge = live.edge && live.edge.rows === live.rows && live.edge.back === back ? live.edge : null;
+  const row = !edge ? at : back ? Math.min(at, edge.first) : Math.max(at, edge.last);
+  return Math.max(0, Math.min(live.height, row));
 }
 // A thin line across the live strip where the scanner reads; dimmed while the holder moves. The Scan window draws
 // the same line in its large picture (the event "optiscan:sensor").
@@ -568,7 +576,7 @@ function placeLine() {
   const dim = sensorStage !== "pass" && sensorStage !== "calibrating", row = sensorRow();
   el.classList.toggle("dim", dim);
   el.style.top = `${Math.min(100, (100 * row) / live.height)}%`;
-  tell("optiscan:sensor", { on: true, row, dim });
+  tell("optiscan:sensor", { on: true, row, dim, back: !!snap?.pass?.backward });
 }
 
 // ---------- the live strip: the raw rows as the sensor gives them ----------
@@ -619,11 +627,14 @@ function pullRows() {
   if (pulling) return pulling;
   pulling = (async () => {
     try {
+      const rows = live.rows;
       const res = await fetch(`/api/scanner/strip?fine=1&since=${live.rows.length}`);
+      if (rows !== live.rows) return;  // another pass began meanwhile
       const first = +res.headers.get("X-First"), n = +res.headers.get("X-Rows");
       const width = +res.headers.get("X-Width") || live.width;
       if (width !== live.width) { live.width = width; if (live.canvas) { live.canvas.width = width; redrawLive(); } }
       const all = new Uint16Array(await res.arrayBuffer());
+      if (rows !== live.rows) return;
       if (first === live.rows.length && n) {
         const per = live.width * 3;
         for (let i = 0; i < n; i++) live.rows.push(all.subarray(i * per, (i + 1) * per));
@@ -648,7 +659,8 @@ async function pullChanges(want) {
   const per = live.width * 3, last = Math.min(first + n, live.rows.length);
   for (let i = first; i < last; i++) live.rows[i] = all.subarray((i - first) * per, (i - first + 1) * per);
   const seen = Math.min(last, live.shown);  // rewritten rows that show are painted at once; the others when their turn comes
-  if (seen > first) { paint(first, seen); painted(first, seen); }
+  live.edge = { rows: live.rows, first, last, back: !!snap?.pass?.backward };  // where the pass is: sensorRow
+  if (seen > first) { paint(first, seen); painted(first, seen); placeLine(); }
 }
 function painted(from, to) {
   tell("optiscan:live", { from, to, rows: live.rows.length, shown: live.shown, height: live.height, width: live.width });

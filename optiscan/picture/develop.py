@@ -44,15 +44,65 @@ def code() -> str:
     return _code
 
 
-def measure(pictures) -> dict:
+def slide_light(picture: np.ndarray, high) -> np.ndarray:
+    """Samples of a positive film (a slide) -> the share of the light its clearest place lets through, 0..1."""
+    return np.clip(np.clip(picture, 1.0, None) / np.asarray(high, dtype=np.float64), 0.0, 1.0)
+
+
+def slide_density(picture: np.ndarray, high) -> np.ndarray:
+    """Samples of a positive film -> what the chain takes as a balanced density, such that chain.render with exposure 1
+    gives back slide_light: the light the film lets through, nothing turned over and no colour moved. 1 is the clearest
+    place, 0 a place chain.RANGE powers of ten denser (and all below it). The chain spreads the three densities apart
+    by chain.PURITY (what a negative needs); they are brought together by as much here, so that step leaves a slide
+    as it is."""
+    d = np.clip(1.0 + np.log10(slide_light(picture, high)) / chain.RANGE, 0.0, 1.0)
+    k = 3.0 * chain.PURITY
+    return (d + k * d.mean(axis=-1, keepdims=True)) / (1.0 + k)
+
+
+def measure_slide(pictures, strip: dict | None = None) -> dict:
+    """measure() for a positive film (a slide, E6). The clearest place of the strip (the 99.9th percentile, the
+    lightest of the three colours) is white for all three: the calibration puts open light at one level in the three
+    colours, so the colour is the film's own under the scanner's lamp, with no balance taken from the pictures (a
+    slide of one strong colour keeps it). No exposure factor, and every frame keeps black at no light and white at the
+    clearest place: the frames stay as light or dark as they are on the film. Only the pivot of the contrast is a
+    frame's own."""
+    pics = [negative.film_only(p) for p in pictures]
+    if strip:
+        low, high = np.asarray(strip["low"], dtype=np.float64), np.asarray(strip["high"], dtype=np.float64)
+    else:
+        low, high = negative.levels(pics)
+        high = np.full(3, float(np.max(high)))
+    per_frame = []
+    for p in pics:
+        x = slide_light(p, high)
+        per_frame.append({"black": 0.0, "white": 1.0, "pivot": negative.middle(negative.finish(x, 0.0, 1.0, 1.0, 1.0))})
+    return {"positive": True, "low": np.asarray(low).tolist(), "high": high.tolist(), "balance": [[0.0] * 3, [1.0] * 3],
+            "exposure": 1.0, "frames": per_frame}
+
+
+def measure(pictures, strip: dict | None = None, positive: bool = False) -> dict:
     """The numbers of a strip from its pictures (one per frame, in order, as
     `negative.window` gives them): the densest place and the film base per
     channel, the balance of the channels, the exposure, and per frame the black
     and the white of its brightness and the pivot of its contrast. Lists and
-    floats only, so that the dict goes through json."""
-    pics = list(pictures)
-    low, high = negative.levels(pics)
-    balance, exposure = negative.look(pics, low, high, chain.RANGE, 0.18, True, None, True)
+    floats only, so that the dict goes through json.
+    `strip`: the numbers of the whole film (measure of all its frames) for a
+    scan that holds only some of them: its densest place, base, balance and
+    exposure are taken, and only the three numbers of each frame are measured
+    here. One frame measured by itself gets the balance of its own colours: a
+    brick wall came out with blue shadows (the author's scans of 2026-12-12).
+    Rows and columns of the holder or of no pass at all are left out (negative.film_only).
+    `positive`: the film is a positive (a slide): measure_slide."""
+    if positive:
+        return measure_slide(pictures, strip)
+    pics = [negative.film_only(p) for p in pictures]
+    if strip:
+        low, high, balance = (np.asarray(strip[k]) for k in ("low", "high", "balance"))
+        exposure = float(strip["exposure"])
+    else:
+        low, high = negative.levels(pics)
+        balance, exposure = negative.look(pics, low, high, chain.RANGE, 0.18, True, None, True)
     per_frame = []
     for p in pics:
         x = negative.linear(p, low, high, chain.RANGE, balance, exposure, chain.PURITY)
@@ -64,7 +114,10 @@ def measure(pictures) -> dict:
 
 
 def density(picture: np.ndarray, numbers: dict) -> np.ndarray:
-    """Negative samples -> the balanced density 0..1 (float32) of the strip."""
+    """Samples of the film -> the balanced density 0..1 (float32) of the strip; for the numbers of a positive film
+    (measure_slide) what stands for it there (slide_density)."""
+    if numbers.get("positive"):
+        return slide_density(picture, numbers["high"]).astype(np.float32)
     low, high = np.asarray(numbers["low"]), np.asarray(numbers["high"])
     return negative.bend(negative.density(picture, low, high), np.asarray(numbers["balance"])).astype(np.float32)
 

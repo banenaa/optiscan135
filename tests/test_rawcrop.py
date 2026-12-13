@@ -94,9 +94,10 @@ class RawLinesOfAFramesJob(test_scanner.FrameByFrame):
     def stored(self, first, count):
         """The lines the job should hold at first .. first + count: frames 1 and 3 where they lie, zeros between."""
         out = np.zeros((count, W, 3), dtype="<u2")
-        for f in (self.FRAMES[0], self.FRAMES[2]):
+        # a pass of the one plan (framescan.from_where) covers a few lines more than its frame: 10 after the first, 8 before the last
+        for a, b in ((100, 160), (292, 340)):
             for i in range(count):
-                if f["first_line"] <= first + i < f["first_line"] + f["lines"]:
+                if a <= first + i < b:
                     out[i] = self.data[first + i]
         return out
 

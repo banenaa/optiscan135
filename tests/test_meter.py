@@ -9,7 +9,7 @@ from optiscan import calibrate, frames, meter, preview, scan
 from optiscan.sequence import Aborted
 
 W = frames.WIDTH
-LIT = [(302, 728), (750, 1175), (1198, 1623), (1646, 2070), (2094, 2517), (2540, 2964)]
+LIT = [(288, 714), (736, 1161), (1184, 1609), (1632, 2056), (2080, 2503), (2526, 2950)]
 
 
 def prescan(levels) -> memoryview:
@@ -70,7 +70,7 @@ class Measure(unittest.TestCase):
         first = result["frames"][0]["pass"]
         self.assertEqual(first["exposure"], 3)
         self.assertEqual(first["pixels"], (frames.ACROSS[0] - 20, frames.ACROSS[1] + 20))
-        a, b = meter.to_3600(302, 300), meter.to_3600(728, 300)
+        a, b = meter.to_3600(288, 300), meter.to_3600(714, 300)
         self.assertEqual((first["first_line"], first["lines"]), (a - 200, b - a + 400 + 25))
         said = []
         meter.report(result, said.append)
@@ -173,6 +173,15 @@ class AfterPass(unittest.TestCase):
         self.assertIn("0x03", calibrate.after_pass_problem(self.STATE, 0x00, 0xF8))
         after_load = (0x22, 0x1C, 0x00, 0xF7, 0x9D, 0x0E, 0xF0)
         self.assertIn("0x002", calibrate.after_pass_problem(after_load, 0x20, 0xF8))
+
+    def test_state_a_pass_ended_early_leaves(self):
+        """Read on the scanner 2026-12-09 and 2026-12-10: reg 0x33 = 2e, reg 0x101 = e8, or c8 when the holder had not left."""
+        cut = (0x22, 0x30, 0x00, 0xF7, 0x9D, 0x2E, 0xF0)
+        for status in (0xE8, 0xC8, 0xF8):
+            self.assertIsNone(calibrate.after_pass_problem(cut, 0x20, status))
+        self.assertIsNone(calibrate.after_pass_problem(self.STATE, 0x20, 0xE8))
+        self.assertIn("0x101", calibrate.after_pass_problem(cut, 0x20, 0xE0))  # no holder at the home sensor
+        self.assertIn("0x033", calibrate.after_pass_problem((*cut[:5], 0x3E, 0xF0), 0x20, 0xE8))
 
     def test_feed_finished_bit_may_stay_in_a_second_scan_only(self):
         class Io:

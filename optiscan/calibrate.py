@@ -24,7 +24,7 @@ import struct
 import time
 
 from . import afe, init, session
-from .sequence import BUFEMPTY, FEEDFSH, LAMP, LOADER, REG31, REG_STATUS, START, STATUS_IDLE, Aborted, Sequence, Write, differences
+from .sequence import BUFEMPTY, FEEDFSH, LAMP, LOADER, REG31, REG_STATUS, SCANFSH, START, STATUS_IDLE, Aborted, Sequence, Write, differences
 
 REG32_TABLE, REG32_HOME = 0x9F, 0x9D
 DATA_READY_SECONDS = 1.0  # the vendor's limit for the first data of a scan
@@ -118,14 +118,27 @@ AFTER_PASS = (0x22, 0x30, 0x00, REG31, REG32_HOME, 0x0E, 0xF0)
 AFTER_PASS_REG03 = 0x20
 
 
+# A pass ended early (a Stop of the editor) leaves, once the chip has brought the holder home: reg 0x33 = 2e for 0e
+# and reg 0x101 without "scan finished" (e8), or without "feed finished" too when the holder had not left the home
+# sensor (c8); read on the scanner 2026-12-09 and 2026-12-10 (optiscan/scan.py STATUS_BACK_CUT, STATUS_BACK_AT_ONCE).
+# The eject from there has run; a pass begun from there has not (written 2026-12-12 for the editor's Stop that keeps
+# the holder in).
+AFTER_CUT_REG33 = 0x2E
+AFTER_CUT_STATUS = (STATUS_IDLE & ~SCANFSH | FEEDFSH, STATUS_IDLE & ~SCANFSH)
+
+
 def after_pass_problem(state: tuple, reg03: int, status: int) -> str | None:
     """Reason not to start a second scan, or None if the scanner is as a whole
-    pass leaves it with the holder inside. `state` holds the values of
+    pass leaves it with the holder inside, or as a pass ended early leaves it
+    (AFTER_CUT_REG33, AFTER_CUT_STATUS). `state` holds the values of
     AFTER_LOAD_REGS."""
     if reg03 != AFTER_PASS_REG03:
         return "reg 0x03 reads %02x, after a pass it is %02x" % (reg03, AFTER_PASS_REG03)
-    if status != STATUS_IDLE | FEEDFSH:
+    if status != STATUS_IDLE | FEEDFSH and status not in AFTER_CUT_STATUS:
         return "reg 0x101 reads %02x, after a pass it is %02x" % (status, STATUS_IDLE | FEEDFSH)
+    i = AFTER_LOAD_REGS.index(0x33)
+    if state[i] == AFTER_CUT_REG33:
+        state = (*state[:i], AFTER_PASS[i], *state[i + 1:])
     differ = differences(AFTER_LOAD_REGS, state, AFTER_PASS)
     return "the scanner is not as a pass leaves it: " + differ if differ else None
 
@@ -206,6 +219,7 @@ class FrontEnd(Sequence):
     def expect(self, reg: int, *known: int) -> int:
         if reg == REG_STATUS and self.after_pass:
             known += tuple(k | FEEDFSH for k in known)
+            known += tuple(k & ~SCANFSH for k in known)  # after a pass ended early: it is not known which transfer sets the bit again
         if self.no_holder:
             # an empty slot: no loader bit in 0x101, holder bits of 0x31 (0x08)
             # and 0x32 (0x04, and 0x02 as start leaves it) read the other way

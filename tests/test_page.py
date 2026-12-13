@@ -131,7 +131,7 @@ class TopBarTests(unittest.TestCase):
         nav = need(self, "tabs")
         buttons = under(nav, "button")
         self.assertEqual([b.attrs.get("data-tab") for b in buttons], ["scan", "cut", "edit", "dust", "export"])
-        self.assertEqual([b.text for b in buttons], ["Scan", "Cut table", "Edit", "Dust", "Export"])
+        self.assertEqual([b.text for b in buttons], ["Scan", "Cut", "Edit", "Dust", "Export"])
 
 
 class ScannerPanelTests(unittest.TestCase):
@@ -169,7 +169,7 @@ class ScannerPanelTests(unittest.TestCase):
         opts = need(self, "sc-options")
         for i in ("sc-dpi", "sc-side", "film"):
             self.assertTrue(need(self, i).inside(opts), i)
-        self.assertEqual([b.attrs.get("data-v") for b in under(need(self, "film"), "button")], ["colour", "bw"])
+        self.assertEqual([b.attrs.get("data-v") for b in under(need(self, "film"), "button")], ["colour", "bw", "positive"])
         self.assertNotIn("sc-width", HTML)
         self.assertIsNone(by_id("sc-exposure"))
         self.assertIsNotNone(by_id("set-exposure"))

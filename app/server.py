@@ -52,7 +52,7 @@ TURNS_FILE = "turns.json"  # in the scan's folder: who turned each frame last, "
 SKY, SKY_SHARE, SKY_MORE = 0.85, 0.5, 0.4  # the upright guess: sky is above this share of the brightest; a side is the top when this share of it is sky, and this much more than of the side across
 TABLE_FINER = 4    # the picture of the pass on the cutting table: this many times finer than the strip
 FINE_SIDE = 2048   # pixels a side of a full-size part of the density sent to the page
-CACHE_VERSION = 4  # of the cached previews, strip and meta: 3 = streaks of the sensor taken out, the numbers of the strip kept in the meta; 4 = the width of the lines in the meta
+CACHE_VERSION = 6  # of the cached previews, strip and meta: 3 = streaks of the sensor taken out, the numbers of the strip kept in the meta; 4 = the width of the lines in the meta; 5 = a scan of some frames takes the numbers of its whole film; 6 = the numbers measured alike at any resolution (negative.inner, strip_numbers), without the lines of no pass, every scan of a preview takes its numbers
 HOLDER = 0.15      # the grey of the holder in the strip, encoded
 SCANS = scanner.SCANS  # where the passes live; tests point it elsewhere
 TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
@@ -129,6 +129,27 @@ PREFS_LIMIT = 65536
 CUT_FILE = "cut.json"   # the frame windows the person set, beside pass.raw: {"windows": [[x0, x1, y0, y1], ...]} (frames.find_windows' tuples)
 MAX_FRAMES = 40
 MOST_TRIM = 10          # per cent a side: the most Auto crop takes off on top of what it finds
+
+
+def measure_binning(dpi: int) -> int:
+    """Pixels each way averaged in the pictures a strip's numbers are measured on: 3 for a pass at 3600 dpi or more (the
+    previews: 1200 per inch, 2400 for a wide pass), none below, so that a 300 dpi preview is measured at 300 dpi and not
+    at 100 (binning takes the ends off the tones: a frame at 100 dpi had a white 0.08 below its own at 1200)."""
+    return 3 if dpi >= frames.DPI else 1
+
+
+FILMS = ("colour", "bw", "positive")  # what the film is: a colour negative, a black and white negative, a positive (a slide, E6)
+
+
+def strip_numbers(data, windows, dpi: int, mirror: bool, gains, previews=None, strip: dict | None = None, positive: bool = False) -> dict:
+    """develop.measure of the frames in `windows` of a pass, on pictures binned by measure_binning: the one way the
+    numbers of a strip are measured, for a scan's own numbers and for the numbers a scan takes from its preview.
+    `previews`: the scan's previews (binned 3, in the order of `windows`), used when the binning is the same; `strip`
+    and `positive` as develop.measure takes them."""
+    k = measure_binning(dpi)
+    if previews is not None and k == 3:
+        return develop.measure(previews, strip, positive)
+    return develop.measure((negative.binned(negative.window(data, *w, dpi, mirror, gains), k) for w in windows), strip, positive)
 
 
 def scanned(data, windows) -> list:
@@ -237,7 +258,7 @@ def auto_turn_chosen() -> bool:
 class Scan:
     def __init__(self, directory: Path, mirror: bool):
         self.dir, self.mirror = directory, mirror
-        self.bw = self._bw()
+        self.film = self._film()
         self.cache = directory / "app-cache"
         self.lock = threading.Lock()
         self.ready, self.error, self.stage, self.done, self.total = False, None, "starting", 0, 0
@@ -268,33 +289,50 @@ class Scan:
         if edit.exists():
             self.edits = json.loads(edit.read_text()).get("frames", {})
 
-    def _bw(self) -> bool:
-        """Whether the film is black and white: what scan.json says, else the choice last made in the page."""
-        try:
-            kept = json.loads((self.dir / "scan.json").read_text()).get("bw")
-        except (OSError, ValueError, AttributeError):
-            kept = None
-        if isinstance(kept, bool):
-            return kept
-        try:
-            return json.loads((SCANS / PREFS_FILE).read_text()).get("bw") is True
-        except (OSError, ValueError, AttributeError):
-            return False
+    @property
+    def bw(self) -> bool:
+        return self.film == "bw"
 
-    def set_bw(self, bw: bool) -> None:
-        """Keeps the choice with the scan. The pictures are not made again: the settings of a frame are read through look()."""
+    @property
+    def positive(self) -> bool:
+        return self.film == "positive"
+
+    def _film(self) -> str:
+        """What the film is (FILMS): what scan.json says ("film"; "bw" in scans made before the positive), else the
+        choice last made in the page."""
+        for path in (self.dir / "scan.json", SCANS / PREFS_FILE):
+            try:
+                kept = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(kept, dict):
+                continue
+            if kept.get("film") in FILMS:
+                return kept["film"]
+            if isinstance(kept.get("bw"), bool):
+                return "bw" if kept["bw"] else "colour"
+        return "colour"
+
+    def set_film(self, film: str) -> bool:
+        """Keeps the choice with the scan. Between colour and black and white the pictures are not made again: the
+        settings of a frame are read through look(). True when the film became a positive or stopped being one: its
+        numbers are others (develop.measure_slide), and the scan has to be opened anew."""
         try:
             kept = json.loads((self.dir / "scan.json").read_text())
         except (OSError, ValueError):
             kept = {}
-        scanner.write_atomic(self.dir / "scan.json", json.dumps({**(kept if isinstance(kept, dict) else {}), "bw": bw}, indent=1))
+        kept = {k: v for k, v in (kept if isinstance(kept, dict) else {}).items() if k != "bw"}
+        scanner.write_atomic(self.dir / "scan.json", json.dumps({**kept, "film": film}, indent=1))
         with self.detail_lock:
-            self.bw = bw
+            anew = (film == "positive") != self.positive
+            self.film = film
             self.fit_cache.clear()
+        return anew
 
     def look(self, s: dict) -> dict:
-        """Cleaned settings as the pictures are made with them: for a black and white film, without colour."""
-        return chain.mono(s) if self.bw else s
+        """Cleaned settings as the pictures are made with them: for a black and white film without colour, for a
+        positive with contrast and saturation counted from the film's own (chain.slide)."""
+        return chain.mono(s) if self.bw else chain.slide(s) if self.positive else s
 
     def _used(self) -> float | None:
         """The exposure the pass was made with, from scan.json (the app writes it); None when unknown."""
@@ -321,13 +359,15 @@ class Scan:
         for i, label in enumerate(self.labels, 1):
             f = by.get(label)
             if f and ok(f.get("exposure")):
-                out[i] = (f["exposure"], [e for e in f.get("passes") or [] if ok(e)])
+                out[i] = (f["exposure"], [e for e in f.get("passes") or [] if ok(e)], f.get("fill"))
         return out
 
     def _frame_fill(self, data, n: int, passes: dict) -> dict:
         """How full the converter was in frame n alone, at the exposure of its own first pass; with the exposures of all
         its passes (`passes`) when it was scanned by several (OptiScan), for the page to show each colour in its own."""
-        exposure, sweep = passes.get(n, (self.used, []))
+        exposure, sweep, own = passes.get(n, (self.used, [], None))
+        if isinstance(own, dict) and len(own.get("channels") or ()) == 3 and len(own.get("each") or ()) == 3:
+            return {**own, "passes": sweep}  # each colour as measured in its own pass (scanner.own_fills)
         out = fill.measure_samples(fill.window_samples(data, self.windows[n - 1]), exposure, "film", scanner.EXPOSURES)
         if len(sweep) > 1:
             out["passes"] = sweep
@@ -346,9 +386,13 @@ class Scan:
         return doc, columns, "-c%08x" % zlib.crc32(json.dumps(columns).encode())  # the same columns give the same cache
 
     def _read_cut(self):
-        """The windows of cut.json as a list of tuples, or None when there is no usable file."""
+        return self.cut_of(self.dir)
+
+    @staticmethod
+    def cut_of(directory: Path):
+        """The windows of cut.json in `directory` as a list of tuples, or None when there is no usable file."""
         try:
-            doc = json.loads((self.dir / CUT_FILE).read_text())["windows"]
+            doc = json.loads((directory / CUT_FILE).read_text())["windows"]
             return [tuple(int(v) for v in w) for w in doc if len(w) == 4] if isinstance(doc, list) and doc and all(len(w) == 4 for w in doc) else None
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -439,6 +483,10 @@ class Scan:
     def tag(self) -> str:
         return ("m" if self.mirror else "p") + self.ckey
 
+    def ktag(self) -> str:
+        """tag() for what depends on the numbers of the film (the meta, the strip): a positive film has its own."""
+        return self.tag() + ("-pos" if self.positive else "")
+
     def load(self):
         try:
             self._load()
@@ -483,7 +531,7 @@ class Scan:
         """(meta, previews) from the cache; (None, {}) when there is none, it
         is of an older version or a file is missing: everything is then made
         again and written over the old files."""
-        meta_path = self.cache / f"meta-{self.tag()}.json"
+        meta_path = self.cache / f"meta-{self.ktag()}.json"
         if not meta_path.exists():
             return None, {}
         meta = json.loads(meta_path.read_text())
@@ -495,7 +543,7 @@ class Scan:
         except OSError:
             return None, {}
         try:
-            self.strip_jpg = (self.cache / f"strip-{self.tag()}.jpg").read_bytes()
+            self.strip_jpg = (self.cache / f"strip-{self.ktag()}.jpg").read_bytes()
         except OSError:
             pass
         return meta, previews
@@ -532,15 +580,52 @@ class Scan:
                 np.save(self.cache / f"preview-{n}-{self.tag()}.npy", previews[n])
                 self.done = n
             self.stage = "statistics"
+            numbers = strip_numbers(data, self.windows, dpi, self.mirror, self.gains, [previews[n] for n in sorted(previews)], self._film_numbers(), self.positive)
             meta = {"cache": CACHE_VERSION, "dpi": dpi, "width": self.width, "windows": [list(w) for w in windows], "lines": int(data.shape[0]),
-                    "numbers": develop.measure([previews[n] for n in sorted(previews)])}
+                    "numbers": numbers}
             self._adopt(meta)
         if not self.strip_jpg:
             self.stage = "the strip"
             self.strip_jpg = self._strip(data)
-            (self.cache / f"strip-{self.tag()}.jpg").write_bytes(self.strip_jpg)
-        (self.cache / f"meta-{self.tag()}.json").write_text(json.dumps(meta))
+            (self.cache / f"strip-{self.ktag()}.jpg").write_bytes(self.strip_jpg)
+        (self.cache / f"meta-{self.ktag()}.json").write_text(json.dumps(meta))
         return meta, previews
+
+    def _film_numbers(self) -> dict | None:
+        """The look numbers of the whole film for a scan made of a pass of it (scan.json "of": the preview, which has every
+        frame), measured on that pass as the editor opens it: its cut, else the frames found in it, its streaks taken out,
+        strip_numbers. So a frame is developed as its strip is and as the preview shows it, whether it was scanned alone or
+        with others, once or more, at any resolution. None when the scan has no such pass: its own numbers then. Only the
+        three numbers of each frame (black, white, pivot) are its own, measured on its own picture."""
+        if not (self.dir / "scan.json").exists():
+            return None
+        try:
+            of = json.loads((self.dir / "scan.json").read_text()).get("of")
+            src = self.dir.parent / of if of and "/" not in of else None
+            if src is None or not (src / "pass.raw").exists() or src.resolve() == self.dir.resolve():
+                return None
+            width = frames.pass_width(src / "pass.raw")
+            with open(src / "pass.raw", "rb") as fh:
+                mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
+                samples = frames.words(memoryview(mm), width)
+                data = np.frombuffer(samples, dtype="<u2").reshape(-1, width, 3)
+                dpi = frames.dpi_of(samples, width)
+                windows = self.cut_of(src) or scanned(data, frames.find_windows(samples, dpi, width))
+                gains = None
+                kept = src / "app-cache" / "gains.npy"  # the preview's streaks, when it was opened since it was made; read, not written
+                if kept.exists() and kept.stat().st_mtime >= (src / "pass.raw").stat().st_mtime:
+                    try:
+                        gains = np.load(kept)
+                    except (OSError, ValueError):
+                        gains = None
+                if gains is None or gains.shape != (width, 3):
+                    gains = stripes.gains(data, dpi)
+                numbers = strip_numbers(data, windows, dpi, self.mirror, gains, positive=self.positive)
+            return {k: numbers[k] for k in ("low", "high", "balance", "exposure")}
+        except Exception:  # an unreadable neighbour is no reason not to open this scan: its own numbers then
+            import traceback
+            traceback.print_exc()
+            return None
 
     def with_pass(self, work):
         """work(samples, data) with pass.raw mapped; the mapping is closed after."""
@@ -577,8 +662,15 @@ class Scan:
             film[-(-x0 // kl) : -(-x1 // kl), -(-y0 // kp) : -(-y1 // kp)] = True
         if self.mirror:
             picture, film = picture[:, ::-1], film[:, ::-1]
+        d = develop.density(picture, self.numbers)
         black, white, pivot = np.mean(list(self.stats.values()), axis=0)
-        rgb = colour.to_srgb(chain.render_wide(develop.density(picture, self.numbers), chain.clean(None), self.exposure, black, white, pivot))
+        rgb = colour.to_srgb(chain.render_wide(d, self.look(chain.clean(None)), self.exposure, black, white, pivot))
+        cols = picture.shape[1]
+        for n, (x0, x1, y0, y1) in enumerate(self.windows, 1):  # a frame with its own black, white and pivot, as Edit shows it
+            if n in self.stats:
+                r, c0, c1 = slice(-(-x0 // kl), -(-x1 // kl)), -(-y0 // kp), -(-y1 // kp)
+                c = slice(cols - c1, cols - c0) if self.mirror else slice(c0, c1)
+                rgb[r, c] = colour.to_srgb(chain.render_wide(d[r, c], self.look(chain.clean(None)), self.exposure, *self.stats[n]))
         rgb[~film] = HOLDER
         return jpeg(rgb, 88)
 
@@ -649,8 +741,11 @@ class Scan:
         the negative as the sensor read it, for the Scan window: one scale for the three colours (the brightest
         places white), a display gamma, nothing else. Made once."""
         # One picture per side of the film, whatever the cut: it is the ground the frame boxes are drawn on, and a new
-        # cut must not wait for it (its tones come from the frames of the cut that was in force when it was made).
-        path = self.cache / f"table2-{'raw-' if raw else ''}{'m' if self.mirror else 'p'}.jpg"  # 2: the lines no pass went over are dark
+        # cut must not wait for it (its tones come from the frames of the cut that was in force when it was made). The
+        # positive is made again when the numbers of the strip change enough to be seen (table_key): numbers measured on
+        # a window off its frame once left the table grey after the cut was put right.
+        side = "m" if self.mirror else "p"
+        path = self.cache / (f"table2-raw-{side}.jpg" if raw else f"table2-{side}-{self.table_key()}.jpg")  # 2: the lines no pass went over are dark
         with self.detail_lock:
             if path.exists():
                 return path.read_bytes()
@@ -662,13 +757,25 @@ class Scan:
                 self._keep_raw_top(top)
                 return jpeg(np.clip(picture / top, 0, 1) ** (1 / 2.2), 88)
             black, white, pivot = np.mean(list(self.stats.values()), axis=0)
-            rgb = colour.to_srgb(chain.render_wide(develop.density(picture, self.numbers), chain.clean(None), self.exposure, black, white, pivot))
+            rgb = colour.to_srgb(chain.render_wide(develop.density(picture, self.numbers), self.look(chain.clean(None)), self.exposure, black, white, pivot))
             rgb[~picture.any(axis=(1, 2))] = HOLDER  # a scan frame by frame has no lines between its frames: not the white of a positive
             return jpeg(rgb, 88)
 
         body = self.with_pass(work)
         path.write_bytes(body)
+        if not raw:  # the positives of other numbers (and the one of before there were keys) are not shown again
+            for old in self.cache.glob(f"table2-{side}*.jpg"):
+                if old != path:
+                    old.unlink(missing_ok=True)
         return body
+
+    def table_key(self) -> str:
+        """What the tones of the table's positive depend on, as a short text: CACHE_VERSION and the numbers of the strip
+        (densest place, base, exposure) to two significant digits, so that a cut moved a little keeps the picture and
+        numbers of another kind make it again."""
+        n = self.numbers
+        words = [CACHE_VERSION, self.film == "positive"] + [float(f"{float(v):.2g}") for v in [*n.get("low", []), *n.get("high", []), n.get("exposure", 0.0)]]
+        return "%08x" % zlib.crc32(json.dumps(words).encode())
 
     # ---- queries ----
     def strip_window(self, w):
@@ -683,7 +790,7 @@ class Scan:
 
     def info(self) -> dict:
         out = {"name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != SCANS.resolve(), "custom_cut": self.cut is not None,
-               "mirror": self.mirror, "bw": self.bw, "ready": self.ready, "error": self.error,
+               "mirror": self.mirror, "bw": self.bw, "film": self.film, "ready": self.ready, "error": self.error,
                "progress": {"stage": self.stage, "done": self.done, "total": self.total},
                "calibration": self.calibration["date"] if self.calibration else None}
         if self.ready:
@@ -959,7 +1066,7 @@ class Scan:
             small = small.convert("RGB")
             preview = (*small.size, small.tobytes())
         notes = json.dumps({"program": "NordicLab OptiScan 135", "notes": 1, "scan": self.dir.name, "frame": label,
-                            "picture": "the scanner's samples, linear: a negative as scanned, not developed",
+                            "picture": "the scanner's samples, linear: a positive film as scanned" if self.positive else "the scanner's samples, linear: a negative as scanned, not developed",
                             "dpi": develop.pitch_dpi(self.dpi, data.shape[1]), "mirror": bool(self.mirror), "settings": s, "film": self.numbers},
                            default=lambda v: v.tolist() if hasattr(v, "tolist") else str(v))
         height, width = words.shape[:2]
@@ -1386,11 +1493,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(self.calibration())
         if parts[1:] == ["calibration", "from-scan"] and method == "POST":
             return self.calibrate_from(self.body())
-        if parts[1:] == ["bw"] and method == "POST":
-            bw = self.body().get("bw") is True
-            if Handler.scan is not None:
-                Handler.scan.set_bw(bw)
-            return self.json({"bw": bw})
+        if parts[1:] == ["film"] and method == "POST":
+            film = self.body().get("film")
+            if film not in FILMS:
+                return self.json({"error": "film: one of " + ", ".join(FILMS)}, 400)
+            anew = Handler.scan is not None and Handler.scan.set_film(film)
+            if anew:  # the numbers of a positive are not those of a negative: the scan is opened anew with them
+                Handler.scan = Scan(Handler.scan.dir, Handler.scan.mirror)
+                threading.Thread(target=Handler.scan.load, daemon=True).start()
+            return self.json({"film": film, "anew": anew})
         if parts[1:] == ["open"] and method == "POST":
             return self.open(self.body())
         if parts[1:] == ["open-folder"] and method == "POST":
@@ -1523,8 +1634,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(body, "application/octet-stream",
                              headers={"X-First": first, "X-Rows": len(rows), "X-Width": rows.shape[1], "X-Revision": revision})
         if method == "POST" and len(parts) == 1:
-            if parts[0] == "cancel":
-                station.cancel()
+            if parts[0] == "cancel":  # {"eject": true}: the holder comes out after the stopped pass (the Eject button)
+                station.cancel(eject=(self.body() or {}).get("eject") is True)
                 return self.json(station.snapshot(), 202)
             if parts[0] == "new-strip":  # the scan open is put away too: the windows start empty
                 if not station.new_strip():
@@ -1883,7 +1994,7 @@ def main(argv=None) -> int:
     Handler.station.on_lines_in = lines_in
     if args.scan:
         scan = Scan(args.scan.resolve(), args.mirror)
-        if not (scan.dir / "pass.raw").exists() and not (scan.cache / f"meta-{scan.tag()}.json").exists():
+        if not (scan.dir / "pass.raw").exists() and not (scan.cache / f"meta-{scan.ktag()}.json").exists():
             print(f"no pass.raw in {scan.dir}", file=sys.stderr)
             return 2
         Handler.scan = scan

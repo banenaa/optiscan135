@@ -155,13 +155,29 @@ class Served(Base):
         (self.scans / server.PREFS_FILE).write_text(json.dumps({"bw": True}))
         self.assertTrue(server.Scan(d, False).bw)  # a scan that says nothing takes the last choice of the page
         server.Handler.scan = scan = server.Scan(d, False)
-        self.assertEqual(self.call("/api/bw", {"bw": False}), (200, {"bw": False}))
+        self.assertEqual(self.call("/api/film", {"film": "colour"}), (200, {"film": "colour", "anew": False}))
         self.assertFalse(scan.bw)
-        self.assertIs(json.loads((d / "scan.json").read_text())["bw"], False)
+        self.assertEqual(json.loads((d / "scan.json").read_text())["film"], "colour")
         self.assertFalse(server.Scan(d, False).bw)  # what the scan says wins
         self.assertEqual(scan.look(chain.clean({"saturation": 1.5}))["saturation"], 1.5)
-        scan.set_bw(True)
+        self.assertFalse(scan.set_film("bw"))  # the same numbers of the film: nothing is opened anew
         self.assertEqual(scan.look(chain.clean({"saturation": 1.5}))["saturation"], 0.0)
+        (d / "scan.json").write_text(json.dumps({"bw": True}))  # a scan made before the positive film
+        self.assertEqual(server.Scan(d, False).film, "bw")
+
+    def test_a_positive_film_is_kept_with_the_scan_and_opens_it_anew(self):
+        d = self.make_scan()
+        server.Handler.scan = scan = server.Scan(d, False)
+        self.assertEqual(self.call("/api/film", {"film": "slide"})[0], 400)
+        self.assertEqual(self.call("/api/film", {"film": "positive"}), (200, {"film": "positive", "anew": True}))
+        self.assertIsNot(server.Handler.scan, scan)  # another Scan: its numbers are measured as a positive's
+        self.assertTrue(server.Handler.scan.positive)
+        self.assertEqual(server.Handler.scan.ktag(), server.Handler.scan.tag() + "-pos")
+        self.assertEqual(json.loads((d / "scan.json").read_text())["film"], "positive")
+        s = server.Handler.scan.look(chain.clean(None))  # the defaults leave the film as it is
+        self.assertAlmostEqual(s["contrast"], 1.0)
+        self.assertAlmostEqual(s["saturation"], 1.0)
+        self.assertTrue(server.Handler.scan.set_film("colour"))
 
     def test_a_page_of_another_site_is_refused(self):
         url = f"http://127.0.0.1:{self.http.server_address[1]}/api/scanner/eject"

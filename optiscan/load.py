@@ -37,7 +37,7 @@ import time
 
 from . import moves
 from .sequence import (
-    BREQUEST, BUFEMPTY, FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP,
+    BUFEMPTY, FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP,
     PWRBIT, REG31, REG_STATUS, SCANFSH, STATUS_IDLE, TABLE_ADDRESSES, Aborted, Sequence, differences,
 )
 from .tables import BASE_REGS, EXT_REGS
