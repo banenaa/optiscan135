@@ -327,10 +327,13 @@ class EditAndExportControlsTests(unittest.TestCase):
             self.assertTrue(need(self, i).attrs.get("title"), i)
         self.assertIn("proof", need(self, "preview").attrs["title"].lower())
 
-    def test_mode_switch_spans_the_panel(self):
-        """The Colour / Tone switch is a segmented control the width of the panel."""
-        self.assertRegex(SHEETS["style.css"], r"\.field\.mode \.seg \{[^}]*width: 100%")
-        self.assertTrue(need(self, "mode").inside(need(self, "steps-section")))
+    def test_cell_tools_stand_above_the_picture(self):
+        """Colour / Tone are large tabs above the picture, with the step and the tones in boxes of their own beside them."""
+        tools = need(self, "tools")
+        for i in ("mode", "step", "range", "reset-ranges"):
+            self.assertTrue(need(self, i).inside(tools), i)
+        self.assertTrue(tools.inside(need(self, "editor")))
+        self.assertIn("tabs", need(self, "mode").classes)
 
     def test_export_has_progress_preview_and_instagram_options(self):
         """Export: a progress bar and a preview, and fit, border size and colour for Instagram, all with titles."""

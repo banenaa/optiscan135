@@ -156,6 +156,13 @@ function draw() {
   sectors().forEach((sec, k) => put(k, look(sectorSettings(s, sec, state.step, state.range))));
   put(8, s);
   const f = geom.frame, off = new Float32Array(16);
+  // a chosen tile slides to the middle: the board starts moved so that the new middle stands where the tile was
+  let shift = [0, 0];
+  if (state.sliding && geom.tiles) {
+    const left = 1 - Math.min(1, (t0 - state.sliding.at) / SLIDE), e = left * left * left;
+    shift = [state.sliding.from[0] * e * dpr, state.sliding.from[1] * e * dpr];
+    if (left > 0) requestRedraw(); else state.sliding = null;
+  }
   geom.off.forEach((o, k) => off.set([o[0] * dpr, o[1] * dpr], k * 2));
   const [u0, v0] = sourceUv(s.rotation, 0, 0);
   const [ux, vx] = sourceUv(s.rotation, 1 / f.w, 0), [uy, vy] = sourceUv(s.rotation, 0, 1 / f.h);
@@ -163,7 +170,7 @@ function draw() {
     tex: entry.tex, frame: { x: f.x * dpr, y: f.y * dpr, w: f.w * dpr, h: f.h * dpr },
     dx: [(ux - u0) / dpr, (vx - v0) / dpr], dy: [(uy - u0) / dpr, (vy - v0) / dpr],
     sq: [geom.sc[0] * dpr, geom.sc[1] * dpr, geom.hw * dpr, geom.hh * dpr], r0: geom.r0 * dpr, off, gap: geom.gap * dpr, n: geom.n,
-    lod: state.lod, px: dpr, rot: s.rotation, cells: geom.cells, tiles: !!geom.tiles, tile: (geom.tile || 0) / 2 * dpr, fine: fineFor(),
+    lod: state.lod, px: dpr, rot: s.rotation, cells: geom.cells, tiles: !!geom.tiles, tile: [(geom.tw || 0) / 2 * dpr, (geom.th || 0) / 2 * dpr], slide: shift, fine: fineFor(),
     hover: state.hover, cmy, br, con, rd, curved: uploadCurves(s),
     out: outputMode(), toP3: new Float32Array(scan.colour.to_p3.flat()), lumaS: scan.colour.luma_srgb, lumaP3: scan.colour.luma_p3, sat: s.saturation, exposure: scan.strip.exposure, black: info.black, white: info.white,
     pivot: info.pivot, range: scan.strip.range, purity: scan.strip.purity,
@@ -172,6 +179,7 @@ function draw() {
   document.querySelectorAll("#zoom button").forEach((b) => b.classList.toggle("on", b.dataset.z === "fit" ? state.view === "whole" : Math.abs(scale / +b.dataset.z - 1) < 0.01));
   $("zoom-now").textContent = scale ? `${Math.round(scale * 100)} %` : "";
   updateStatus();
+  updateGuides(s);
   if (detailView) detailView.layout();
   state.lastDraw = performance.now() - t0;
   histogramSoon();
@@ -187,7 +195,7 @@ function histogramSoon() {
 function histogram() {
   if (!geom || !canvas.width) return;
   const dpr = canvas.width / canvas.clientWidth, f = geom.frame;
-  const hw = geom.cells ? (geom.tiles ? geom.tile / 2 : geom.hw) : Infinity, hh = geom.cells ? (geom.tiles ? geom.tile / 2 : geom.hh) : Infinity;
+  const hw = geom.cells ? (geom.tiles ? geom.tw / 2 : geom.hw) : Infinity, hh = geom.cells ? (geom.tiles ? geom.th / 2 : geom.hh) : Infinity;
   const x0 = Math.max(f.x, geom.sc[0] - hw, 0), x1 = Math.min(f.x + f.w, geom.sc[0] + hw, canvas.clientWidth);
   const y0 = Math.max(f.y, geom.sc[1] - hh, 0), y1 = Math.min(f.y + f.h, geom.sc[1] + hh, canvas.clientHeight);
   const x = Math.ceil(x0 * dpr) + 1, y = Math.ceil(y0 * dpr) + 1, w = Math.floor(x1 * dpr) - x - 1, h = Math.floor(y1 * dpr) - y - 1;
@@ -387,6 +395,8 @@ function buildControls() {
 // The keys, each an action the settings window lists and the person can move to another key or switch off.
 // The step keys: a short press sets the step; a key held down sets it only while it is held (for a look at a
 // finer or a coarser step, or a click or two with it) and the step from before comes back.
+const SLIDE = 320;  // ms a chosen tile takes to reach the middle
+const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 const HOLD = 350;  // ms: longer than this is holding
 let held = null;   // {step, before, at}
 function stepKey(step, down) {
@@ -423,6 +433,52 @@ function buildKeys() {
   window.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.plain && !document.querySelector("dialog[open]")) setPlain(false); });
 }
 
+// ---------- which way a correction lies: a name on every cell, the wheel of the colours ----------
+const LETTER = { "1,0,0": "R", "-1,0,0": "C", "0,1,0": "G", "0,-1,0": "M", "0,0,1": "B", "0,0,-1": "Y" };
+const WHEEL_FULL = 60;  // CC of correction that puts the dot on the rim of the wheel
+let guidesFor = "";
+function updateGuides(s) {
+  const tags = $("cell-tags"), wheel = $("compass"), secs = sectors(), colour = state.mode === "colour" && !bw;
+  const shown = geom.cells && state.dprev === "off";
+  tags.hidden = !(shown && geom.tiles);
+  wheel.style.display = shown && colour ? "" : "none";
+  if (!shown) return;
+  const hue = (sec) => (colour ? `hsl(${sec.angle} 85% 55%)` : `hsl(0 0% ${50 + 30 * sec.brightness}%)`);
+  const key = [state.mode, bw, geom.tiles, geom.tw, geom.th, geom.sc, geom.off].join();
+  if (key !== guidesFor) {
+    guidesFor = key;
+    if (geom.tiles) {
+      const tag = (o, text, dot) => {
+        const el = document.createElement("span");
+        if (dot) el.append(Object.assign(document.createElement("i"), { style: `background:${dot}` })); else el.className = "now";
+        el.append(text);
+        Object.assign(el.style, { left: `${geom.sc[0] + o[0] - geom.tw / 2 + 6}px`, top: `${geom.sc[1] + o[1] - geom.th / 2 + 6}px` });
+        return el;
+      };
+      tags.replaceChildren(tag([0, 0], "Now"), ...secs.map((sec, k) => tag(geom.off[k], sec.name[0].toUpperCase() + sec.name.slice(1), hue(sec))));
+    }
+    if (colour) {
+      const at = (deg, r) => [r * Math.cos((deg * Math.PI) / 180), -r * Math.sin((deg * Math.PI) / 180)].map((v) => v.toFixed(1));
+      const half = 180 / secs.length;
+      wheel.innerHTML = wheel.querySelector("title").outerHTML + secs.map((sec) => {
+        const a = sec.angle - half, b = sec.angle + half;
+        return `<path fill="${hue(sec)}" d="M${at(a, 16)} L${at(a, 46)} A46 46 0 0 0 ${at(b, 46)} L${at(b, 16)} A16 16 0 0 1 ${at(a, 16)} Z"/><text x="${at(sec.angle, 58)[0]}" y="${at(sec.angle, 58)[1]}">${LETTER[sec.cmy.join()] || ""}</text>`;
+      }).join("") + `<circle class="mid" r="14"/><circle class="at" r="4"/>`;
+    }
+  }
+  if (!colour) return;
+  wheel.querySelectorAll("path").forEach((p, k) => p.classList.toggle("on", k === state.hover));
+  // the correction of the frame as a place on the wheel: each sector pulls its own way by its share of the cmy
+  let x = 0, y = 0;
+  for (const sec of secs) {
+    const d = sec.cmy.reduce((sum, v, i) => sum + Math.max(0, v * s.cmy[i]), 0), a = (sec.angle * Math.PI) / 180;
+    x += d * Math.cos(a); y -= d * Math.sin(a);
+  }
+  const far = Math.hypot(x, y), k = far > WHEEL_FULL ? 46 / far : 46 / WHEEL_FULL;
+  const dot = wheel.querySelector(".at");
+  dot.setAttribute("cx", (x * k).toFixed(1)); dot.setAttribute("cy", (y * k).toFixed(1));
+}
+
 // ---------- navigator: the frame small, with the test patch ----------
 function updateNavigator() {
   if (!state.scan || !state.scan.ready) return;
@@ -445,7 +501,7 @@ function updateNavigator() {
       mw = (c.w / (turned ? frows : fcols)) * nw; mh = (c.h / (turned ? fcols : frows)) * nh;
       cx = c.cx; cy = c.cy;
     } else if (geom.tiles) {
-      mw = mh = size * nw;
+      mw = size * nw; mh = mw * geom.th / geom.tw;
     } else {
       mw = (size * 2 * geom.hw / geom.ref) * nw; mh = (size * 2 * geom.hh / geom.ref) * nw;
     }
@@ -538,6 +594,7 @@ function buildCanvasInput() {
     if (moved || !geom || !state.cells) return;
     const k = hitSector(geom, e.offsetX, e.offsetY);
     if (k < 0) return;
+    state.sliding = geom.tiles && !calm?.matches ? { from: geom.off[k].slice(), at: performance.now() } : null;
     state.settings[state.frame] = sectorSettings(cur(), sectors()[k], state.step, state.range);
     changed();
   });

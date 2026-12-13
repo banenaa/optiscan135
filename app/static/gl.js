@@ -14,7 +14,8 @@ uniform float u_r0;  // radius of the centre circle
 uniform vec2 u_off[8];
 uniform float u_lod, u_px, u_gap;
 uniform int u_rot, u_cells, u_hover, u_n, u_tiles, u_fine;
-uniform float u_tile;  // half the side of a tile
+uniform vec2 u_tile;  // half the sides of a tile
+uniform vec2 u_slide;  // how far the board of tiles stands from its place while a chosen tile slides to the middle
 uniform sampler2D u_fineTex;
 uniform vec4 u_fineRect;  // the part of the source picture the full-size texture holds (u0, v0, u1, v1)
 uniform vec3 u_cmy[9], u_rd[27];
@@ -128,6 +129,9 @@ vec3 shade(vec2 uv, int which) {
   else d = u_lod >= 0.0 ? textureLod(u_tex, s, u_lod).rgb : textureGrad(u_tex, s, u_dx, u_dy).rgb;
   return output_(pipeline(d, u_cmy[which], u_br[which], u_con[which], which));
 }
+// How far inside a tile a point is (e: its distance from the tile's middle along x and y), negative outside: the same
+// test as tileDepth() in ring.js.
+float tileDepth(vec2 e) { return min(u_tile.x - e.x, u_tile.y - e.y); }
 void main() {
   vec2 p = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
   vec3 col = vec3(0.251);
@@ -138,15 +142,14 @@ void main() {
   if (u_cells == 0) { o = vec4(shade(t, 8), 1.0); return; }
   if (u_tiles == 1) {
     // the same tests as cellAt() in ring.js: the middle tile, then the tile of each sector
-    vec2 d = p - u_sq.xy;
-    if (max(abs(d.x), abs(d.y)) <= u_tile) { o = vec4(shade(t, 8), 1.0); return; }
+    vec2 d = p - u_sq.xy - u_slide, ts = t - u_slide / u_size;
+    if (tileDepth(abs(d)) >= 0.0) { o = vec4(shade(ts, 8), 1.0); return; }
     for (int k = 0; k < 8; k++) {
       if (k >= u_n) break;
-      vec2 e = abs(d - u_off[k]);
-      float m = max(e.x, e.y);
-      if (m <= u_tile) {
-        col = shade(t - u_off[k] / u_size, k);
-        if (k == u_hover && u_tile - m < 2.5 * u_px) col = vec3(0.929, 0.420, 0.129);
+      float m = tileDepth(abs(d - u_off[k]));
+      if (m >= 0.0) {
+        col = shade(ts - u_off[k] / u_size, k);
+        if (k == u_hover && m < 2.5 * u_px) col = vec3(0.929, 0.420, 0.129);
         break;
       }
     }
@@ -284,7 +287,8 @@ export function createRenderer(canvas) {
     gl.uniform1i(u.u_fine, v.fine ? 1 : 0);
     gl.uniform4f(u.u_fineRect, ...(v.fine ? v.fine.rect : [0, 0, 0, 0]));
     gl.uniform1i(u.u_tiles, v.tiles ? 1 : 0);
-    gl.uniform1f(u.u_tile, v.tile || 0);
+    gl.uniform2f(u.u_tile, ...(v.tile || [0, 0]));
+    gl.uniform2f(u.u_slide, ...(v.slide || [0, 0]));
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1fv(u.u_br, v.br);
     gl.uniform1fv(u.u_con, v.con);

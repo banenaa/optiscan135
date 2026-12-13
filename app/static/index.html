@@ -82,10 +82,6 @@
       <div class="field" title="How the detail sliders are shown">Preview <span class="seg" id="dprev"><button data-v="off" title="The wedges on the reduced picture">Off</button><button data-v="100" title="A crop at full size, as the export writes it">100 %</button><button data-v="fit" title="The whole frame rendered at full size, then reduced (seconds)">Fit</button></span></div>
     </section>
     <section id="steps-section">
-      <h2>Correction steps</h2>
-      <div class="field" title="How far each cell is from the picture in the middle">Step <span class="seg" id="step"></span></div>
-      <div class="field mode" title="What the cells change"><span class="seg" id="mode"><button data-v="colour" data-act="mode" title="The cells differ in colour">Colour</button><button data-v="tone" data-act="mode" title="The cells differ in brightness and contrast">Tone</button></span></div>
-      <div class="field" title="The part of the tones the steps change"><span class="seg" id="range"><button data-v="all" data-act="range-all" title="Steps change the whole picture">All</button><button data-v="shadows" data-act="range-shadows" title="Steps change the shadows only">Shadows</button><button data-v="mids" data-act="range-mids" title="Steps change the middle tones only">Mids</button><button data-v="highs" data-act="range-highs" title="Steps change the highlights only">Highs</button></span><button id="reset-ranges" class="small" data-icon="reset" title="Zero the corrections of the three ranges">Reset ranges</button></div>
       <details id="curves-box"><summary title="Tone curves of the frame">Curves</summary>
         <div class="field"><select id="curve-which" title="The curve being edited"><option value="master">Master</option><option value="red">Red</option><option value="green">Green</option><option value="blue">Blue</option></select><button id="reset-curve" data-icon="reset" title="Make this curve straight again">Reset curve</button></div>
         <canvas id="curve-canvas" title="Click: add a point. Drag: move it. Double or right click on a point: remove it."></canvas>
@@ -123,6 +119,11 @@
     <canvas id="gl"></canvas>
     <img id="detail-img" alt="" hidden>
     <div id="detail-note" hidden></div>
+    <div id="tools" title="The tools of the cells: what they change, how far each is from the picture in the middle, and in which tones">
+      <div class="tool" title="What the cells change"><span class="seg tabs" id="mode"><button data-v="colour" data-act="mode" title="The cells differ in colour">Colour</button><button data-v="tone" data-act="mode" title="The cells differ in brightness and contrast">Tone</button></span></div>
+      <div class="tool" title="How far each cell is from the picture in the middle"><span class="tool-name">Step</span><span class="seg" id="step"></span></div>
+      <div class="tool" title="The part of the tones the steps change"><span class="tool-name">Tones</span><span class="seg" id="range"><button data-v="all" data-act="range-all" title="Steps change the whole picture">All</button><button data-v="shadows" data-act="range-shadows" title="Steps change the shadows only">Shadows</button><button data-v="mids" data-act="range-mids" title="Steps change the middle tones only">Mids</button><button data-v="highs" data-act="range-highs" title="Steps change the highlights only">Highs</button></span><button id="reset-ranges" class="small" data-icon="reset" title="Zero the corrections of the three ranges">Reset ranges</button></div>
+    </div>
     <div id="viewbar">
       <span class="seg" id="layout"><button data-v="tiles" data-icon="tiles" data-act="layout" title="Tiles: equal squares of the same place, the picture as it is in the middle, a correction in each square round it">Tiles</button><button data-v="ring" data-icon="ring" data-act="layout" title="Ring: one picture, as it is in the circle, the corrections in the wedges round it">Ring</button></span>
       <button id="cells" class="tog" data-act="cells" title="Cells: the corrections round the picture, on or off. Off: the picture alone">Cells</button>
@@ -131,6 +132,8 @@
       <span id="zoom-now" title="The scale of the picture now"></span>
     </div>
     <div id="navigator" title="Click or drag: the place the zoom shows"><img id="nav-img" alt=""><div id="nav-patch"></div></div>
+    <div id="cell-tags"></div>
+    <svg id="compass" viewBox="-70 -70 140 140" role="img"><title>Which way each colour lies from the picture in the middle, as the cells stand; the dot is the correction of the frame now</title></svg>
     <div id="status"></div>
     <div id="message">Loading…</div>
   </main>

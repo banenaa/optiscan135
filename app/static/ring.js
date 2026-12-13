@@ -139,7 +139,7 @@ export function sectorSettings(s, sector, step, range = "all") {
 
 export const GAP = 3;          // CSS pixels between the cells
 export const CENTRE = 0.24;    // radius of the centre circle, share of the shorter side of the working rectangle
-const STATUS = 34, MARGIN = 14, TOP = 30; // room kept for the status line, round the working rectangle, and for the bar of view buttons above it
+const STATUS = 34, MARGIN = 14, TOP = 74; // room kept for the status line, round the working rectangle, and for the two bars above it (the tools of the cells, the view buttons)
 
 const f1 = (v) => +v.toFixed(2);
 const sgn = (v) => (v > 0 ? "+" : "") + f1(v);
@@ -222,36 +222,54 @@ export function geometry(W, H, dw, dh, cells, n, patch, view, layout = "ring") {
   return g;
 }
 
-// The tiles: equal squares, each the same place of the photo. The middle one is the picture as it is now and
-// tile k, with sector k's correction, lies in the direction of that sector's angle: eight sectors fill a 3 x 3
-// board, six lie two above, one on each side and two below (the rows shifted by half a tile). `size` of the
-// patch is the share of the frame width across a tile; view "whole": the largest square of the frame, from its
-// middle (g.patch is then not set: the stored patch is kept for the zoom). g.off[k] is the middle of tile k
-// against the middle of the board, g.tile the side.
+// The tiles: equal rectangles of the frame's own shape (a wide frame gives wide cells, a tall one tall cells; at most
+// TILE_LONG times longer than wide), each the same place of the photo, as large as the free area allows. The picture
+// as it is now is always the middle of the board. Two boards, the one with the larger cells is taken:
+// three rows, tile k in the direction of sector k's angle (six sectors: two above, one each side, two below; eight:
+// a 3 x 3 board), which suits a wide frame;
+// two rows in five columns, which suits a tall frame: the picture as it is now alone in the middle column, half a row
+// down from the upper tiles. Six sectors keep their directions (one tile at each end at the height of the middle,
+// two above and two below beside it); eight stand two by two on each side, in the order of the circle.
+// `size` of the patch is the share of the frame width across a tile; view "whole": the whole frame in each cell
+// (g.patch is then not set: the stored patch is kept for the zoom). g.sc is the middle of the tile with the picture
+// as it is now, g.off[k] the middle of tile k against it, g.tw and g.th the sides of a cell.
+const TILE_LONG = 1.6;
 function tiles(W, H, ahw, ahh, sc, aspect, n, patch, view) {
-  const side = Math.max(20, Math.floor((2 * Math.min(ahw, ahh) - 2 * GAP) / 3)), pitch = side + GAP;
-  const half = (3 * side + 2 * GAP) / 2;
-  const g = { W, H, hw: half, hh: half, ahw, ahh, n, sc, r0: side / 2, cells: true, tiles: true, tile: side, view, gap: GAP, aspect, ref: side };
-  g.off = Array.from({ length: n }, (_, k) => {
-    const a = (k * 2 * Math.PI) / n, c = Math.cos(a), sn = Math.sin(a);
-    return [(n === 6 ? Math.round(2 * c) / 2 : Math.round(c)) * pitch, -Math.round(sn) * pitch];
+  const shape = clamp(aspect, 1 / TILE_LONG, TILE_LONG);  // height over width of a cell
+  const fit = (cols, rows) => Math.floor(Math.min((2 * ahw - (cols - 1) * GAP) / cols, (2 * ahh - (rows - 1) * GAP) / rows / shape));
+  const three = fit(3, 3), two = fit(5, 2), rows = two > three ? 2 : 3;
+  const tw = Math.max(20, Math.max(three, two)), th = Math.max(20, Math.round(tw * shape));
+  const px = tw + GAP, py = th + GAP, mid = sc;
+  const off = Array.from({ length: n }, (_, k) => {
+    if (rows === 3) {
+      const a = (k * 2 * Math.PI) / n, c = Math.cos(a), sn = Math.sin(a);
+      return [(n === 6 ? Math.round(2 * c) / 2 : Math.round(c)) * px, -Math.round(sn) * py];
+    }
+    const a = ((n === 6 ? k : k - 0.5) * 2 * Math.PI) / n, c = Math.cos(a), sn = Math.sin(a);
+    return [Math.sign(c) * (Math.abs(c) > 0.7 ? 2 : 1) * px, Math.abs(sn) < 1e-6 ? 0 : (-Math.sign(sn) * py) / 2];
   });
+  const reach = (i) => Math.max(...off.map((o) => Math.abs(o[i])));
+  const g = { W, H, hw: reach(0) + tw / 2, hh: reach(1) + th / 2, ahw, ahh, n, sc: mid, r0: Math.min(tw, th) / 2, cells: true, tiles: true,
+              tile: tw, tw, th, view, gap: GAP, aspect, ref: tw, off };
   const shown = clampPatch(g, view === "whole" ? [0.5, 0.5, PATCH_SIZE[1]] : patch);
   if (view !== "whole") g.patch = shown;
-  const fw = Math.max(1e-6, side / shown[2]), fh = fw * aspect;
-  g.frame = { x: sc[0] - shown[0] * fw, y: sc[1] - shown[1] * fh, w: fw, h: fh };
+  const fw = Math.max(1e-6, tw / shown[2]), fh = fw * aspect;
+  g.frame = { x: mid[0] - shown[0] * fw, y: mid[1] - shown[1] * fh, w: fw, h: fh };
   return g;
 }
+
+// How far inside a tile a point (dx, dy from the tile's middle) is, in pixels; negative outside (the shader has the same test).
+export const tileDepth = (g, dx, dy) => Math.min(g.tw / 2 - Math.abs(dx), g.th / 2 - Math.abs(dy));
 
 // Keep a window of half sides (halfW, halfH) (fractions of the frame's width and height) inside the frame: the centre moved in.
 export const clampCentre = (cx, cy, halfW, halfH) => [clamp(cx, Math.min(halfW, 0.5), Math.max(1 - halfW, 0.5)), clamp(cy, Math.min(halfH, 0.5), Math.max(1 - halfH, 0.5))];
 
-// The patch of the zoom view tightened so that the view never leaves the frame: a tile of the tiles (its
-// side at most the shorter side of the frame), otherwise the whole rectangle. g is a zoom geometry
+// The patch of the zoom view tightened so that the view never leaves the frame: a tile of the tiles (the box
+// round it inside the frame), otherwise the whole rectangle. g is a zoom geometry
 // (g.ref, g.hw, g.hh, g.r0, g.aspect = frame height over width); without g.ref the patch is returned as it is.
 export function clampPatch(g, patch) {
   if (!g.ref) return patch;
-  const a = g.aspect, wide = g.tiles ? 1 : (2 * g.hw) / g.ref, tall = g.tiles ? 1 : (2 * g.hh) / g.ref;  // the view's sides, in units of `size` frame widths
+  const a = g.aspect, wide = g.tiles ? 1 : (2 * g.hw) / g.ref, tall = g.tiles ? g.th / g.tw : (2 * g.hh) / g.ref;  // the view's sides, in units of `size` frame widths
   const size = clamp(patch[2], PATCH_SIZE[0], Math.max(PATCH_SIZE[0], Math.min(PATCH_SIZE[1], 1 / wide, a / tall)));
   const [cx, cy] = clampCentre(patch[0], patch[1], (size * wide) / 2, (size * tall) / 2 / a);
   return [cx, cy, size];
@@ -266,7 +284,7 @@ export function cellAt(g, x, y) {
   const qx = x - g.sc[0], qy = g.sc[1] - y;
   if (!g.cells) return Math.abs(qx) <= g.hw && Math.abs(qy) <= g.hh ? -1 : null;
   if (g.tiles) {
-    const inside = (o) => Math.abs(x - g.sc[0] - o[0]) <= g.tile / 2 && Math.abs(y - g.sc[1] - o[1]) <= g.tile / 2;
+    const inside = (o) => tileDepth(g, x - g.sc[0] - o[0], y - g.sc[1] - o[1]) >= 0;
     if (inside([0, 0])) return -1;
     const k = g.off.findIndex(inside);
     return k < 0 ? null : k;
@@ -305,7 +323,7 @@ export const patchAtScale = (g, patch, fullWidth, dpr, scale) => clampPatch(g, [
 // The part of the displayed frame (u0, v0, u1, v1; 0..1) the zoom view shows in its middle cell, `margin` times
 // wider (room to drag before a new part is needed), cut to the frame.
 export function shownRect(g, margin = 1) {
-  const hx = ((g.tiles ? g.tile / 2 : g.hw) * margin) / g.frame.w, hy = ((g.tiles ? g.tile / 2 : g.hh) * margin) / g.frame.h;
+  const hx = ((g.tiles ? g.tw / 2 : g.hw) * margin) / g.frame.w, hy = ((g.tiles ? g.th / 2 : g.hh) * margin) / g.frame.h;
   const cx = (g.sc[0] - g.frame.x) / g.frame.w, cy = (g.sc[1] - g.frame.y) / g.frame.h;
   return [clamp(cx - hx, 0, 1), clamp(cy - hy, 0, 1), clamp(cx + hx, 0, 1), clamp(cy + hy, 0, 1)];
 }
