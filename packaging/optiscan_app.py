@@ -5,7 +5,8 @@ pressed in the window.
 
 Scans are kept in ~/Documents/OptiScan, or in the folder chosen in the settings (kept in settings.json of
 desktop.settings_dir()); OPTISCAN_SCANS names another folder over both. The Settings menu opens the editor's settings
-and chooses or shows the scans folder; the Help menu looks for updates, reports a problem and shows the licences.
+(the look and the scans folder are chosen there, in General); the Edit menu shows the scans folder in the Finder; the
+Help menu looks for updates, reports a problem and shows the licences.
 OPTISCAN_SELFTEST=<scan name> opens that scan (or the newest), runs the page's shader check, prints its result and
 quits. OPTISCAN_SMOKE=1 starts the server without a window, asks it for the page and the list of scans, prints the
 answer and quits: the check of a build on a machine with no screen.
@@ -194,10 +195,10 @@ def menu_items(items: list) -> list:
 
 def menu() -> list:
     """The menus of the menu bar: each item asks the page (settings.js, window.optiscanMenu) to do it, so the page and
-    the menu do the same thing. Menu actions run on a thread of their own, so evaluate_js may wait."""
-    return [Menu("Settings", menu_items([("Settings…", "general"), None,  # one window holds the keys, the panels and the rest
-                                         ("Look: Mac", "look-mac"), ("Look: High Contrast", "look-contrast"), None,
-                                         ("Choose Scans Folder…", "scans-choose"), ("Show Scans Folder in Finder", "scans-show")])),
+    the menu do the same thing. Menu actions run on a thread of their own, so evaluate_js may wait. The Edit menu joins
+    the one with Cut, Copy and Paste that pywebview makes on macOS (no_toolbar_items)."""
+    return [Menu("Edit", menu_items([("Show Scans Folder in Finder", "scans-show")])),
+            Menu("Settings", menu_items([("Settings…", "general")])),  # one window holds the look, the folder, the keys, the panels
             Menu("Help", [*menu_items([("Check for Updates…", "update-check"), ("Report a Problem…", "report"), None,
                                        ("OptiScan on GitHub", "repo"), ("Support OptiScan on Ko-fi", "support")]),
                           MenuSeparator(), MenuAction("Open Source Licences", licences)])]
@@ -214,9 +215,11 @@ def licences() -> None:
 
 def no_toolbar_items() -> None:
     """Takes "Show Toolbar" and "Customize Toolbar…" out of the menu bar: the window has no toolbar, and macOS puts
-    the two items into the View menu by itself. A View menu left empty goes too."""
+    the two items into the View menu by itself. A View menu left empty goes too. A menu of menu() named as one already
+    in the bar (Edit) is put at the end of that one, after a separator, and goes. Run at the start and again when the
+    page has loaded (the window's menu bar is in place by then); a second run finds nothing left to do."""
     try:
-        from AppKit import NSApp
+        from AppKit import NSApp, NSMenuItem
         from PyObjCTools import AppHelper
     except ImportError:
         return
@@ -232,6 +235,21 @@ def no_toolbar_items() -> None:
                     sub.removeItem_(item)
             if not [i for i in sub.itemArray() if not i.isSeparatorItem()] and str(top.title()) == "View":
                 bar.removeItem_(top)
+        seen = {}
+        for top in list(bar.itemArray()) if bar else []:
+            sub = top.submenu()
+            if sub is None:
+                continue
+            name = str(sub.title() or top.title())
+            if name not in seen:
+                seen[name] = sub
+                continue
+            first = seen[name]
+            first.addItem_(NSMenuItem.separatorItem())
+            for item in list(sub.itemArray()):
+                sub.removeItem_(item)
+                first.addItem_(item)
+            bar.removeItem_(top)
 
     AppHelper.callAfter(strip)
 
@@ -294,6 +312,7 @@ def main() -> int:
     x, y = window_place()
     window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, x=x, y=y, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api())
     window.events.closing += on_closing
+    window.events.loaded += no_toolbar_items  # the window's own menu bar is set once it is shown: tidied after that
     desktop.CHOOSER = lambda prompt: choose_in(window, prompt)
     storage = desktop.web_storage_dir()
     storage.mkdir(parents=True, exist_ok=True)
