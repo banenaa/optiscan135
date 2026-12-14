@@ -23,8 +23,8 @@ makes `local/build/optiscan-135i.sh`, one file of 10 MB: `collect.sh` with the r
 stand-alone with PyInstaller) inside, and copies `INSTRUCTIONS.md` beside it as
 `optiscan-135i-instructions.md`. Send the owner both: the instructions say what to prepare, the
 one line to paste into Terminal (`zsh ~/Downloads/optiscan-135i.sh`), what the four steps are,
-what to do when something goes wrong and what to send back. In Russian and in English; the
-script itself speaks Russian on a Mac set to Russian and English otherwise (`--lang en|ru`).
+what to do when something goes wrong and what to send back. In English, as is
+the script itself.
 
 Where step 4 runs depends on the libusb packed in (the build says which). With `libusb-package`
 in the build's Python (`local/appbuild/venv/bin/pip install libusb-package`): Apple silicon,
