@@ -212,6 +212,27 @@ class Window(unittest.TestCase):
                 server.crop_window(0, 0, 10, 10, bad, 5000, 5184)
 
 
+class LiveColours(unittest.TestCase):
+    """A live crop takes each colour from its own line, as the finished frames do (frames.shift)."""
+
+    def test_an_edge_lies_at_one_line_in_all_three_colours(self):
+        lag = frames.shift(frames.DPI)
+        rows = np.zeros((200, 4, 3), dtype="<u2")
+        for c in range(3):  # the film's edge at line 100 of the picture, read lag[c] lines later in colour c
+            rows[100 + lag[c]:, :, c] = 1000
+        for step in (1, 2, 4):
+            got = server.colours_aligned(rows[::step], lag, step, 150 // step)
+            edge = [int(np.argmax(got[:, 0, c] > 0)) * step for c in range(3)]
+            self.assertEqual(edge, [100, 100, 100], f"step {step}")
+
+    def test_the_front_of_a_pass_takes_the_last_line_there_is(self):
+        rows = np.arange(10, dtype="<u2")[:, None, None].repeat(3, axis=2)
+        got = server.colours_aligned(rows, (24, 12, 0), 1, 10)
+        self.assertEqual(got.shape, (10, 1, 3))
+        self.assertEqual(got[:, 0, 0].tolist(), [9] * 10)
+        self.assertEqual(got[:, 0, 2].tolist(), list(range(10)))
+
+
 class ScanCrop(unittest.TestCase):
     LINES = 300
 

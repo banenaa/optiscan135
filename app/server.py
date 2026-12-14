@@ -212,6 +212,14 @@ def crop_window(line: int, pixel: int, lines: int, pixels: int, step: int, have:
     return lo, left, lines, pixels
 
 
+def colours_aligned(rows: np.ndarray, lag: tuple, step: int, count: int) -> np.ndarray:
+    """The first `count` of `rows` (lines `step` apart, as the sensor read them) with each colour taken from its own line,
+    `lag[c]` lines later (frames.shift), as the finished frames have it; a colour whose line is not read yet takes the last
+    line there is, so only the lines at the front of a pass under way keep a fringe."""
+    index = np.arange(count)
+    return np.stack([rows[np.minimum(index + round(lag[c] / step), len(rows) - 1), :, c] for c in range(3)], axis=-1)
+
+
 def film_numbers(windows: list, listed) -> list[int]:
     """The number on the film of the frame in each of `windows` (x0, x1, y0, y1 of the pass), from the frames scan.json
     lists (`listed`): a scan made frame by frame has frames 2, 3 and 5 of the holder where its windows are 1, 2, 3.
@@ -1739,7 +1747,7 @@ class Handler(BaseHTTPRequestHandler):
         400 for a bad parameter or more than 2048 output pixels a side.
         source=scan: the open scan, in the look of strip.jpg?size=table&look=raw (gains, same white, colours from their own
         lines); 409 when none is open or it is not ready. source=live: the pass the scanner is making or made last, value/65535 with
-        gamma 1/2.2 and the three colours from the same line (a rough picture, as the live strip); 404 when there is no such
+        gamma 1/2.2, each colour from its own line (frames.shift, colours_aligned); 404 when there is no such
         pass or the region has no lines yet. Cacheable only for a scan, and only with `v`."""
         try:
             source = query["source"]
@@ -1766,15 +1774,20 @@ class Handler(BaseHTTPRequestHandler):
             have = self.station.raw_window(0, 0)[3]
             window = crop_window(line, pixel, lines, pixels, step, have, live["width"])
             rows, more = None, False
+            lag = frames.shift(live["dpi"])  # red and green lag behind blue: the lines below the region are read with it
             if window is not None:
-                rows, at, more, have = self.station.raw_window(window[0], window[2], step)
+                rows, at, more, have = self.station.raw_window(window[0], window[2] + max(lag), step)
             if rows is None or not len(rows):
                 return self.json({"error": "The region holds no lines yet.", "have_lines": have}, 404)
             line, pixel, lines, pixels = window
-            line, lines = at, min(lines - (at - line), len(rows) * step)  # the part of the region that has its lines (raw_window)
+            lines = min(lines - (at - line), len(rows) * step)  # the part of the region that has its lines (raw_window)
+            if lines < 1:
+                return self.json({"error": "The region holds no lines yet.", "have_lines": have}, 404)
+            line, count = at, -(-lines // step)
             cols = np.arange(pixel, pixel + pixels, step)
             cols = live["width"] - 1 - cols if live["mirror"] else cols
-            body = jpeg(np.clip(rows[:, cols].astype(np.float32) / 65535, 0, 1) ** (1 / 2.2), 90)
+            picture = colours_aligned(rows[:, cols], lag, step, count)
+            body = jpeg(np.clip(picture.astype(np.float32) / 65535, 0, 1) ** (1 / 2.2), 90)
             got = {"line": line, "pixel": pixel, "lines": lines, "pixels": pixels}
             headers = {"X-Have-Lines": have, "X-Dpi": live["dpi"], "X-Width": live["width"], "Cache-Control": "no-store",
                        **({"X-More": 1} if more else {})}  # lines of the region are still to come: the page asks again
