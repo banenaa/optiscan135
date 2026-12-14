@@ -45,6 +45,7 @@ import orient  # noqa: E402  (app/orient.py)
 import scanner  # noqa: E402  (app/scanner.py)
 import desktop  # noqa: E402  (app/desktop.py)
 import support  # noqa: E402  (app/support.py)
+import handover  # noqa: E402  (app/handover.py)
 
 STATIC = Path(__file__).resolve().parent / "static"
 STRIP_PIXELS = 43  # every 43rd pixel of the sensor: 120 wide
@@ -1416,6 +1417,8 @@ class Handler(BaseHTTPRequestHandler):
     station: scanner.Station
     mirror = False  # the default for an opened scan that has no scan.json
     early = None    # the scan of a pass whose lines are all in, made while the holder is on its way back (lines_in)
+    handed = None   # (key, Scan) opened for GET /api/scanner/negative (app/handover.py), not shown by the page
+    handed_lock = threading.Lock()
 
     def log_message(self, *args):
         pass
@@ -1632,6 +1635,13 @@ class Handler(BaseHTTPRequestHandler):
         station = self.station
         if method == "GET" and parts == []:
             return self.json(station.snapshot())  # what is stored; never touches USB
+        if method == "GET" and parts == ["plan"] and "scan" in query:  # the frames of the preview named (NegPy's backend)
+            if not scanner.plain_name(query["scan"]):
+                return self.json({"error": "Which preview?"}, 400)
+            plan = station.plan(station.scans / query["scan"])
+            return self.json({**plan, "mirror": handover.side(station.scans / query["scan"])})
+        if method == "GET" and parts == ["negative"]:  # a frame as a linear 16-bit TIFF for another program (NegPy)
+            return self.negative(query)
         if method == "GET" and parts == ["plan"]:  # the frames of the open scan, when it is a preview; reads its file only
             return self.json(station.plan(Handler.scan.dir) if Handler.scan is not None else {"error": "No scan is open."})
         if method == "GET" and parts == ["strip"]:
@@ -1656,15 +1666,70 @@ class Handler(BaseHTTPRequestHandler):
                     "calibrate": station.calibrate}
             if parts[0] == "scan":
                 options = self.body()
+                if isinstance(options, dict) and "mirror" not in options:  # another program (NegPy): the side chosen last here
+                    options["mirror"] = handover.last_side(station.scans)
                 accepted = station.scan(options)
             elif parts[0] == "frames":
-                accepted = station.scan_frames(self.body())
+                options = self.body()
+                if isinstance(options, dict) and "mirror" not in options and scanner.plain_name(options.get("name")):
+                    found = handover.side(station.scans / options["name"])  # the frames lie as on their preview
+                    options["mirror"] = handover.last_side(station.scans) if found is None else found
+                accepted = station.scan_frames(options)
             elif parts[0] in jobs:
                 accepted = jobs[parts[0]]()
             else:
                 return self.json({"error": "not found"}, 404)
             return self.json(station.snapshot(), 202 if accepted else 409)
         return self.json({"error": "not found"}, 404)
+
+    def negative(self, query: dict):
+        """GET /api/scanner/negative?scan=NAME&frame=N: frame N on the film of the scan NAME as a linear 16-bit TIFF
+        (app/handover.py), for another program that develops it itself (NegPy). A preview is cut from its plan; a scan of
+        frames as the DNG export cuts it. 409 while a job still writes into that scan."""
+        station = self.station
+        name, number = query.get("scan"), query.get("frame", "")
+        if not scanner.plain_name(name) or not number.isdigit() or int(number) < 1:
+            return self.json({"error": "scan=NAME&frame=N (from 1) are needed"}, 400)
+        folder, number = station.scans / name, int(number)
+        if not (folder / "pass.raw").is_file():
+            return self.json({"error": f"There is no scan {name}."}, 404)
+        now = station.snapshot()
+        if now["busy"] and now["folder"] and Path(now["folder"]).resolve() == folder.resolve():
+            return self.json({"error": "The scanner is still writing this scan."}, 409)
+        try:
+            about = json.loads((folder / "scan.json").read_text())
+        except (OSError, ValueError):
+            about = {}
+        try:
+            if about.get("dpi") == scanner.meter.PRESCAN_DPI and "frames" not in about:
+                plan = station.plan(folder)
+                if "error" in plan:
+                    return self.json({"error": plan["error"]}, 409)
+                words, dpi = handover.frame_of_preview(folder, plan, number)
+            else:
+                words, dpi = handover.frame_of_scan(self.handed_scan(folder), number)
+        except KeyError as e:
+            return self.json({"error": str(e.args[0])}, 404)
+        except RuntimeError as e:
+            return self.json({"error": str(e)}, 500)
+        return self.send(handover.tiff_bytes(words, dpi), "image/tiff", headers={"X-Dpi": dpi, "X-Frame": number})
+
+    def handed_scan(self, folder: Path) -> "Scan":
+        """The scan in `folder`, opened and ready: the one the page has open when it is that one, else one opened here
+        (kept while its files stay as they are). RuntimeError when it does not open."""
+        shown = Handler.scan
+        if shown is not None and shown.dir.resolve() == folder.resolve() and shown.ready:
+            return shown
+        key = tuple((folder / f).stat().st_mtime_ns if (folder / f).exists() else 0 for f in ("pass.raw", "scan.json", "cut.json"))
+        with Handler.handed_lock:
+            if Handler.handed and Handler.handed[0] == (str(folder.resolve()), key):
+                return Handler.handed[1]
+            scan = Scan(folder, bool(handover.side(folder)))
+            scan.load()
+            if not scan.ready:
+                raise RuntimeError(scan.error or f"The scan {folder.name} did not open.")
+            Handler.handed = ((str(folder.resolve()), key), scan)
+            return scan
 
     def raw_crop(self, query: dict):
         """GET /api/raw/crop.jpg?source=live|scan&line=L&pixel=P&lines=N&pixels=M&step=S[&v=...]: a part of the raw negative (the
