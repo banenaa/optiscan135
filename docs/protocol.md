@@ -4420,3 +4420,47 @@ One load, film in the holder, no Eject, through the editor's API (scans in `loca
   at 32000, 8 % at 41000 and 12 % at 47000 against the pass at 2.9 alone (green and blue within 1 %): red of the
   4.9 pass was full in a hundredth of the blocks, which `merge.fit_scale` did not take for clipping. It now also
   looks at the brightest hundredth of the blocks; the same frame scanned again: red within 0.8 % at every level.
+
+## Frames for NegPy through the editor's HTTP (written 2026-12-14, ran on the scanner the same day) **[hw]**
+
+NegPy (https://github.com/marcinz606/NegPy, GPL-3) has scanner backends of its own. Its OpticFilm 135 backend
+(`negpy/infrastructure/scanners/optiscan_backend.py`, NegPy pull request #1799, from the fork
+`sasha-nordiclab/NegPy`) does not open USB: it drives this editor's server over HTTP, as its plusteck backend drives
+plusteck for the 135i. Everything sent to the scanner is the editor's own jobs (`Station`); nothing new goes to the
+chip.
+
+What NegPy calls, in order:
+
+- `GET /api/scanner`; `POST /api/scanner/connect` when not connected (reads the state only).
+- Preview of the strip: `POST prepare` when the holder is not in (cold start, then the wait for the holder),
+  `POST new-strip`, `POST scan {"dpi": 300, "exposure": 1}` (no `mirror`: the server takes the side of the newest
+  scan, `handover.last_side`), `GET plan?scan=NAME` (the plan of that preview, with its side), then
+  `GET negative?scan=NAME&frame=N` for each of the six windows.
+- A frame: `POST frames {"name": preview, "frames": [{"exposure": advised or 0, "colours": ...}], "ultra", "half"}`
+  with one frame chosen, then `GET negative?scan=FOLDER&frame=N` of the folder the job wrote. NegPy 3600 = the normal
+  scan, 7200 = `ultra`, 1800 = `half`; NegPy's Adaptive Multi-Exposure = `colours` (not with `ultra`).
+- `POST eject` after the batch.
+
+`GET /api/scanner/negative` (`app/handover.py`) is the frame as an uncompressed 16-bit RGB TIFF: the samples cut as the
+DNG export cuts them (`negative.window` with the streak factors and bad columns of the open scan, mirrored for the
+side, not turned), nothing developed. A frame of a 300 dpi preview is cut from the plan's window without the streak
+factors. 409 while a job still writes into that folder.
+
+### The runs of 2026-12-14
+
+Before the first run the scanner answered with 0x01 = 22, 0x101 = f8, 0x32 = 9f: initialised and not switched off
+since the day before. Nothing was sent; after the author switched it off and on: gpio 00, 0x01 = 00, 0x101 = 48
+(the holder 10-15 mm in the slot).
+
+1. From NegPy's `ScannerService` (no window): start and load (the holder pushed in 16 s after the start), preview
+   (17 s of pass, six frames of six), frame 2 at 3600 dpi at the advised exposure 3.7 (134 s in all: calibration,
+   the move, a 115 s pass, the join), frame 4 at 3600 with `colours` (passes at 3.2, 5 and 11.7, 642 s in all),
+   frame 5 at 1800 at 3.3 (103 s), eject. The holder came out (the author saw it). No sample at the top of the
+   scale (highest 46435), 3484 x 5100 px at 3600, 1741 x 2545 at 1800.
+2. The author in NegPy's window, the same load: Scan of the six frames as one batch; NegPy asks for one frame at a
+   time, so six `frames` jobs of one frame each, about two minutes a frame (11:11 to 11:24), no error.
+
+A batch of one frame per job leaves a folder per job, each holding every frame scanned on the strip so far (the
+frames add up on the last scan of the same film): six frames one by one made folders of 198 MB to 1.1 GB, 3.9 GB in
+all for one strip, where one job of six frames makes one folder of 1.1 GB. Every job also calibrates again before
+its frame.

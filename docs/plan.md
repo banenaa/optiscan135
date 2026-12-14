@@ -20,7 +20,7 @@ agreement at the scanner, as every scanner command does.
   what these frames give (the model's probability tops out near 0.925, the threshold is 0.90).
 - **Export**: the strip and the large picture, a frame at full size, OptiSave on a normal and on an Ultra scan (the
   sizes it picks looked at by eye against the full-size TIFF), DNG opened in the raw converters the author uses.
-- Left from before (CLAUDE.md, "Не запускалось на сканере"): `scan --dpi` 600 to 1800, `scan --strip`, Eject in the
+- Left from before (CLAUDE.md, the list of what has not run on the scanner): `scan --dpi` 600 to 1800, `scan --strip`, Eject in the
   editor without waiting for the chip and the load after it, the question New strip / Same film, moves above 80 %.
 
 ## 2. The edits
