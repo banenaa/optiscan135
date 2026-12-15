@@ -2,8 +2,8 @@
 // of the element (or `data-tip`); `data-act` names the action whose key is shown after it.
 import { keyOf } from "./settings.js";
 
-const WAIT = 350;   // ms the pointer rests before the hint shows
-const WARM = 400;   // ms after a hint during which the next one shows at once
+const WAIT = 1000;  // ms the pointer must rest on a control before its hint shows; a pointer passing by shows none
+const STILL = 4;    // px the pointer may drift and still count as resting
 const box = document.createElement("div");
 box.id = "tip";
 box.hidden = true;
@@ -11,9 +11,9 @@ if (box.showPopover) box.popover = "manual";  // the top layer: above the settin
 document.body.append(box);
 
 let owner = null;   // the element the pointer is over
-let timer = 0;
-let hiddenAt = 0;
+let timer = 0;      // the hint waiting to show, 0 when none waits
 let at = [0, 0];
+let rest = [0, 0];  // where the pointer began to rest
 
 const inside = (el, x, y) => { const r = el.getBoundingClientRect(); return x >= r.left && x < r.right && y >= r.top && y < r.bottom; };
 // The element whose hint belongs to this place. A disabled control takes no pointer events, so it is looked for
@@ -33,10 +33,18 @@ function textOf(el) {
 
 function hide() {
   clearTimeout(timer);
+  timer = 0;
   if (box.hidden) return;
   box.hidden = true;
   if (box.popover) box.hidePopover();
-  hiddenAt = performance.now();
+}
+
+// The count starts again from here: the hint of the owner shows once the pointer has rested WAIT ms.
+function wait() {
+  clearTimeout(timer);
+  rest = at;
+  const el = owner;
+  timer = el && textOf(el) ? setTimeout(() => { timer = 0; show(el); }, WAIT) : 0;
 }
 
 function show(el) {
@@ -60,11 +68,10 @@ function show(el) {
 document.addEventListener("mousemove", (e) => {
   at = [e.clientX, e.clientY];
   const el = ownerOf(e);
-  if (el === owner) return;  // one hint for each visit: after a click it stays away until the pointer comes back
-  owner = el;
-  const warm = !box.hidden || performance.now() - hiddenAt < WARM;
-  hide();
-  if (el && textOf(el)) timer = setTimeout(() => show(el), warm ? 0 : WAIT);
+  if (el !== owner) { owner = el; hide(); wait(); return; }
+  // The same control: a hint already shown stays, one still waiting waits again while the pointer moves.
+  // One hint for each visit: after a click nothing waits, and it stays away until the pointer comes back.
+  if (timer && Math.hypot(at[0] - rest[0], at[1] - rest[1]) > STILL) wait();
 });
 for (const name of ["mousedown", "keydown", "wheel"]) document.addEventListener(name, hide, true);
 document.addEventListener("scroll", hide, true);
