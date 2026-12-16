@@ -8,7 +8,10 @@ not part of the quick suite: it runs only with OPTISCAN_UI=1,
 
 and is skipped, with the reason, when that is not set, when Chrome (/Applications/Google Chrome.app) is not there, or when
 Node is older than 22 (no built-in WebSocket). The faults are listed one to a line: state, size, element, kind, numbers
-(see the header of tools/uifit.mjs for the kinds and for what is exempt: marked data-fit in the page)."""
+(see the header of tools/uifit.mjs for the kinds and for what is exempt: marked data-fit in the page).
+
+It also fails when the run left a copy of Chrome behind (see chrome_clones): a Chrome started by hand during the run is the only
+other thing that makes one."""
 
 import json
 import os
@@ -42,6 +45,17 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def chrome_clones() -> set:
+    """The copies of the app that Chrome on macOS makes at each start (code_sign_clone.*, about 2 GB each). Chrome deletes its copy
+    only when it closes itself; a Chrome stopped by a signal leaves it (see "Chrome" in tools/uifit.mjs)."""
+    try:
+        tmp = subprocess.run(["getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    folder = Path(tmp).parent / "X" / "com.google.Chrome.code_sign_clone"
+    return set(os.listdir(folder)) if tmp and folder.is_dir() else set()
 
 
 def skip_reason() -> str:
@@ -82,14 +96,20 @@ class InterfaceFits(unittest.TestCase):
                         time.sleep(0.3)
                 else:
                     self.fail("the editor did not start:\n" + (tmp / "server.log").read_text())
-                # its own process group: on a timeout node and the Chrome it started are killed together
+                clones = chrome_clones()
+                # its own process group: on a timeout node is asked to stop first (it closes its Chrome, which then deletes its
+                # copy of the app); only if it has not gone in 30 s are node and that Chrome killed together
                 node = subprocess.Popen(["node", str(ROOT / "tools" / "uifit.mjs"), f"http://127.0.0.1:{port}/", "--json"],
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
                 try:
                     out, err = node.communicate(timeout=600)
                 except subprocess.TimeoutExpired:
-                    os.killpg(node.pid, signal.SIGKILL)
-                    out, err = node.communicate()
+                    node.terminate()
+                    try:
+                        out, err = node.communicate(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(node.pid, signal.SIGKILL)
+                        out, err = node.communicate()
                     self.fail(f"the harness did not finish in 600 s:\n{err[-2000:]}")
             finally:
                 server.terminate()
@@ -98,6 +118,10 @@ class InterfaceFits(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     server.kill()
                 log.close()
+        end = time.time() + 10  # a Chrome that closed itself deletes its copy a moment after it is gone
+        while (left := sorted(chrome_clones() - clones)) and time.time() < end:
+            time.sleep(0.5)
+        self.assertEqual(left, [], "Chrome left copies of its app behind (about 2 GB each, see \"Chrome\" in tools/uifit.mjs)")
         self.assertIn(node.returncode, (0, 1), f"the harness itself failed:\n{err[-2000:]}")
         faults = json.loads(out or "[]")
         lines = [f"{f['state']} | {f['size']} | {f['selector']} | {f['kind']} | {f['numbers']}" for f in faults]

@@ -20,7 +20,8 @@
 // The states: before Connect, after Connect and Preview, a pass running, each tab, each side tab, folded sections, the
 // Settings pages, the loupe at several places, the frame turned, the Export targets. tests/test_uifit.py runs it (about five
 // minutes: gated behind OPTISCAN_UI=1, see there; Chrome is started so that a display gone to sleep does not stop it, and every
-// DevTools call has a 30 s timeout: a hang ends the run with exit code 2).
+// DevTools call has a 30 s timeout: a hang ends the run with exit code 2). Stop a run by signalling node (Ctrl-C, SIGTERM), never
+// by killing its Chrome: node closes Chrome itself (see "Chrome" below for why).
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,13 +53,33 @@ const SIZES = (sizeArg ? sizeArg.split(",") : ["1280x760", "1440x780", "1440x900
 if (shotsDir) mkdirSync(shotsDir, { recursive: true });
 
 // ---------------------------------------------------------------- Chrome
+// On macOS each start of Chrome copies its app bundle (about 2 GB, into $(getconf DARWIN_USER_TEMP_DIR)/../X/com.google.Chrome.code_sign_clone),
+// and only a Chrome that closes itself deletes its copy: one stopped by SIGTERM or SIGKILL leaves it behind (on 12.12.2026 runs of
+// this harness left 106 of them, 280 GB, and filled the disk). So the copy is switched off (MacAppCodeSignClone), and Chrome is
+// closed through DevTools (Browser.close) and waited for; signals only if it has not gone after that. tests/test_uifit.py checks
+// that no copy is left.
 const profile = mkdtempSync(join(tmpdir(), "uifit-"));
 const chrome = spawn(chromePath, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+  "--disable-features=MacAppCodeSignClone",
   "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--hide-scrollbars=false", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--force-device-scale-factor=1", "about:blank"], { stdio: "ignore" });
-const cleanup = () => { try { chrome.kill(); } catch { /* gone */ } try { rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } };
-process.on("exit", cleanup);
-for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { cleanup(); process.exit(2); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let cdp, chromeGone = false;
+const chromeExit = new Promise((r) => chrome.once("exit", () => { chromeGone = true; r(); }));
+async function closeChrome() {
+  if (!chromeGone && cdp) {
+    try { cdp.send("Browser.close").catch(() => { /* the socket closes with Chrome */ }); } catch { /* socket gone */ }
+    await Promise.race([chromeExit, sleep(10000)]);
+  }
+  for (const sig of ["SIGTERM", "SIGKILL"]) {
+    if (chromeGone) break;
+    try { chrome.kill(sig); } catch { /* gone */ }
+    await Promise.race([chromeExit, sleep(5000)]);
+  }
+  try { rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ }
+}
+// the last resort when node ends without closeChrome (an uncaught error): better a leftover copy than a Chrome left running
+process.on("exit", () => { if (!chromeGone) try { chrome.kill(); } catch { /* gone */ } try { rmSync(profile, { recursive: true, force: true }); } catch { /* busy */ } });
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, async () => { await closeChrome(); process.exit(2); });
 
 async function browserSocket() {
   const file = join(profile, "DevToolsActivePort");
@@ -263,7 +284,7 @@ function underBar(spec) {
 // ---------------------------------------------------------------- walking
 const results = [], seen = [];
 let checks = 0;
-let cdp, sid, navigating = false, size = [0, 0];
+let sid, navigating = false, size = [0, 0];
 const ev = async (expr) => {
   const r = await cdp.send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sid);
   if (r.exceptionDetails) throw new Error(`${expr.slice(0, 80)}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
@@ -526,10 +547,10 @@ try {
   console.error(`harness failed: ${e.message}`);
   for (const f of seen) console.error(`  page: ${f.kind} ${f.numbers}`);
   if (!asJson) { for (const r of results) console.log(`${r.state} | ${r.size} | ${r.selector} | ${r.kind} | ${r.numbers}`); }
-  cleanup();
+  await closeChrome();
   process.exit(2);
 }
-cleanup();
+await closeChrome();
 // the same fault in the same place in every state of a size is told once, with the number of states
 const merged = new Map();
 for (const r of results) {
