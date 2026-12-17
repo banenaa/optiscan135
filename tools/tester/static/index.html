@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- The page of the scanner tester: the checklist on the left, the step in hand on the right (tester.js fills both). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OptiScan Scanner Tester</title>
+<link rel="stylesheet" href="tester.css">
+</head>
+<body>
+<nav aria-label="Steps of the test">
+  <h1>Scanner Tester</h1>
+  <p id="model">No scanner yet</p>
+  <ol id="steps"></ol>
+  <p class="quiet">The tester sends nothing to the scanner and nothing over the internet.</p>
+</nav>
+<main>
+  <div id="error" role="alert" hidden></div>
+  <section id="card" aria-live="polite"></section>
+</main>
+<script src="tester.js"></script>
+</body>
+</html>

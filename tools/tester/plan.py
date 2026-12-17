@@ -1,0 +1,162 @@
+"""What the scanner tester knows: Plustek's film scanners by USB id and what is known of each, the scanning programs it
+can record, and the checks of a test. Data and texts only; nothing here touches the Mac or the scanner. Where each
+model's line comes from: tools/tester/README.md, "The models"."""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+VENDOR_ID = 0x07B3
+
+# How much is known of a model, from least to most.
+NOTHING, PARTLY, SCANS, OURS = "nothing", "partly", "scans", "ours"
+LEVELS = {NOTHING: "Not studied yet", PARTLY: "Partly studied", SCANS: "An open driver scans with it", OURS: "OptiScan drives it"}
+
+
+class Model(NamedTuple):
+    name: str
+    infrared: bool | None           # None: not known, the person is asked to look
+    chip: str = ""                  # "" where nobody has published it
+    level: str = NOTHING
+    known: str = ""                 # what is known, in a sentence
+    loader: bool = False            # the scanner pulls the strip holder in by itself (135, 135i)
+    medium: bool = False            # takes 120 film (120, 120 Pro)
+    top: int = 7200                 # the highest resolution its programs offer, dpi
+    names: tuple = ()               # what may be written on it, where one id is sold under several names
+    wanted: bool = False            # its recordings are wanted most
+
+
+_SANE = "SANE has register tables for it."
+MODELS = {
+    0x0807: Model("OpticFilm 7200", False, "GL842", SCANS, _SANE),
+    0x0C04: Model("OpticFilm 7200i", True, "GL843", SCANS, _SANE),
+    0x0C07: Model("OpticFilm 7200 (v2)", False, "GL843", SCANS, _SANE),
+    0x0C12: Model("OpticFilm 7300", False, "GL843", SCANS, _SANE),
+    0x0C13: Model("OpticFilm 7500i", True, "GL843", SCANS, _SANE),
+    0x0C3A: Model("OpticFilm 7400", False, "GL843 or GL845", SCANS, "Two versions under one USB id. " + _SANE),
+    0x0C3B: Model("OpticFilm 7600i", True, "GL843 or GL845", SCANS, "Two versions under one USB id; pyopticfilm scans with both."),
+    0x130C: Model("OpticFilm 8100", False, "GL845", SCANS, "SANE and pyopticfilm scan with it."),
+    0x130D: Model("OpticFilm 8200i", True, "GL845", SCANS, "SANE and pyopticfilm scan with it.", names=("OpticFilm 8200i SE", "OpticFilm 8200i Ai")),
+    0x1406: Model("OpticFilm 120", True, "", PARTLY, "Only Plustek's settings file has been seen; no recording.", medium=True, top=5300, wanted=True),
+    0x1422: Model("OpticFilm 135", False, "GL126", OURS, "Fully recorded and driven by OptiScan.", loader=True),
+    0x1436: Model("OpticFilm 135i", True, "GL128", SCANS, "pyopticfilm scans with it; a recording of Plustek's own program is missing.", loader=True, wanted=True),
+    0x181F: Model("OpticFilm 8300i", True, "GL128", SCANS, "pyopticfilm scans with the SE; no recording is known to come from an Ai.",
+                  names=("OpticFilm 8300i Ai", "OpticFilm 8300i SE"), wanted=True),
+    0x1820: Model("Film scanner 1820", True, "", PARTLY, "Only a settings file of Plustek's, close to the 8300i's; its name is not known.", wanted=True),
+    0x1824: Model("OpticFilm 8100 (V2)", False, "GL128", SCANS, "pyopticfilm scans with it."),
+    0x1825: Model("OpticFilm 8200i (new)", True, "GL128", SCANS, "pyopticfilm scans with it; SANE without infrared.",
+                  names=("OpticFilm 8200i SE", "OpticFilm 8200i Ai")),
+    0x182F: Model("OpticFilm 9000i Ai", True, "", PARTLY, "Plustek's settings file is almost the 8300i's; no recording.", wanted=True),
+    0x1B00: Model("OpticFilm 120 Pro", True, "", NOTHING, "Only its USB id is known. Use SilverFast or Plustek's own program: VueScan does not support it on a Mac.", medium=True, top=5300, wanted=True),
+}
+# One id, two machines: the version number of the USB device tells them apart (SANE, pyopticfilm).
+VERSIONS = {(0x0C3A, 0x0400): ("v1", "GL843"), (0x0C3A, 0x0605): ("v2", "GL845"),
+            (0x0C3B, 0x0400): ("v1", "GL843"), (0x0C3B, 0x0605): ("v2", "GL845")}
+# Plustek's office scanners in the same settings files: they feed or lie on paper, this test does not fit them.
+PAPER = {0x1301, 0x131C, 0x131E, 0x1320, 0x140E, 0x141F, 0x1426, 0x143D, 0x1443, 0x1801, 0x1802, 0x181B, 0x1823, 0x1826}
+
+
+def model(product: int, version: int = 0) -> Model:
+    known = MODELS.get(product)
+    if not known:
+        return Model(f"Plustek scanner {product:04x}", None, known="Not in our list.", wanted=product not in PAPER)
+    if (product, version) in VERSIONS:
+        tag, chip = VERSIONS[product, version]
+        return known._replace(name=f"{known.name} ({tag})", chip=chip)
+    return known
+
+
+def catalogue() -> list[dict]:
+    """Every film scanner of the list, the wanted ones first."""
+    rows = [{"product": p, "name": m.name, "names": list(m.names), "chip": m.chip, "level": LEVELS[m.level], "known": m.known,
+             "wanted": m.wanted, "infrared": m.infrared} for p, m in MODELS.items()]
+    return sorted(rows, key=lambda r: (not r["wanted"], r["name"]))
+
+
+# Names an application starts with -> what it is called in the steps.
+PROGRAMS = {"QuickScan Plus": "QuickScan Plus", "SilverFast": "SilverFast", "VueScan": "VueScan"}
+
+
+def program_kind(app_name: str) -> str | None:
+    return next((kind for start, kind in PROGRAMS.items() if app_name.startswith(start)), None)
+
+
+class Step(NamedTuple):
+    id: str
+    title: str
+    kind: str                   # scanner, program, checks, cycle, record, pack
+    why: str
+    todo: tuple = ()
+    needs_image: bool = False   # a recording without image data does not count
+    usual: bool = True          # ticked in the choice of checks from the start
+
+
+def checks(m: Model, program: str) -> list[Step]:
+    """The recordings that make sense for a model with the chosen program, in the order they are made."""
+    quit_it = f"Quit {program} with Cmd+Q. Closing its window is not enough."
+    opens = f"Press Start recording. {program} opens by itself; do not open it yourself."
+    insert = ("Put the holder with the film into the scanner the way you always do." if m.loader or m.medium
+              else "Push the holder into the scanner so that a frame with a picture is in place.")
+    quick = program == "QuickScan Plus"
+    dust_off = ("Open Preference and untick Remove Scratch/ Dust, if it is there." if quick
+                else "Switch off infrared, dust removal (iSRD, Infrared clean) and multi-exposure.")
+    dust_on = ("Open Preference and tick Remove Scratch/ Dust." if quick
+               else "Switch on the infrared dust removal (iSRD in SilverFast, Infrared clean in VueScan).")
+    same = "Leave everything else as in the scan at 3600 dpi."
+    near = " If 3600 is not offered, take the nearest and write it in the note." if m.medium else ""
+    out = [
+        Step("open", "Open and close the program", "record", "What the program sends before any scan: it wakes the scanner and reads its state.",
+             (opens, "Wait until it shows the scanner as ready. Do not preview or scan.", quit_it), usual=m.level != OURS),
+        Step("plain", "Scan at 3600 dpi", "record", "The basic scan: warm-up, calibration, motor and colour.",
+             (opens, "Choose colour negative, 3600 dpi. Leave the rest as it is." + near, dust_off, insert,
+              "Scan" + (" and wait until the pictures appear." if m.loader else " one frame and save it."), quit_it), True),
+    ]
+    if m.infrared is not False:
+        unsure = " Skip this step if your scanner has no infrared." if m.infrared is None else ""
+        out.append(Step("infrared", "Scan with infrared", "record", "Shows how the infrared lamp is switched and read." + unsure,
+                        (opens, dust_on, "Scan the same film at 3600 dpi again." + near, quit_it), True))
+    out.append(Step("low", "Scan at 1200 dpi", "record", "A second resolution shows which settings change with it.",
+                    (opens, dust_off, "Choose 1200 dpi, with everything else as before.", "Scan the same film.", quit_it), True))
+    out.append(Step("top", f"Scan at {m.top} dpi", "record", "The highest resolution: the slowest motor and the whole sensor. The recording can be several GB.",
+                    (opens, dust_off, f"Choose the highest resolution, {m.top} dpi if it is offered. {same}", "Scan one frame." if not m.loader else "Scan the same film.", quit_it), True,
+                    usual=m.level in (NOTHING, PARTLY)))
+    if m.medium:
+        out.append(Step("medium", "Scan 120 film", "record", "Another holder and a wider part of the sensor than 35 mm film.",
+                        (opens, dust_off, "Put in the holder for 120 film and choose its frame size in the program.", "Scan one frame at 1200 dpi.", quit_it,
+                         "Write the frame size (6x6, 6x9 and so on) in the note."), True))
+    if m.loader or m.medium:
+        out.append(Step("slides", "Scan mounted slides", "record", "The holder for slides is found and moved differently.",
+                        (opens, dust_off, "Put in the holder with mounted slides and choose positive.", "Scan one slide at 1200 dpi.", quit_it), True, usual=False))
+    else:
+        out.append(Step("slides", "Scan as positive", "record", "The exposure for slides differs from the one for negatives.",
+                        (opens, dust_off, "Choose positive, 1200 dpi. A negative in the holder is fine.", "Scan one frame.", quit_it), True, usual=False))
+    if not quick:
+        out.append(Step("exposure", "Scan with multi-exposure", "record", "The second, longer exposure shows how far the sensor and lamp can go.",
+                        (opens, dust_off, "Switch on multi-exposure (Multi-Exposure in SilverFast, Multi exposure in VueScan).", "Scan one frame at 1200 dpi.", quit_it,
+                         "Switch multi-exposure off again the next time you open the program."), True, usual=m.level in (NOTHING, PARTLY)))
+    out.append(Step("ladder", "Scan at other resolutions", "record", "Each resolution has its own motor speed and sensor timing.",
+                    (opens, dust_off, "Scan the same frame at 600, 1800 and 2400 dpi, one after another. Leave out what is not offered.", quit_it,
+                     "Write the resolutions you scanned, in order, in the note."), True, usual=False))
+    out.append(Step("empty", "Scan with an empty holder", "record", "The lamp alone: how even the light is and how much the sensor takes.",
+                    (opens, dust_off, "Put the holder in without film.", "Scan one frame at 1200 dpi.", quit_it), True, usual=False))
+    out.append(Step("cancel", "Cancel a scan", "record", "How the program stops a running scan and brings the scanner home safely.",
+                    (opens, "Start a scan at 3600 dpi and press Cancel in the program after about 20 seconds." + near,
+                     "Wait until the scanner is quiet.", quit_it), usual=False))
+    out.append(Step("buttons", "Press the buttons", "record", "Shows which signal each button on the scanner sends.",
+                    (opens, "Press each button on the scanner once, from left to right, 5 seconds apart.",
+                     "If a scan starts, let it finish.", quit_it, "Write the names of the buttons, in the order you pressed them, in the note.")))
+    return out
+
+
+def steps(m: Model, program: str = "the scanning program", chosen: list | None = None) -> list[Step]:
+    """The checklist for a model. `chosen` holds the ids of the checks to make; None stands for the usual ones."""
+    return [
+        Step("scanner", "Find the scanner", "scanner", "Reads the model from the USB bus. Nothing is sent to the scanner."),
+        Step("program", "Choose the scanning program", "program", "The tester listens while a program that already works with your scanner drives it."),
+        Step("checks", "Choose the checks", "checks", "The ticked ones are what we need most for your scanner. Any of them can be skipped later."),
+        Step("cycle", "Start the scanner afresh", "cycle", "The first commands after power-on matter most, so the scanner has to start from cold.",
+             ("Take the film holder out of the scanner.", "Switch the scanner off with its button or unplug its power.",
+              "Wait until this page tells you to switch it on again.")),
+        *[s for s in checks(m, program) if (s.usual if chosen is None else s.id in chosen)],
+        Step("pack", "Make the file to send", "pack", "Puts the recordings and your answers into one file."),
+    ]
