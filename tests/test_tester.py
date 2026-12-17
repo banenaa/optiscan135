@@ -275,7 +275,10 @@ class TestWindows(TesterCase):
         self.assertIn("Finish the recording", " ".join(run.step("plain").todo))
         self.assertNotIn("Cmd", str(run.snapshot()["steps"]))
         run.record("plain")
-        time.sleep(0.8)
+        end = time.time() + 20   # the pretend program writes its 200 commands more slowly on Windows
+        while (not run.log or measure(run.log)["commands"] < 200) and time.time() < end:
+            time.sleep(0.05)
+        time.sleep(0.3)
         self.assertEqual(run.busy, "record")   # it goes on until the person ends it
         run.stop()
         self.wait(run)
