@@ -3292,6 +3292,35 @@ only (`tests/test_replay.py`, the vendor's strip at 3600 from the 135 among the 
   taken another path on this run; the values are those of the recorded run.
 - The model check of `optiscan/usbio.py` is not used by the replay. Every other command still refuses a 135i.
 
+### The first recordings of a 135i (read 2026-12-17)
+
+From an owner, made with the scanner tester 0.2 (issue 3): QuickScan Plus 2.8.8.1 on an Intel Mac, USB version 0702, one
+strip of six frames. Five recordings, no USB error, the image data complete: the program opened and closed, 3600, "with
+infrared" at 3600, 1200, the buttons. The archive is in `local/owners/135i-schabert68`, not in the repository. Compared with
+the vendor's strip at 3600 on the 135 (`usb-20261207-005531-full-strip-3600`). **[trace]**
+
+- **There is no infrared in them.** Reg 0x32 bit 5 is never set in any recording. The pass called infrared has the
+  registers of the plain one (only one gain code of the front end is one step off), the same 36219 lines in the same time
+  and a visible-light picture. Whether the option was off in the program, or this version makes no infrared pass with it,
+  the recording does not say. So nothing above about infrared is confirmed or refuted.
+- The order of the work is that of the 135: wake, the two moves of the load, the gain and offset search on lines of 512
+  and 5184 pixels, 128 dark lines (reg 0x03 = 20) and 128 white ones, the pass with reg 0x01 = 23 and 0x02 = 30, the move
+  out. The load is made of the same two moves (FEEDL 6690, then 71490) and reg 0x101 goes through the same values.
+- Registers of the pass at 3600 that differ, 135 -> 135i: 0x0b 4c -> 8c, 0x15 80 -> 90, 0x32 9d -> 95, 0x3b-0x3c ff 3f ->
+  00 01, 0x87 63 -> ab, 0x90-0x92 00 00 00 -> 00 2a f8, 0xe1-0xf5 (addresses of the line buffers, for the longer line).
+  0x15, 0x3b-0x3c and 0x90-0x92 are what the settings file says (the section of 2025). 0x2a-0x2b, 0x5e and 0xa5, 0xab
+  differ too; 0x5e is the calibration's own result.
+- A line is 5256 pixels (the 135: 5184), from the same first pixel: 72 more at the far end. At 1200 it is 1752 pixels and
+  12073 lines. The gain and offset search still reads 5184. At 3600 as at 1200 the sensor runs with the `Speed2` table.
+- The pass at 3600 takes 135 s, on the 135 203 s: 1.5 times faster with the same 36219 lines and the same `LPERIOD` of
+  14000 ticks (regs 0x7d-0x7f). The clock explains it: reg 0x0b = 8c for 4c, `SYSTEMCLOCK` 60 for 40. So a line of the
+  135i is exposed for 3.7 ms, of the 135 for 5.6 ms. The pass at 1200 takes 45 s.
+- The front end starts from offsets 80 and gain codes 1c, as the settings say, and ended at gain codes 2b, 1f, 23 (the
+  135 of the author: 2f, 25, 2b).
+- The buttons send the bytes of the 135: 44 eject, 20, 40 and 04 the three film buttons, 08 a holder put in.
+
+Not recorded: infrared, 7200, the panorama holder.
+
 ## Cold start, step by step
 
 `optiscan/start.py` is the vendor's start as code; `tests/test_start.py` runs it
