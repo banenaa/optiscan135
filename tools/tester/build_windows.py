@@ -1,6 +1,7 @@
 """Builds the scanner tester for Windows with PyInstaller and packs it: a folder with the program and README.txt in
 local/testerbuild/OptiScan-Scanner-Tester-windows-x64.zip. Run by .github/workflows/tester.yml; needs pyinstaller,
-pywebview and pythonnet. The built program is started once without a window to check that it answers."""
+pywebview and pythonnet. The built program is started once without a window, with its libraries
+marked as downloaded, to check that it answers and can load .NET."""
 
 from __future__ import annotations
 
@@ -29,6 +30,9 @@ def main() -> int:
                     "--distpath", str(BUILD / "dist"), "--workpath", str(BUILD / "work"), "--specpath", str(BUILD),
                     str(ROOT / "tools" / "tester" / "entry.py")], check=True)
     folder = BUILD / "dist" / NAME
+    marked = list(folder.rglob("*.dll"))
+    for path in marked:   # as Windows does with a downloaded archive; the start below has to cope with it
+        Path(f"{path}:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
     subprocess.run([str(folder / f"{NAME}.exe")], env={**os.environ, "OPTISCAN_SMOKE": "1"}, check=True, timeout=120)
     (folder / "README.txt").write_bytes((ROOT / "tools" / "tester" / "README-windows.txt").read_bytes().replace(b"\n", b"\r\n"))
     out = BUILD / "OptiScan-Scanner-Tester-windows-x64.zip"
