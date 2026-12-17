@@ -15,6 +15,8 @@ permissions:
   contents: write
 jobs:
   build:
+    # the scanner tester has releases of its own (tags tester-*), without these builds
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     strategy:
       fail-fast: false
       matrix:

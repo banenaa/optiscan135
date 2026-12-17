@@ -1,0 +1,410 @@
+"""One test of a scanner: which step is where, the recordings and what they hold, the answers, the archive. Kept in
+state.json of the test's folder after every change, so that a closed window loses nothing."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import threading
+import time
+import zipfile
+from pathlib import Path
+
+from . import plan
+from .mac import Problem
+
+VERSION = "0.4"
+FREE_GB = 10
+OFF_SECONDS = 30
+MIN_TRANSFERS, MIN_IMAGE = 100, 5_000_000   # less than this is not a scan
+GONE = {"e00002c0", "e00002ed"}             # no device, not responding: the scanner was switched off or unplugged
+GONE |= {"c0007000", "c0000e00", "c0010000"}   # the same from Windows, and a wait for a button that was given up
+_FIELD = re.compile(r"(\w+)=(\S+)")
+
+
+def measure(log: Path) -> dict:
+    """What a recording holds, counted from its log."""
+    out = {"commands": 0, "image_bytes": 0, "signals": 0, "errors": 0, "disconnects": 0, "seconds": 0.0}
+    try:
+        lines = log.open(errors="replace")
+    except OSError:
+        return out
+    with lines:
+        for line in lines:
+            parts = line.split(" ", 3)
+            if len(parts) < 3 or parts[1] not in ("CTL", "BULK", "ASYNC"):
+                continue
+            field = dict(_FIELD.findall(line))
+            try:
+                out["seconds"] = round(float(field.get("t", 0)), 1)
+                size = int(field.get("len", 0))
+            except ValueError:   # the last line of a program that was stopped may be cut short
+                continue
+            code = field.get("ret", "0")
+            if code in GONE:
+                out["disconnects"] += 1
+            elif code != "0":
+                out["errors"] += 1
+            elif parts[1] == "CTL":
+                out["commands"] += 1
+            elif parts[2] == "IN" and (field.get("kind") == "int" or field.get("pipe") == "3"):   # the interrupt pipe: buttons
+                out["signals"] += 1
+            elif parts[2] == "IN":
+                out["image_bytes"] += size
+    return out
+
+
+def good(step: plan.Step, m: dict) -> bool:
+    return m["commands"] >= MIN_TRANSFERS and (not step.needs_image or m["image_bytes"] >= MIN_IMAGE)
+
+
+class Run:
+    def __init__(self, system, home: Path, desktop: Path, off_seconds: float = OFF_SECONDS):
+        self.system, self.home, self.desktop, self.off_seconds = system, home, desktop, off_seconds
+        self.lock = threading.RLock()
+        self.folder: Path | None = None
+        self.data = self._blank()
+        self.busy: str | None = None     # cycle, prepare, record, read, pack
+        self.phase = ""                  # of the fresh start: off, wait, on
+        self.until = 0.0
+        self.error = ""
+        self.process = None
+        self.log: Path | None = None
+        self.progress = 0.0
+        self.cancel = threading.Event()
+        self.found: list[Path] = []      # pictures offered for the archive
+
+    @staticmethod
+    def _blank() -> dict:
+        return {"tester": VERSION, "started": time.time(), "scanner": None, "program": None, "chosen": None, "label": "",
+                "results": {}, "archive": None}
+
+    # ---- the state ----
+
+    def steps(self) -> list[plan.Step]:
+        return plan.steps(self.model(), self._program(), self.data.get("chosen"), self.system.by_hand)
+
+    def model(self) -> plan.Model:
+        scanner = self.data["scanner"]
+        return plan.model(scanner["product"], scanner["version"]) if scanner else plan.Model("", None)
+
+    def _program(self) -> str:
+        return self.data["program"]["kind"] if self.data["program"] else "the scanning program"
+
+    def step(self, name: str, kind: str | None = None) -> plan.Step:
+        found = next((s for s in self.steps() if s.id == name and kind in (None, s.kind)), None)
+        if not found:
+            raise Problem("There is no such step.")
+        return found
+
+    def save(self) -> None:
+        if self.folder:
+            part = self.folder / "state.json.part"
+            part.write_text(json.dumps(self.data, indent=1))
+            part.replace(self.folder / "state.json")
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            recorded = 0
+            if self.busy == "record" and self.log:
+                recorded = self.system.recorded(self.log)
+            model, picked = self.model(), {s.id for s in self.steps()}
+            return {"label": self.data.get("label", ""), "names": list(model.names), "known": model.known,
+                    "checks": [{"id": c.id, "title": c.title, "why": c.why, "usual": c.usual, "on": c.id in picked}
+                               for c in plan.checks(model, self._program(), self.system.by_hand)],
+                    "system": self.system.name, "ready": self.system.recorder_ready(),
+                    "tester": VERSION, "scanner": self.data["scanner"], "program": self.data["program"],
+                    "results": self.data["results"], "archive": self.data["archive"], "busy": self.busy, "phase": self.phase,
+                    "left": max(0, round(self.until - time.time())) if self.phase == "wait" else 0, "error": self.error,
+                    "recorded": recorded, "progress": self.progress, "folder": str(self.folder or ""),
+                    "steps": [s._asdict() for s in self.steps()],
+                    "pictures": [{"id": i, "name": p.name, "bytes": p.stat().st_size if p.exists() else 0}
+                                 for i, p in enumerate(self.found)]}
+
+    def look(self) -> dict:
+        """What is on USB and installed now."""
+        devices = self.system.devices()
+        for d in devices:
+            m = plan.model(d["product"], d["version"])
+            d.update(name=m.name, known=m.known, wanted=m.wanted, paper=d["product"] in plan.PAPER)
+        return {"devices": devices, "programs": self.system.programs(), "models": plan.catalogue()}
+
+    def _idle(self) -> None:
+        if self.busy:
+            raise Problem("Something is still going on. Wait until it has finished.")
+
+    # ---- the steps ----
+
+    def choose_scanner(self, product: int) -> None:
+        with self.lock:
+            self._idle()
+            device = next((d for d in self.system.devices() if d["product"] == product), None)
+            if not device:
+                raise Problem("The scanner is no longer connected. Check its cable and its power.")
+            if product in plan.PAPER:
+                raise Problem("This is one of Plustek's paper scanners. The test is for film scanners.")
+            device["name"] = plan.model(product, device["version"]).name
+            unfinished = [p for p in sorted(self.home.glob(f"test-{product:04x}-*/state.json"))]
+            self.folder = None
+            for path in reversed(unfinished):   # go on with a test that was not packed
+                try:
+                    data = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    continue
+                if not data.get("archive"):
+                    self.folder, self.data = path.parent, data
+                    break
+            if not self.folder:
+                self.folder = self.home / f"test-{product:04x}-{time.strftime('%Y%m%d-%H%M%S')}"
+                self.folder.mkdir(parents=True, exist_ok=True)
+                self.data = self._blank()
+            self.system.clean(self.folder)
+            self.data["scanner"], self.error, self.found = device, "", []
+            self.data["results"]["scanner"] = {"status": "done"}
+            self.save()
+
+    def recorder(self) -> None:
+        """Opens the page the recorder comes from, or notes that it is there."""
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            self.step("recorder")
+            if not self.system.recorder_ready():
+                self.system.get_recorder()
+            else:
+                self.data["results"]["recorder"] = {"status": "done"}
+                self.save()
+
+    def choose_program(self, path: str) -> None:
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            program = next((p for p in self.system.programs() if p["path"] == path), None)
+            if not program:
+                raise Problem("This program is not there any more.")
+            if self.data["program"] and self.data["program"]["kind"] != program["kind"]:   # it offers other checks
+                self.data["chosen"] = None
+                self.data["results"].pop("checks", None)
+            self.data["program"], self.error = program, ""
+            self.data["results"]["program"] = {"status": "done"}
+            self.save()
+
+    def choose_checks(self, ids: list, label: str) -> None:
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            if not self.data["program"]:
+                raise Problem("Choose the scanning program first.")
+            chosen = [c.id for c in plan.checks(self.model(), self._program(), self.system.by_hand) if c.id in ids]
+            if not chosen:
+                raise Problem("Tick at least one check.")
+            self.data["chosen"], self.data["label"], self.error = chosen, str(label).strip()[:100], ""
+            self.data["results"]["checks"] = {"status": "done"}
+            self.save()
+
+    def _has_scanner(self) -> None:
+        if not self.data["scanner"]:
+            raise Problem("Find the scanner first.")
+
+    def skip(self, name: str) -> None:
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            if self.step(name).kind not in ("cycle", "record"):
+                raise Problem("This step cannot be skipped.")
+            old = self.data["results"].get(name, {})
+            self.data["results"][name] = {**old, "status": "skipped"}
+            self.save()
+
+    def answer(self, name: str, odd: bool, note: str) -> None:
+        with self.lock:
+            self._idle()
+            self.step(name, "record")
+            result = self.data["results"].get(name)
+            if not result or "measured" not in result:
+                raise Problem("Record this step first.")
+            result.update(odd=bool(odd), note=str(note)[:2000], status="done")
+            self.save()
+
+    def _work(self, busy: str, job) -> None:
+        """Runs a job on a thread; a failure ends up in `error`."""
+        self.busy, self.error = busy, ""
+        self.cancel.clear()
+
+        def work():
+            problem = ""
+            try:
+                job()
+            except Problem as e:
+                problem = str(e)
+            except Exception as e:
+                problem = f"{type(e).__name__}: {e}"
+            with self.lock:
+                self.busy, self.phase, self.process, self.error = None, "", None, problem
+        threading.Thread(target=work, daemon=True).start()
+
+    def _there(self) -> bool:
+        return any(d["product"] == self.data["scanner"]["product"] for d in self.system.devices())
+
+    def cycle(self) -> None:
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            self.phase = "off"
+            self._work("cycle", self._cycle)
+
+    def _cycle(self) -> None:
+        while self._there():
+            if self.cancel.wait(0.5):
+                return
+        self.until, self.phase = time.time() + self.off_seconds, "wait"
+        while time.time() < self.until:
+            if self.cancel.wait(0.2):
+                return
+            if self._there():
+                raise Problem("The scanner was switched on too early. Start this step again and wait for the countdown.")
+        self.phase = "on"
+        while not self._there():
+            if self.cancel.wait(0.5):
+                return
+        with self.lock:
+            self.data["results"]["cycle"] = {"status": "done"}
+            self.save()
+
+    def record(self, name: str) -> None:
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            step = self.step(name, "record")
+            if not self.data["program"]:
+                raise Problem("Choose the scanning program first.")
+            open_now = self.system.running()
+            if open_now:
+                raise Problem(f"{' and '.join(open_now)} is open. {"Close it" if self.system.by_hand else "Quit it with Cmd+Q"}, then start the recording.")
+            if not self._there():
+                raise Problem("The scanner is not connected. Check its cable and its power.")
+            if shutil.disk_usage(self.folder).free < FREE_GB * 1e9:
+                raise Problem(f"Recording needs {FREE_GB} GB of free disk space. Free some and try again.")
+            self._work("prepare", lambda: self._record(step))
+
+    def _record(self, step: plan.Step) -> None:
+        binary = self.system.prepare(self.data["program"], self.home / "programs")
+        if self.cancel.is_set():
+            return
+        log = self.folder / f"usb-{time.strftime('%Y%m%d-%H%M%S')}-{step.id}.log"
+        with self.lock:
+            self.log, self.process = log, self.system.launch(binary, log)
+            self.busy = "record"
+        while self.process.poll() is None:
+            if self.cancel.wait(0.3):
+                self.process.terminate()
+                while self.process.poll() is None:
+                    time.sleep(0.1)
+        with self.lock:
+            self.busy = "read"
+        self.system.finish(log, self.data["scanner"]["product"])
+        measured = measure(log)
+        with self.lock:
+            old = self.data["results"].get(step.id, {})
+            self.data["results"][step.id] = {"status": "check" if good(step, measured) else "empty", "measured": measured,
+                                             "files": [*old.get("files", []), log.name], "stopped": self.cancel.is_set() and not self.system.by_hand}
+            self.save()
+
+    def stop(self) -> None:
+        """Ends the wait for the power switch, or the program that is being recorded. Nothing else can be stopped."""
+        if self.busy in ("cycle", "prepare", "record"):
+            self.cancel.set()
+
+    # ---- the archive ----
+
+    def look_for_pictures(self) -> None:
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            self.found = self.system.pictures(self.data["started"])
+
+    def report(self) -> str:
+        scanner, program = self.data["scanner"], self.data["program"] or {}
+        lines = [f"# Scanner test: {scanner['name']}", "", f"- Written on it: {' '.join(self.data.get('label', '').split()) or 'not said'}",
+                 f"- USB: 07b3:{scanner['product']:04x}, version {scanner['version']:04x}, {scanner.get('usb_name') or 'no name'}",
+                 f"- Program: {program.get('name', 'none')} {program.get('version', '')}".rstrip(), f"- Tester: {VERSION}"]
+        lines += [f"- {k}: {v}" for k, v in self.system.facts().items()]
+        lines += ["", "| Step | Result | Commands | Image data | Button signals | USB errors | Odd |", "|---|---|---|---|---|---|---|"]
+        notes = []
+        picked = {s.id for s in self.steps()}
+        every = [s for s in self.steps() if s.kind == "cycle"] + [
+            c for c in plan.checks(self.model(), self._program(), self.system.by_hand) if c.id in picked or c.id in self.data["results"]]
+        for step in every:
+            r = self.data["results"].get(step.id, {})
+            m = r.get("measured")
+            cells = [m["commands"], f"{m['image_bytes'] / 1e6:.0f} MB", m["signals"], m["errors"]] if m else [""] * 4
+            odd = "" if "odd" not in r else "yes" if r["odd"] else "no"
+            lines.append("| " + " | ".join(map(str, [step.title, r.get("status", "not done"), *cells, odd])) + " |")
+            if r.get("note"):
+                notes.append(f"- {step.title}: " + " ".join(r["note"].split()))
+        return "\n".join(lines + (["", "## Notes", "", *notes] if notes else [])) + "\n"
+
+    def pack(self, pictures: list[int]) -> None:
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            if not any("measured" in r for r in self.data["results"].values()):
+                raise Problem("Nothing has been recorded yet.")
+            chosen = [self.found[i] for i in pictures if isinstance(i, int) and 0 <= i < len(self.found)]
+            self.progress = 0.0
+            self._work("pack", lambda: self._pack(chosen))
+
+    def _pack(self, pictures: list[Path]) -> None:
+        """Only the test's own files and the chosen pictures; the person's home folder is taken out of the texts."""
+        name = f"scanner-test-{self.data['scanner']['product']:04x}-{time.strftime('%Y%m%d-%H%M%S')}"
+        files = [p for p in sorted(self.folder.iterdir()) if p.name.startswith("usb-") and p.is_file()]
+        total = sum(p.stat().st_size for p in files + pictures) or 1
+        if shutil.disk_usage(self.desktop).free < total + 1e9:
+            raise Problem("There is not enough free disk space for the file. Free some and try again.")
+        target, part = self.desktop / f"{name}.zip", self.desktop / f"{name}.zip.part"
+        done = 0
+        try:
+            with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+                z.writestr(f"{name}/report.md", self._private(self.report()))
+                z.writestr(f"{name}/state.json", self._private(json.dumps(self.data, indent=1)))
+                taken = set()
+                for path in files + pictures:
+                    inside = path.name
+                    if path in pictures:
+                        n = 2
+                        while inside in taken:
+                            inside, n = f"{path.stem}-{n}{path.suffix}", n + 1
+                        taken.add(inside)
+                        inside = f"pictures/{inside}"
+                    if path.name.endswith(".program.txt"):
+                        z.writestr(f"{name}/{inside}", self._private(path.read_text(errors="replace")))
+                        done += path.stat().st_size
+                        continue
+                    with path.open("rb") as source, z.open(f"{name}/{inside}", "w", force_zip64=True) as sink:
+                        while block := source.read(1 << 20):
+                            sink.write(block)
+                            done += len(block)
+                            self.progress = done / total
+            part.replace(target)
+        finally:
+            part.unlink(missing_ok=True)
+        with self.lock:
+            self.data["archive"] = {"path": str(target), "name": target.name, "bytes": target.stat().st_size}
+            self.data["results"]["pack"] = {"status": "done"}
+            self.save()
+
+    @staticmethod
+    def _private(text: str) -> str:
+        home = Path.home()
+        return re.sub(rf"\b{re.escape(home.name)}\b", "user", text.replace(str(home), "~").replace(str(home).replace("\\", "\\\\"), "~"))
+
+    def reveal(self) -> None:
+        if self.data["archive"]:
+            self.system.reveal(Path(self.data["archive"]["path"]))
+
+    def tell(self) -> None:
+        """Opens a new issue on GitHub in the person's browser, with the scanner's name in its title and nothing else."""
+        from urllib.parse import quote
+        name = self.data.get("label") or (self.data["scanner"] or {}).get("name") or "a Plustek scanner"
+        self.system.browse("https://github.com/sasha-nordiclab/optiscan135/issues/new?title=" + quote(f"Scanner test: {name}"))
