@@ -13,7 +13,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from tools.tester import pcap, plan, server, windows
+from tools.tester import entry, pcap, plan, server, windows
 from tools.tester.mac import Pretend, Problem, devices_of
 from tools.tester.run import Run, measure
 
@@ -299,6 +299,30 @@ class TestStart(TesterCase):
     def test_the_server_does_not_look_up_the_name_of_the_computer(self):
         with mock.patch("socket.getfqdn", side_effect=AssertionError("a name lookup")):
             server.make(self.fresh()).server_close()
+
+
+class TestWindow(unittest.TestCase):
+    def test_takes_the_mark_off_libraries_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.dll", "b.txt"):
+                Path(d, name).write_text("x")
+                Path(d, f"{name}:Zone.Identifier").write_text("mark")
+            entry.unblock(Path(d))
+            entry.unblock(Path(d))   # nothing marked any more
+            self.assertEqual(Path(d, "a.dll").read_text(), "x")
+            self.assertFalse(Path(d, "a.dll:Zone.Identifier").exists())
+            self.assertTrue(Path(d, "b.txt:Zone.Identifier").exists())
+
+    def test_browser_waits_for_a_recording(self):
+        run, box = mock.Mock(busy="record"), mock.Mock()
+        def press(*args):
+            if box.call_count == 2:
+                run.busy = None
+        box.side_effect = press
+        with mock.patch("ctypes.windll", mock.Mock(user32=mock.Mock(MessageBoxW=box)), create=True):
+            entry.in_browser(run, "http://127.0.0.1:1/")
+        run.system.browse.assert_called_once_with("http://127.0.0.1:1/")
+        self.assertEqual(box.call_count, 2)
 
 
 class TestServer(TesterCase):
