@@ -105,6 +105,9 @@ def executable(folder: Path) -> Path:
 
 def smoke(folder: Path) -> None:
     env = {**os.environ, "OPTISCAN_SMOKE": "1", "OPTISCAN_SCANS": str(BUILD / "smoke-scans")}
+    if WINDOWS:  # marked as Windows marks a downloaded archive: the program has to cope with it and load .NET
+        for path in list(folder.rglob("*.dll")):
+            Path(f"{path}:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n")
     done = subprocess.run([str(executable(folder))], env=env, capture_output=True, text=True, timeout=120)
     print(done.stdout + done.stderr, flush=True)
     if done.returncode != 0 or "SMOKE ok" not in done.stdout:

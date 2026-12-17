@@ -58,6 +58,30 @@ def _start(target: str) -> None:
         subprocess.run(["open" if MAC else "xdg-open", target], check=False)
 
 
+def unblock(folder: Path) -> None:
+    """Windows marks every file of a downloaded archive as coming from the internet, and .NET refuses to load a marked
+    library, so that no window could open. Takes the mark off the application's own libraries."""
+    for path in folder.rglob("*.dll"):
+        try:
+            os.remove(f"{path}:Zone.Identifier")
+        except OSError:  # not marked, or the folder cannot be changed
+            pass
+
+
+def in_browser(url: str, busy) -> None:
+    """For a Windows where the window cannot open: the page in the person's browser, and a small message that closes the
+    application, but not while busy() says that the scanner is at work."""
+    import ctypes
+
+    _start(url)
+    text = f"{NAME} is open in your browser.\n\nKeep this message open while you work. Press OK when you have finished: it closes {NAME}."
+    while True:
+        ctypes.windll.user32.MessageBoxW(None, text, NAME, 0x40)
+        if not busy():
+            return
+        text = "The scanner is still working. Wait until it has finished, or stop it in your browser, then press OK."
+
+
 def show_folder(path: Path) -> None:
     """Open a folder in the file manager."""
     _start(str(path))

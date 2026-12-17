@@ -297,12 +297,16 @@ def smoke(url: str) -> int:
     page = urllib.request.urlopen(url).read()
     scans = json.loads(urllib.request.urlopen(url + "api/scans").read())
     ok = b"OptiScan" in page
+    if desktop.WINDOWS:
+        import webview.platforms.winforms  # noqa: F401  (loads .NET, which fails when its libraries are blocked)
     print(f"SMOKE {'ok' if ok else 'failed'}: page {len(page)} bytes, {len(scans)} scans, log {support.LOGS}", flush=True)
     return 0 if ok else 1
 
 
 def main() -> int:
     support.start_log()  # the log file of desktop.logs_dir(): the app has no terminal, and a report is made of it
+    if desktop.WINDOWS and getattr(sys, "frozen", False):
+        desktop.unblock(BUNDLE)
     httpd, url = serve()
     if os.environ.get("OPTISCAN_SMOKE"):
         code = smoke(url)
@@ -319,7 +323,13 @@ def main() -> int:
     if os.environ.get("OPTISCAN_SELFTEST"):
         webview.start(selftest, window, private_mode=False, storage_path=str(storage))
     else:
-        webview.start(no_toolbar_items, private_mode=False, storage_path=str(storage))
+        try:
+            webview.start(no_toolbar_items, private_mode=False, storage_path=str(storage))
+        except Exception:
+            if not desktop.WINDOWS or window.events.shown.is_set():
+                raise
+            desktop.CHOOSER = None  # there is no window to show its dialog
+            desktop.in_browser(url, lambda: server.Handler.station.snapshot()["busy"] is not None)
     try:
         server.Handler.station.release()  # a job stopped, the holder home, then out all the way (Station.release)
     except Exception:

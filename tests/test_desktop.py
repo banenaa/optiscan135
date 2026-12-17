@@ -1,5 +1,6 @@
 """app/desktop.py: what the editor asks of the system, never a real dialog or file manager in the tests."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -64,6 +65,27 @@ class PlacesTests(unittest.TestCase):
                 mock.patch.dict(desktop.os.environ, {"LOCALAPPDATA": "/L", "APPDATA": "/R"}):
             self.assertEqual(desktop.logs_dir(), Path("/L/OptiScan 135/Logs"))
             self.assertEqual(desktop.settings_dir(), Path("/R/OptiScan 135"))
+
+
+class BlockedLibraryTests(unittest.TestCase):
+    def test_takes_the_mark_off_libraries_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.dll", "b.txt"):
+                Path(d, name).write_text("x")
+                Path(d, f"{name}:Zone.Identifier").write_text("mark")
+            desktop.unblock(Path(d))
+            desktop.unblock(Path(d))  # nothing marked any more
+            self.assertEqual(Path(d, "a.dll").read_text(), "x")
+            self.assertFalse(Path(d, "a.dll:Zone.Identifier").exists())
+            self.assertTrue(Path(d, "b.txt:Zone.Identifier").exists())
+
+    def test_the_browser_stays_while_the_scanner_works(self):
+        box, busy = mock.Mock(), mock.Mock(side_effect=[True, False])
+        with mock.patch("ctypes.windll", mock.Mock(user32=mock.Mock(MessageBoxW=box)), create=True), \
+                mock.patch.object(desktop, "_start") as start:
+            desktop.in_browser("http://127.0.0.1:1/", busy)
+        start.assert_called_once_with("http://127.0.0.1:1/")
+        self.assertEqual(box.call_count, 2)
 
 
 if __name__ == "__main__":
