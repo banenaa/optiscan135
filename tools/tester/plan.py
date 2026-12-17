@@ -47,7 +47,7 @@ MODELS = {
     0x1825: Model("OpticFilm 8200i (new)", True, "GL128", SCANS, "pyopticfilm scans with it; SANE without infrared.",
                   names=("OpticFilm 8200i SE", "OpticFilm 8200i Ai")),
     0x182F: Model("OpticFilm 9000i Ai", True, "", PARTLY, "Plustek's settings file is almost the 8300i's; no recording.", wanted=True),
-    0x1B00: Model("OpticFilm 120 Pro", True, "", NOTHING, "Only its USB id is known. Use SilverFast or Plustek's own program: VueScan does not support it on a Mac.", medium=True, top=5300, wanted=True),
+    0x1B00: Model("OpticFilm 120 Pro", True, "", NOTHING, "Only its USB id is known. On a Mac use Plustek's own program: VueScan does not support it there.", medium=True, top=5300, wanted=True),
 }
 # One id, two machines: the version number of the USB device tells them apart (SANE, pyopticfilm).
 VERSIONS = {(0x0C3A, 0x0400): ("v1", "GL843"), (0x0C3A, 0x0605): ("v2", "GL845"),
@@ -75,6 +75,9 @@ def catalogue() -> list[dict]:
 
 # Names an application starts with -> what it is called in the steps.
 PROGRAMS = {"QuickScan Plus": "QuickScan Plus", "SilverFast": "SilverFast", "VueScan": "VueScan"}
+# Known, so that it is noticed when it is open, but never offered, copied or recorded: after a recording of its copy on a Mac an
+# owner's installed SilverFast 9 showed a licence error (2026-12-17; the author's decision: hands off it on every system).
+NOT_OFFERED = {"SilverFast"}
 
 
 def program_kind(app_name: str) -> str | None:
@@ -105,7 +108,7 @@ def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
     dust_off = ("Open Preference and untick Remove Scratch/ Dust, if it is there." if quick
                 else "Switch off infrared, dust removal (iSRD, Infrared clean) and multi-exposure.")
     dust_on = ("Open Preference and tick Remove Scratch/ Dust." if quick
-               else "Switch on the infrared dust removal (iSRD in SilverFast, Infrared clean in VueScan).")
+               else "Switch on the infrared dust removal (Infrared clean in VueScan).")
     same = "Leave everything else as in the scan at 3600 dpi."
     near = " If 3600 is not offered, take the nearest and write it in the note." if m.medium else ""
     out = [
@@ -144,7 +147,7 @@ def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
                         (opens, dust_off, "Choose positive, 1200 dpi. A negative in the holder is fine.", "Scan one frame.", quit_it), True, usual=False))
     if not quick:
         out.append(Step("exposure", "Scan with multi-exposure", "record", "The second, longer exposure shows how far the sensor and lamp can go.",
-                        (opens, dust_off, "Switch on multi-exposure (Multi-Exposure in SilverFast, Multi exposure in VueScan).", "Scan one frame at 1200 dpi.", quit_it,
+                        (opens, dust_off, "Switch on multi-exposure (Multi exposure in VueScan).", "Scan one frame at 1200 dpi.", quit_it,
                          "Switch multi-exposure off again the next time you open the program."), True, usual=m.level in (NOTHING, PARTLY)))
     out.append(Step("ladder", "Scan at other resolutions", "record", "Each resolution has its own motor speed and sensor timing.",
                     (opens, dust_off, "Scan the same frame at 600, 1800 and 2400 dpi, one after another. Leave out what is not offered.", quit_it,
