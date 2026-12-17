@@ -1,0 +1,26 @@
+# The scanner tester (tools/tester) for Windows: its tests, the program, and a start of it without a window. The result is kept
+# as an artifact of the run; a release of the tester is made by hand. The Mac one is built with tools/tester/build.sh.
+name: tester
+on:
+  push:
+    branches: [scanner-tester]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pyinstaller pywebview pythonnet
+      - run: python -m unittest discover -s tests -p test_tester.py
+      - run: python tools/tester/build_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tester-windows
+          path: local/testerbuild/*.zip
+          if-no-files-found: error

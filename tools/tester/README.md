@@ -1,9 +1,9 @@
 # Scanner tester
 
-A Mac application for owners of any Plustek OpticFilm scanner who want to help OptiScan support it. It needs no
+An application for Mac and Windows, for owners of any Plustek OpticFilm scanner who want to help OptiScan support it. It needs no
 terminal: a checklist on the left, one step at a time on the right, one file on the Desktop at the end.
 
-Download for a Mac with Apple silicon: [releases](https://github.com/sasha-nordiclab/optiscan135/releases), "Scanner Tester".
+Download for a Mac with Apple silicon or a Windows PC: [releases](https://github.com/sasha-nordiclab/optiscan135/releases), "Scanner Tester".
 
 ## What it does
 
@@ -31,6 +31,17 @@ the test that was not packed.
 shows every page at http://127.0.0.1:8150/ with a made-up scanner of that USB id. `zsh tools/tester/build.sh` makes the
 application and its zip in `local/testerbuild`, for the kind of Mac it runs on.
 
+## On Windows
+
+There the scanning program is not copied: USBPcap, a driver the person installs once, records the USB traffic, and the person
+opens the program and presses Finish the recording. USBPcap needs an administrator, so `windows.py` starts the tester once more for each recording
+and Windows asks. It records the controller the scanner hangs on with every device on it, a keyboard too; `pcap.py` keeps only
+the device whose descriptor is the scanner's, writes it in the format of `tools/usbtrace`, and the raw file is deleted at once.
+The scanner's own driver stays as it is. `--pretend 1b00 --windows` shows these pages; `build_windows.py` and
+`.github/workflows/tester.yml` build the program on GitHub.
+
+## On a Mac
+
 The application is not signed with an Apple developer certificate, so macOS refuses the first start: System Settings >
 Privacy & Security > Open Anyway.
 
@@ -56,10 +67,10 @@ paper scanner; such a device is tested as unknown.
 ## Files
 
 `plan.py` models, programs and the texts of the steps; `run.py` the state of a test, the check of a recording, the archive;
-`mac.py` USB list, program copy and start; `server.py` requests; `static/` the page; `entry.py` the window.
+`mac.py` USB list, program copy and start; `windows.py` and `pcap.py` the same for Windows; `server.py` requests; `static/` the page; `entry.py` the window.
 Tests: `tests/test_tester.py`.
 
 ## Not tried
 
 With a real scanner and a real scanning program. SilverFast and VueScan may refuse to run as a re-signed copy, or ask for
-their licence again. Windows and Linux are not supported: the recorder works on macOS only.
+their licence again. On Windows nothing was run with USBPcap yet. Linux is not supported.

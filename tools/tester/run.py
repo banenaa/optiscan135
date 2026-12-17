@@ -14,11 +14,12 @@ from pathlib import Path
 from . import plan
 from .mac import Problem
 
-VERSION = "0.3"
+VERSION = "0.4"
 FREE_GB = 10
 OFF_SECONDS = 30
 MIN_TRANSFERS, MIN_IMAGE = 100, 5_000_000   # less than this is not a scan
 GONE = {"e00002c0", "e00002ed"}             # no device, not responding: the scanner was switched off or unplugged
+GONE |= {"c0007000", "c0000e00", "c0010000"}   # the same from Windows, and a wait for a button that was given up
 _FIELD = re.compile(r"(\w+)=(\S+)")
 
 
@@ -47,7 +48,7 @@ def measure(log: Path) -> dict:
                 out["errors"] += 1
             elif parts[1] == "CTL":
                 out["commands"] += 1
-            elif parts[2] == "IN" and field.get("pipe") == "3":   # the interrupt pipe: buttons
+            elif parts[2] == "IN" and (field.get("kind") == "int" or field.get("pipe") == "3"):   # the interrupt pipe: buttons
                 out["signals"] += 1
             elif parts[2] == "IN":
                 out["image_bytes"] += size
@@ -82,7 +83,7 @@ class Run:
     # ---- the state ----
 
     def steps(self) -> list[plan.Step]:
-        return plan.steps(self.model(), self._program(), self.data.get("chosen"))
+        return plan.steps(self.model(), self._program(), self.data.get("chosen"), self.system.by_hand)
 
     def model(self) -> plan.Model:
         scanner = self.data["scanner"]
@@ -107,12 +108,12 @@ class Run:
         with self.lock:
             recorded = 0
             if self.busy == "record" and self.log:
-                for path in (self.log, Path(f"{self.log}.bulk")):
-                    recorded += path.stat().st_size if path.exists() else 0
+                recorded = self.system.recorded(self.log)
             model, picked = self.model(), {s.id for s in self.steps()}
             return {"label": self.data.get("label", ""), "names": list(model.names), "known": model.known,
                     "checks": [{"id": c.id, "title": c.title, "why": c.why, "usual": c.usual, "on": c.id in picked}
-                               for c in plan.checks(model, self._program())],
+                               for c in plan.checks(model, self._program(), self.system.by_hand)],
+                    "system": self.system.name, "ready": self.system.recorder_ready(),
                     "tester": VERSION, "scanner": self.data["scanner"], "program": self.data["program"],
                     "results": self.data["results"], "archive": self.data["archive"], "busy": self.busy, "phase": self.phase,
                     "left": max(0, round(self.until - time.time())) if self.phase == "wait" else 0, "error": self.error,
@@ -158,9 +159,22 @@ class Run:
                 self.folder = self.home / f"test-{product:04x}-{time.strftime('%Y%m%d-%H%M%S')}"
                 self.folder.mkdir(parents=True, exist_ok=True)
                 self.data = self._blank()
+            self.system.clean(self.folder)
             self.data["scanner"], self.error, self.found = device, "", []
             self.data["results"]["scanner"] = {"status": "done"}
             self.save()
+
+    def recorder(self) -> None:
+        """Opens the page the recorder comes from, or notes that it is there."""
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            self.step("recorder")
+            if not self.system.recorder_ready():
+                self.system.get_recorder()
+            else:
+                self.data["results"]["recorder"] = {"status": "done"}
+                self.save()
 
     def choose_program(self, path: str) -> None:
         with self.lock:
@@ -182,7 +196,7 @@ class Run:
             self._has_scanner()
             if not self.data["program"]:
                 raise Problem("Choose the scanning program first.")
-            chosen = [c.id for c in plan.checks(self.model(), self._program()) if c.id in ids]
+            chosen = [c.id for c in plan.checks(self.model(), self._program(), self.system.by_hand) if c.id in ids]
             if not chosen:
                 raise Problem("Tick at least one check.")
             self.data["chosen"], self.data["label"], self.error = chosen, str(label).strip()[:100], ""
@@ -267,7 +281,7 @@ class Run:
                 raise Problem("Choose the scanning program first.")
             open_now = self.system.running()
             if open_now:
-                raise Problem(f"{' and '.join(open_now)} is open. Quit it with Cmd+Q, then start the recording.")
+                raise Problem(f"{' and '.join(open_now)} is open. {"Close it" if self.system.by_hand else "Quit it with Cmd+Q"}, then start the recording.")
             if not self._there():
                 raise Problem("The scanner is not connected. Check its cable and its power.")
             if shutil.disk_usage(self.folder).free < FREE_GB * 1e9:
@@ -289,11 +303,12 @@ class Run:
                     time.sleep(0.1)
         with self.lock:
             self.busy = "read"
+        self.system.finish(log, self.data["scanner"]["product"])
         measured = measure(log)
         with self.lock:
             old = self.data["results"].get(step.id, {})
             self.data["results"][step.id] = {"status": "check" if good(step, measured) else "empty", "measured": measured,
-                                             "files": [*old.get("files", []), log.name], "stopped": self.cancel.is_set()}
+                                             "files": [*old.get("files", []), log.name], "stopped": self.cancel.is_set() and not self.system.by_hand}
             self.save()
 
     def stop(self) -> None:
@@ -319,7 +334,7 @@ class Run:
         notes = []
         picked = {s.id for s in self.steps()}
         every = [s for s in self.steps() if s.kind == "cycle"] + [
-            c for c in plan.checks(self.model(), self._program()) if c.id in picked or c.id in self.data["results"]]
+            c for c in plan.checks(self.model(), self._program(), self.system.by_hand) if c.id in picked or c.id in self.data["results"]]
         for step in every:
             r = self.data["results"].get(step.id, {})
             m = r.get("measured")
@@ -382,7 +397,7 @@ class Run:
     @staticmethod
     def _private(text: str) -> str:
         home = Path.home()
-        return re.sub(rf"\b{re.escape(home.name)}\b", "user", text.replace(str(home), "~"))
+        return re.sub(rf"\b{re.escape(home.name)}\b", "user", text.replace(str(home), "~").replace(str(home).replace("\\", "\\\\"), "~"))
 
     def reveal(self) -> None:
         if self.data["archive"]:

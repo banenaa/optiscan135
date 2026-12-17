@@ -1,6 +1,8 @@
 """The scanner tester (tools/tester) on its made-up scanner: the steps, the recordings, the archive, the server."""
 
 import json
+import struct
+import sys
 import tempfile
 import threading
 import time
@@ -11,7 +13,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from tools.tester import plan, server
+from tools.tester import pcap, plan, server, windows
 from tools.tester.mac import Pretend, Problem, devices_of
 from tools.tester.run import Run, measure
 
@@ -177,6 +179,117 @@ class TestRun(TesterCase):
                        "t=0.6 BULK IN pipe=1 len=\n")
         m = measure(log)
         self.assertEqual((m["commands"], m["signals"], m["image_bytes"], m["errors"], m["disconnects"]), (1, 1, 512, 1, 1))
+
+
+def usb(irp, device, endpoint, transfer, data=b"", back=0, stage=None, status=0):
+    """A USBPcap packet in its pcap record."""
+    length = 27 + (stage is not None)
+    packet = pcap.HEADER.pack(length, irp, status, 0, back, 1, device, endpoint, transfer, len(data))
+    packet += (bytes([stage]) if stage is not None else b"") + data
+    return struct.pack("<IIII", 100, irp, len(packet), len(packet)) + packet
+
+
+def descriptor(irp, device, vendor, product):
+    body = bytes([18, 1]) + bytes(6) + struct.pack("<HH", vendor, product) + bytes(6)
+    return usb(irp, device, 0x80, 2, b"\x80\x06\x00\x01\x00\x00\x12\x00", stage=0) + usb(irp, device, 0x80, 2, body, back=1, stage=3)
+
+
+class TestPcap(unittest.TestCase):
+    def convert(self, *records):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, log = Path(tmp, "x.pcap"), Path(tmp, "x.log")
+            source.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 1 << 24, 249) + b"".join(records))
+            count = pcap.convert([source], log, 0x07B3, 0x1B00)
+            return count, log.read_text(), Path(f"{log}.bulk").read_bytes(), measure(log)
+
+    WRITE = b"\x40\x04\x83\x00\x00\x00\x02\x00"
+
+    def test_only_the_scanner_is_kept(self):
+        count, log, bulk, m = self.convert(
+            descriptor(1, 5, 0x07B3, 0x1B00), descriptor(2, 6, 0x046D, 0xC31C),
+            usb(3, 6, 0x81, 1, back=0), usb(3, 6, 0x81, 1, b"KEYSTROK", back=1),
+            usb(4, 5, 0x00, 2, self.WRITE + b"\x01\x30", stage=0), usb(4, 5, 0x00, 2, back=1, stage=3),
+            usb(5, 5, 0x81, 3), usb(5, 5, 0x81, 3, b"IMAGE", back=1),
+            usb(6, 5, 0x02, 3, b"TABLE"), usb(6, 5, 0x02, 3, back=1),
+            usb(7, 5, 0x83, 1), usb(7, 5, 0x83, 1, b"\x04", back=1),
+            usb(8, 5, 0x83, 1), usb(8, 5, 0x83, 1, back=1, status=0xC0010000))
+        self.assertIn("CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0130", log)
+        self.assertEqual(bulk, b"IMAGETABLE\x04")
+        self.assertNotIn(b"KEYSTROK".hex(), log)
+        self.assertEqual((m["commands"], m["signals"], m["image_bytes"], m["errors"]), (2, 1, 5, 0))
+
+    def test_an_address_taken_over_by_a_keyboard_is_dropped(self):
+        _, log, bulk, _ = self.convert(descriptor(1, 5, 0x07B3, 0x1B00), descriptor(2, 5, 0x046D, 0xC31C),
+                                       usb(3, 5, 0x81, 1), usb(3, 5, 0x81, 1, b"K", back=1))
+        self.assertEqual((log.count("\n"), bulk), (2, b""))
+
+    def test_without_a_descriptor_nothing_but_a_scanner_command_opens_an_address(self):
+        _, log, bulk, _ = self.convert(
+            usb(1, 5, 0x81, 3), usb(1, 5, 0x81, 3, b"BEFORE", back=1),
+            usb(2, 5, 0x00, 2, self.WRITE + b"\x01\x30", stage=0), usb(2, 5, 0x00, 2, back=1, stage=3),
+            usb(3, 5, 0x81, 3), usb(3, 5, 0x81, 3, b"AFTER", back=1))
+        self.assertEqual(bulk, b"AFTER")
+
+    def test_the_serial_number_is_left_out_and_a_cut_end_is_no_error(self):
+        text = b"\x80\x06\x03\x03\x09\x04\xff\x00"
+        _, log, _, _ = self.convert(descriptor(1, 5, 0x07B3, 0x1B00), usb(2, 5, 0x80, 2, text, stage=0),
+                                    usb(2, 5, 0x80, 2, b"S3CRET", back=1, stage=3), b"\x00" * 9)
+        self.assertNotIn(b"S3CRET".hex(), log)
+
+    def test_another_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "x.pcap").write_bytes(b"\x0a\x0d\x0d\x0a" + bytes(40))
+            with self.assertRaises(pcap.NotARecording):
+                pcap.convert([Path(tmp, "x.pcap")], Path(tmp, "x.log"), 1, 2)
+
+
+class TestWindows(TesterCase):
+    def test_devices_and_hub(self):
+        ids = ["USB\\VID_07B3&PID_1B00\\5&1", "USB\\VID_046D&PID_C31C\\6&2", "USB\\ROOT_HUB30\\4&1&0&0"]
+        self.assertEqual([d["product"] for d in windows.devices_of(ids, lambda i: (0x100, "Film Scanner"))], [0x1B00])
+        self.assertTrue(windows.same_hub(r"\??\USB#ROOT_HUB30#4&1&0&0#{f18a0e88}", ids[2]))
+        self.assertFalse(windows.same_hub(r"\??\USB#ROOT_HUB30#4&9&0&0#{f18a0e88}", ids[2]))
+        self.assertFalse(windows.same_hub("anything", ""))
+
+    def test_the_raw_recording_is_deleted_also_when_it_cannot_be_read(self):
+        log = self.home / "usb-x.log"
+        for content, message in ((b"\x0a\x0d\x0d\x0a" + bytes(40), "cannot be read"),
+                                 (struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 1 << 24, 249), "nothing of the scanner")):
+            raw = windows.Windows.raw(log)
+            raw.mkdir()
+            (raw / "USBPcap1.pcap").write_bytes(content)
+            with self.assertRaisesRegex(Problem, message):
+                windows.Windows().finish(log, 0x1B00)
+            self.assertFalse(raw.exists())
+
+    def test_by_hand(self):
+        self.system = Pretend(0x1B00, seconds=0.2, windows=True)
+        run = self.run_ = self.fresh()
+        run.choose_scanner(0x1B00)
+        run.choose_program("/Pretend/SilverFast.app")
+        self.assertIn("recorder", [s.id for s in run.steps()])
+        run.recorder()   # the first time it opens the page
+        self.assertNotIn("recorder", run.data["results"])
+        run.recorder()
+        self.assertEqual(run.data["results"]["recorder"]["status"], "done")
+        self.assertIn("Finish the recording", " ".join(run.step("plain").todo))
+        self.assertNotIn("Cmd", str(run.snapshot()["steps"]))
+        run.record("plain")
+        time.sleep(0.8)
+        self.assertEqual(run.busy, "record")   # it goes on until the person ends it
+        run.stop()
+        self.wait(run)
+        self.assertEqual((run.data["results"]["plain"]["status"], run.data["results"]["plain"]["stopped"]), ("check", False))
+
+    @unittest.skipUnless(sys.platform == "win32", "asks Windows itself")
+    def test_on_windows(self):
+        here = windows.Windows()
+        self.assertEqual(here.devices(), [])
+        self.assertEqual(len(here.programs()), 3)
+        self.assertEqual(here.running(), [])
+        self.assertTrue(windows.desktop().is_dir())
+        self.assertTrue(windows._present_ids() is not None and isinstance(windows._hubs(), dict))
+        self.assertEqual(windows.record(self.home, 0), windows.NO_RECORDER)
 
 
 class TestServer(TesterCase):

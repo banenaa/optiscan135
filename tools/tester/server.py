@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -72,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/scanner": lambda: run.choose_scanner(int(body["product"])),
                 "/api/program": lambda: run.choose_program(str(body["path"])),
                 "/api/checks": lambda: run.choose_checks(list(body["checks"]), str(body.get("label", ""))),
-                "/api/cycle": run.cycle, "/api/stop": run.stop,
+                "/api/recorder": run.recorder, "/api/cycle": run.cycle, "/api/stop": run.stop,
                 "/api/skip": lambda: run.skip(body["step"]),
                 "/api/record": lambda: run.record(body["step"]),
                 "/api/answer": lambda: run.answer(body["step"], bool(body["odd"]), str(body.get("note", ""))),
@@ -95,18 +96,28 @@ def make(run: Run, port: int = 0, static: Path = STATIC) -> ThreadingHTTPServer:
     return ThreadingHTTPServer(("127.0.0.1", port), handler)
 
 
+def here(recorder: Path) -> Run:
+    """A test on this computer."""
+    home = Path.home() / "OptiScan Scanner Tester"
+    home.mkdir(exist_ok=True)
+    if sys.platform == "win32":
+        from . import windows
+        return Run(windows.Windows(), home, windows.desktop())
+    return Run(Mac(recorder), home, Path.home() / "Desktop")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", type=int, default=8150)
     ap.add_argument("--pretend", metavar="ID", type=lambda s: int(s, 16), help="a made-up scanner with this USB product id")
+    ap.add_argument("--windows", action="store_true", help="with --pretend: the pages as they are on Windows")
     args = ap.parse_args(argv)
     if args.pretend is not None:
         home = Path(tempfile.mkdtemp(prefix="scanner-tester-"))
-        run = Run(Pretend(args.pretend), home, home, off_seconds=5)
+        run = Run(Pretend(args.pretend, windows=args.windows), home, home, off_seconds=5)
     else:
-        home = Path.home() / "OptiScan Scanner Tester"
-        home.mkdir(exist_ok=True)
-        run = Run(Mac(RECORDER), home, Path.home() / "Desktop")
+        run = here(RECORDER)
+        home = run.home
     httpd = make(run, args.port)
     print(f"http://127.0.0.1:{httpd.server_address[1]}/  files in {home}", flush=True)
     try:

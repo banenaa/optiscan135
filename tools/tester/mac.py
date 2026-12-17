@@ -43,8 +43,30 @@ def _run(*command) -> subprocess.CompletedProcess:
 
 
 class Mac:
+    name = "mac"
+    by_hand = False   # the tester starts the scanning program itself, and a recording ends when the program quits
+
     def __init__(self, recorder: Path):
         self.recorder = recorder
+
+    def recorder_ready(self) -> bool:
+        return self.recorder.is_file()
+
+    def get_recorder(self) -> None:
+        pass
+
+    def recorded(self, log: Path) -> int:
+        """Bytes a running recording has so far."""
+        return sum(p.stat().st_size for p in (log, Path(f"{log}.bulk")) if p.exists())
+
+    def finish(self, log: Path, product: int) -> None:
+        """What is left to do with a recording that has ended."""
+
+    def clean(self, folder: Path) -> None:
+        """Removes what a tester closed in the middle has left."""
+
+    def folders(self) -> list[Path]:
+        return [Path.home() / name for name in ("Documents", "Pictures", "Desktop")]
 
     def devices(self) -> list[dict]:
         out = _run("/usr/sbin/ioreg", "-p", "IOUSB", "-l", "-w0", "-a").stdout
@@ -115,10 +137,10 @@ class Mac:
 
     def pictures(self, since: float) -> list[Path]:
         found = []
-        for name in ("Documents", "Pictures", "Desktop"):
-            for folder, below, files in os.walk(Path.home() / name):
+        for root in self.folders():
+            for folder, below, files in os.walk(root):
                 below[:] = [b for b in below if not b.startswith(".") and not b.endswith((".photoslibrary", ".app"))]
-                if len(Path(folder).relative_to(Path.home()).parts) > 4:
+                if len(Path(folder).relative_to(root).parts) > 3:
                     below[:] = []
                 for file in files:
                     path = Path(folder, file)
@@ -127,7 +149,7 @@ class Mac:
                             found.append(path)
                     except OSError:
                         continue
-        return sorted(found)
+        return sorted(set(found))
 
     def reveal(self, path: Path) -> None:
         _run("/usr/bin/open", "-R", path)
@@ -139,8 +161,8 @@ class Mac:
 class _PretendProgram:
     """A program that "scans" for a few seconds and quits."""
 
-    def __init__(self, log: Path, seconds: float):
-        self.log, self.seconds, self.code = log, seconds, None
+    def __init__(self, log: Path, seconds: float, until_stopped: bool = False):
+        self.log, self.seconds, self.until_stopped, self.code = log, seconds, until_stopped, None
         self.halt = threading.Event()
         threading.Thread(target=self._work, daemon=True).start()
 
@@ -153,6 +175,8 @@ class _PretendProgram:
                 f.flush()
                 if self.halt.wait(self.seconds / 200):
                     break
+        if self.until_stopped:
+            self.halt.wait()
         self.code = 0
 
     def poll(self):
@@ -165,7 +189,9 @@ class _PretendProgram:
 class Pretend(Mac):
     """A made-up scanner and program. Nobody switches it off, so its fresh start is cancelled or skipped."""
 
-    def __init__(self, product: int, seconds: float = 4.0):
+    def __init__(self, product: int, seconds: float = 4.0, windows: bool = False):
+        self.name, self.by_hand = ("windows", True) if windows else ("mac", False)
+        self.ready = not windows
         self.product, self.seconds, self.born = product, seconds, time.time()
         self.unplugged_until = 0.0
 
@@ -173,6 +199,12 @@ class Pretend(Mac):
         if time.time() < self.unplugged_until:
             return []
         return [{"product": self.product, "version": 0x0100, "usb_name": "Pretend scanner"}]
+
+    def recorder_ready(self):
+        return self.ready
+
+    def get_recorder(self):
+        self.ready = True
 
     def programs(self):
         kind = "QuickScan Plus" if plan.model(self.product).loader else "SilverFast"
@@ -185,7 +217,7 @@ class Pretend(Mac):
         return Path(program["path"])
 
     def launch(self, binary, log):
-        return _PretendProgram(log, self.seconds)
+        return _PretendProgram(log, self.seconds, self.by_hand)
 
     def facts(self):
         return {"macos": "pretend", "mac": "pretend", "processor": "pretend"}

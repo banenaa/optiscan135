@@ -78,7 +78,7 @@ PROGRAMS = {"QuickScan Plus": "QuickScan Plus", "SilverFast": "SilverFast", "Vue
 
 
 def program_kind(app_name: str) -> str | None:
-    return next((kind for start, kind in PROGRAMS.items() if app_name.startswith(start)), None)
+    return next((kind for start, kind in PROGRAMS.items() if app_name.lower().startswith(start.lower())), None)
 
 
 class Step(NamedTuple):
@@ -91,10 +91,14 @@ class Step(NamedTuple):
     usual: bool = True          # ticked in the choice of checks from the start
 
 
-def checks(m: Model, program: str) -> list[Step]:
-    """The recordings that make sense for a model with the chosen program, in the order they are made."""
+def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
+    """The recordings that make sense for a model with the chosen program, in the order they are made. `by_hand`: the
+    person opens and closes the program and ends the recording (Windows)."""
     quit_it = f"Quit {program} with Cmd+Q. Closing its window is not enough."
     opens = f"Press Start recording. {program} opens by itself; do not open it yourself."
+    if by_hand:
+        quit_it = f"Close {program}, come back here and press Finish the recording."
+        opens = f"Press Start recording and answer Yes when Windows asks. When this page says Recording, open {program}."
     insert = ("Put the holder with the film into the scanner the way you always do." if m.loader or m.medium
               else "Push the holder into the scanner so that a frame with a picture is in place.")
     quick = program == "QuickScan Plus"
@@ -156,15 +160,18 @@ def checks(m: Model, program: str) -> list[Step]:
     return out
 
 
-def steps(m: Model, program: str = "the scanning program", chosen: list | None = None) -> list[Step]:
+def steps(m: Model, program: str = "the scanning program", chosen: list | None = None, by_hand: bool = False) -> list[Step]:
     """The checklist for a model. `chosen` holds the ids of the checks to make; None stands for the usual ones."""
     return [
         Step("scanner", "Find the scanner", "scanner", "Reads the model from the USB bus. Nothing is sent to the scanner."),
         Step("program", "Choose the scanning program", "program", "The tester listens while a program that already works with your scanner drives it."),
+        *([Step("recorder", "Install the recorder", "recorder", "USBPcap is a free, open-source recorder for USB on Windows. The tester needs it to listen.",
+                ("Press Open the download page and get the installer, USBPcapSetup, from there.", "Run it and leave its settings as they are.",
+                 "Restart Windows, open the tester again and choose your scanner: it goes on from here."))] if by_hand else []),
         Step("checks", "Choose the checks", "checks", "The ticked ones are what we need most for your scanner. Any of them can be skipped later."),
         Step("cycle", "Start the scanner afresh", "cycle", "The first commands after power-on matter most, so the scanner has to start from cold.",
              ("Take the film holder out of the scanner.", "Switch the scanner off with its button or unplug its power.",
               "Wait until this page tells you to switch it on again.")),
-        *[s for s in checks(m, program) if (s.usual if chosen is None else s.id in chosen)],
+        *[s for s in checks(m, program, by_hand) if (s.usual if chosen is None else s.id in chosen)],
         Step("pack", "Make the file to send", "pack", "Puts the recordings and your answers into one file."),
     ]
