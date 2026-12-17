@@ -305,7 +305,7 @@ class TestWindows(TesterCase):
     def test_on_windows(self):
         here = windows.Windows()
         self.assertEqual(here.devices(), [])
-        self.assertEqual(len(here.programs()), 3)
+        self.assertEqual({p["kind"] for p in here.programs()}, {"QuickScan Plus", "VueScan"})
         self.assertEqual(here.running(), [])
         self.assertTrue(windows.desktop().is_dir())
         self.assertTrue(windows._present_ids() is not None and isinstance(windows._hubs(), dict))
