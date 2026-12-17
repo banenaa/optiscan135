@@ -3,7 +3,7 @@
 An application for Mac and Windows, for owners of any Plustek OpticFilm scanner who want to help OptiScan support it. It needs no
 terminal: a checklist on the left, one step at a time on the right, one file on the Desktop at the end.
 
-Download for a Mac with Apple silicon or a Windows PC: [releases](https://github.com/sasha-nordiclab/optiscan135/releases), "Scanner Tester".
+Download for a Mac (Apple silicon or Intel) or a Windows PC: [releases](https://github.com/sasha-nordiclab/optiscan135/releases), "Scanner Tester".
 
 ## What it does
 

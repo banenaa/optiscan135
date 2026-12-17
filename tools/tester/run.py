@@ -14,7 +14,7 @@ from pathlib import Path
 from . import plan
 from .mac import Problem
 
-VERSION = "0.4"
+VERSION = "0.4.1"
 FREE_GB = 10
 OFF_SECONDS = 30
 MIN_TRANSFERS, MIN_IMAGE = 100, 5_000_000   # less than this is not a scan
