@@ -9,7 +9,7 @@ Download for a Mac (Apple silicon or Intel) or a Windows PC: [releases](https://
 
 1. Finds the scanner on USB and names the model (`plan.py`, 18 film scanners; others are tested under their USB id, paper scanners
    are refused).
-2. Lets the person choose the scanning program they use: QuickScan Plus, SilverFast or VueScan.
+2. Lets the person choose the scanning program they use: QuickScan Plus or VueScan. SilverFast is not offered.
 3. Asks what is written on the scanner (the 8300i SE and Ai look the same over USB) and which checks to make. The ones
    needed for that model are ticked: the less is known of it, the more of them.
 4. Watches the scanner being switched off for 30 seconds and on again, then records the USB traffic (`tools/usbtrace`) while
@@ -20,7 +20,7 @@ Download for a Mac (Apple silicon or Intel) or a Windows PC: [releases](https://
 6. Packs the recordings, `report.md`, `state.json` and the saved pictures the person ticked into one zip.
 
 The tester itself never opens the scanner and sends it nothing: only the chosen program drives it. Nothing is sent over the
-internet. The installed program is not changed; a copy of it, signed ad hoc so that macOS lets the recorder in, is kept
+internet. The installed program is not changed on disk; a copy of it, which may share its settings and licence, signed ad hoc so that macOS lets the recorder in, is kept
 with the recordings in `~/OptiScan Scanner Tester`. A closed window loses nothing: choosing the same scanner goes on with
 the test that was not packed.
 
@@ -72,5 +72,6 @@ Tests: `tests/test_tester.py`.
 
 ## Not tried
 
-With a real scanner and a real scanning program. SilverFast and VueScan may refuse to run as a re-signed copy, or ask for
-their licence again. On Windows nothing was run with USBPcap yet. Linux is not supported.
+With a real scanner and a real scanning program. SilverFast 9 was tried by one owner on a Mac (8200i, 2026-12-17): the
+re-signed copy warned that its connection to LaserSoft was not secure, and the owner's SilverFast then showed a licence
+error. The cause is not proved, but SilverFast is no longer offered on any system. VueScan may refuse to run as a copy too, or ask for its licence again. On Windows nothing was run with USBPcap yet. Linux is not supported.

@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from tools.tester import entry, pcap, plan, server, windows
-from tools.tester.mac import Pretend, Problem, devices_of
+from tools.tester.mac import Mac, Pretend, Problem, devices_of
 from tools.tester.run import Run, measure
 
 
@@ -40,7 +40,7 @@ class TesterCase(unittest.TestCase):
 
     def begin(self):
         self.run_.choose_scanner(0x181F)
-        self.run_.choose_program("/Pretend/SilverFast.app")
+        self.run_.choose_program("/Pretend/VueScan.app")
         return self.run_
 
 
@@ -194,6 +194,23 @@ def descriptor(irp, device, vendor, product):
     return usb(irp, device, 0x80, 2, b"\x80\x06\x00\x01\x00\x00\x12\x00", stage=0) + usb(irp, device, 0x80, 2, body, back=1, stage=3)
 
 
+class TestMac(unittest.TestCase):
+    def test_silverfast_is_neither_offered_nor_copied(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("SilverFast 9", "VueScan"):
+                Path(d, "Applications", f"{name}.app").mkdir(parents=True)
+            mac = Mac(Path(d, "recorder"))
+            with mock.patch("tools.tester.mac.Path.home", return_value=Path(d)):
+                kinds = {p["kind"] for p in mac.programs()}
+            self.assertIn("VueScan", kinds)
+            self.assertNotIn("SilverFast", kinds)
+            with self.assertRaisesRegex(Problem, "cannot be used for the test"):   # a test begun with an older tester
+                mac.prepare({"path": f"{d}/Applications/SilverFast 9.app", "kind": "SilverFast", "version": "9"}, Path(d, "copies"))
+            self.assertFalse(Path(d, "copies").exists())
+            with self.assertRaisesRegex(Problem, "cannot be used for the test"):
+                windows.Windows().prepare({"path": "SilverFast", "kind": "SilverFast", "version": "9"}, Path(d, "copies"))
+
+
 class TestPcap(unittest.TestCase):
     def convert(self, *records):
         with tempfile.TemporaryDirectory() as tmp:
@@ -266,7 +283,7 @@ class TestWindows(TesterCase):
         self.system = Pretend(0x1B00, seconds=0.2, windows=True)
         run = self.run_ = self.fresh()
         run.choose_scanner(0x1B00)
-        run.choose_program("/Pretend/SilverFast.app")
+        run.choose_program("/Pretend/VueScan.app")
         self.assertIn("recorder", [s.id for s in run.steps()])
         run.recorder()   # the first time it opens the page
         self.assertNotIn("recorder", run.data["results"])
@@ -288,7 +305,7 @@ class TestWindows(TesterCase):
     def test_on_windows(self):
         here = windows.Windows()
         self.assertEqual(here.devices(), [])
-        self.assertEqual(len(here.programs()), 3)
+        self.assertEqual({p["kind"] for p in here.programs()}, {"QuickScan Plus", "VueScan"})
         self.assertEqual(here.running(), [])
         self.assertTrue(windows.desktop().is_dir())
         self.assertTrue(windows._present_ids() is not None and isinstance(windows._hubs(), dict))

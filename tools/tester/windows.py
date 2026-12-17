@@ -144,7 +144,7 @@ class Windows(Mac):
         self.browse(PAGE)
 
     def programs(self) -> list[dict]:
-        """All three can be chosen; those Windows lists as installed come first, with their version."""
+        """All that are offered can be chosen; those Windows lists as installed come first, with their version."""
         installed = {}
         import winreg
         for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
@@ -162,7 +162,7 @@ class Windows(Mac):
                                 continue
                 except OSError:
                     continue
-        kinds = sorted(dict.fromkeys(plan.PROGRAMS.values()), key=lambda k: k not in installed)
+        kinds = sorted((k for k in dict.fromkeys(plan.PROGRAMS.values()) if k not in plan.NOT_OFFERED), key=lambda k: k not in installed)
         return [{"path": k, "name": k, "kind": k, "version": installed.get(k, "")} for k in kinds]
 
     def running(self) -> list[str]:
@@ -171,6 +171,7 @@ class Windows(Mac):
         return sorted({kind for kind in map(plan.program_kind, names) if kind})
 
     def prepare(self, program, copies):
+        self.allowed(program)
         if not self.recorder_ready():
             raise Problem("USBPcap is not installed. Go back to the step Install the recorder.")
         return Path()

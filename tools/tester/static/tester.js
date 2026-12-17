@@ -102,10 +102,11 @@ function checksStep() {
 function programStep() {
   if (!seen) return [el("p", {}, "Looking for scanning programs…")];
   const again = button("Look again", look, !seen.programs.length);
-  if (!seen.programs.length) return [el("p", {}, "No QuickScan Plus, SilverFast or VueScan was found. Install the one you use with this scanner, check that it scans, and look again."), el("div", { class: "row" }, again)];
-  return [el("p", {}, windows() ? "Choose the one you normally scan with." : "Choose the one you normally scan with. The tester makes a copy of it for the recording and leaves the installed one as it is."),
+  const noSilverFast = el("p", { class: "dim" }, "SilverFast cannot be used for the test, because the test may upset its licence. Please do not open it during the test.");
+  if (!seen.programs.length) return [el("p", {}, "No QuickScan Plus or VueScan was found. Install the one you use with this scanner, check that it scans, and look again."), noSilverFast, el("div", { class: "row" }, again)];
+  return [el("p", {}, windows() ? "Choose the one you normally scan with." : "Choose the one you normally scan with. The tester records a copy of it. The installed program itself is not changed, but the copy may share its settings and licence."),
     el("div", { class: "choices" }, ...seen.programs.map((p) => el("button", { type: "button", class: "choice", onclick: () => act("program", { path: p.path }, goNext) },
-      el("b", {}, p.name), el("small", {}, p.version)))), el("div", { class: "row" }, again)];
+      el("b", {}, p.name), el("small", {}, p.version)))), noSilverFast, el("div", { class: "row" }, again)];
 }
 
 function cycleStep(step) {

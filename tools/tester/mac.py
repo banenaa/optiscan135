@@ -78,7 +78,7 @@ class Mac:
             for pattern in ("*.app", "*/*.app", "*/*/*.app"):
                 for app in sorted(root.glob(pattern)):
                     kind = plan.program_kind(app.stem)
-                    if kind and not any(".app" in p.name for p in app.parents):
+                    if kind and kind not in plan.NOT_OFFERED and not any(".app" in p.name for p in app.parents):
                         found.append({"path": str(app), "name": app.stem, "kind": kind, "version": self._info(app).get(
                             "CFBundleShortVersionString", "")})
         return found
@@ -95,8 +95,14 @@ class Mac:
         names = {Path(line.strip()).name for line in _run("/bin/ps", "-axo", "comm=").stdout.decode(errors="replace").splitlines()}
         return sorted({kind for kind in map(plan.program_kind, names) if kind})
 
+    @staticmethod
+    def allowed(program: dict) -> None:
+        if program["kind"] in plan.NOT_OFFERED:   # chosen in a test that an older tester began
+            raise Problem(f"{program['kind']} cannot be used for the test. Go back to the scanning program and choose another one.")
+
     def prepare(self, program: dict, copies: Path) -> Path:
         """A copy of the program signed ad hoc, so that macOS lets the recorder in; the installed one is not changed."""
+        self.allowed(program)
         app = Path(program["path"])
         key = hashlib.sha256(f"{app}:{program['version']}".encode()).hexdigest()[:12]
         folder = copies / key
@@ -207,7 +213,7 @@ class Pretend(Mac):
         self.ready = True
 
     def programs(self):
-        kind = "QuickScan Plus" if plan.model(self.product).loader else "SilverFast"
+        kind = "QuickScan Plus" if plan.model(self.product).loader else "VueScan"
         return [{"path": f"/Pretend/{kind}.app", "name": kind, "kind": kind, "version": "0.0"}]
 
     def running(self):
