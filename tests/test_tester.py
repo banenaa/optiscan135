@@ -295,6 +295,12 @@ class TestWindows(TesterCase):
         self.assertEqual(windows.record(self.home, 0), windows.NO_RECORDER)
 
 
+class TestStart(TesterCase):
+    def test_the_server_does_not_look_up_the_name_of_the_computer(self):
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("a name lookup")):
+            server.make(self.fresh()).server_close()
+
+
 class TestServer(TesterCase):
     def setUp(self):
         super().setUp()

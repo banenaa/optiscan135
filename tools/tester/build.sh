@@ -1,19 +1,21 @@
 #!/bin/zsh
 # Builds "OptiScan Scanner Tester.app" into local/testerbuild/dist and packs it as a zip beside it.
 # usage: zsh tools/tester/build.sh      (PYTHON=<python with pyinstaller and pywebview>, default local/appbuild/venv)
-# The recorder inside is for both kinds of Mac; the application is for the kind it is built on.
+# The recorder inside is for both kinds of Mac; the application is for the kind it is built on, or for the one ARCH names
+# (ARCH=x86_64 on a Mac with Apple silicon; needs a universal Python, such as the one of python.org).
 set -e
 ROOT=${0:A:h:h:h}
 cd "$ROOT"
 PY=${PYTHON:-local/appbuild/venv/bin/python}
 B="$ROOT/local/testerbuild"
 NAME="OptiScan Scanner Tester"
+ARCH=${ARCH:-$(uname -m)}
 mkdir -p "$B"
 clang -arch x86_64 -arch arm64 -mmacosx-version-min=10.13 -dynamiclib -O1 \
     -o "$B/libusbtrace-universal.dylib" tools/usbtrace/usbtrace.c -framework IOKit -framework CoreFoundation
 codesign --force -s - "$B/libusbtrace-universal.dylib"
 $PY packaging/notices.py "$B/THIRD-PARTY-NOTICES.txt"
-$PY -m PyInstaller --noconfirm --clean --windowed --name "$NAME" \
+$PY -m PyInstaller --noconfirm --clean --windowed --target-arch "$ARCH" --name "$NAME" \
     --icon "$ROOT/packaging/macos/OptiScan.icns" --osx-bundle-identifier com.nordiclab.optiscan.tester \
     --paths "$ROOT" --add-data "$ROOT/tools/tester/static:static" --add-data "$B/THIRD-PARTY-NOTICES.txt:." \
     --add-data "$B/libusbtrace-universal.dylib:." \
@@ -22,5 +24,5 @@ $PY -m PyInstaller --noconfirm --clean --windowed --name "$NAME" \
     { tail -20 "$B/build.log"; exit 1; }
 codesign --force --deep -s - "$B/dist/$NAME.app"
 OPTISCAN_SMOKE=1 "$B/dist/$NAME.app/Contents/MacOS/$NAME" | grep 'SMOKE ok'
-ditto -c -k --keepParent "$B/dist/$NAME.app" "$B/OptiScan-Scanner-Tester-mac-$(uname -m).zip"
+ditto -c -k --keepParent "$B/dist/$NAME.app" "$B/OptiScan-Scanner-Tester-mac-$ARCH.zip"
 ls -l "$B"/*.zip

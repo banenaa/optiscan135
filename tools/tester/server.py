@@ -12,6 +12,7 @@ import json
 import sys
 import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from pathlib import Path
 
 from .mac import Mac, Pretend, Problem
@@ -91,9 +92,16 @@ class Handler(BaseHTTPRequestHandler):
         self._json(run.snapshot())
 
 
+class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        """Without the standard one's lookup of the computer's name, which can hold the start for half a minute."""
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def make(run: Run, port: int = 0, static: Path = STATIC) -> ThreadingHTTPServer:
     handler = type("TesterHandler", (Handler,), {"run": run, "static": static})
-    return ThreadingHTTPServer(("127.0.0.1", port), handler)
+    return Server(("127.0.0.1", port), handler)
 
 
 def here(recorder: Path) -> Run:
