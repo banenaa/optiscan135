@@ -15,6 +15,8 @@ from unittest import mock
 
 import numpy as np
 
+import loading
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import dust  # noqa: E402
 import scanner  # noqa: E402
@@ -152,6 +154,7 @@ class Served(unittest.TestCase):
         self.addCleanup(self.http.shutdown)
         self.addCleanup(setattr, server.Handler, "scan", None)
         self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(loading.finish)  # cleanups run last first: before the folder is removed
         self.folder = self.dir / "elsewhere" / "my scan"
         self.folder.mkdir(parents=True)
         self.found = film_pass(self.folder / "pass.raw")

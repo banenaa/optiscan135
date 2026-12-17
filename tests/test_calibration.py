@@ -15,6 +15,8 @@ from unittest import mock
 
 import numpy as np
 
+import loading
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import scanner  # noqa: E402
 import server  # noqa: E402
@@ -43,6 +45,7 @@ class Base(unittest.TestCase):
         self.scans.mkdir()
 
     def tearDown(self):
+        loading.finish()
         self.tmp.cleanup()
 
     def station(self):
