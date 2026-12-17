@@ -57,6 +57,12 @@ class TestPlan(unittest.TestCase):
         self.assertNotIn("medium", usual(0x181F))
         self.assertNotIn("exposure", [s.id for s in plan.checks(plan.model(0x1B00), "QuickScan Plus")])   # it has none
 
+    def test_panorama_and_whole_strip_follow_the_holder(self):
+        def ids(product):
+            return {s.id for s in plan.checks(plan.model(product), "VueScan")} & {"panorama", "strip"}
+        self.assertEqual([ids(p) for p in (0x1422, 0x1436, 0x1406, 0x1B00, 0x181F)],
+                         [{"panorama"}, {"panorama"}, {"strip"}, {"strip"}, set()])
+
     def test_two_machines_under_one_id(self):
         self.assertEqual(plan.model(0x0C3B, 0x0400).name, "OpticFilm 7600i (v1)")
         self.assertEqual(plan.model(0x0C3B, 0x0605).chip, "GL845")

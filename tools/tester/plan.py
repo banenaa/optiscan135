@@ -109,7 +109,7 @@ def checks(m: Model, program: str) -> list[Step]:
              (opens, "Wait until it shows the scanner as ready. Do not preview or scan.", quit_it), usual=m.level != OURS),
         Step("plain", "Scan at 3600 dpi", "record", "The basic scan: warm-up, calibration, motor and colour.",
              (opens, "Choose colour negative, 3600 dpi. Leave the rest as it is." + near, dust_off, insert,
-              "Scan" + (" and wait until the pictures appear." if m.loader else " one frame and save it."), quit_it), True),
+              "Scan" + (" all frames of the strip and wait until the pictures appear." if m.loader else " one frame and save it."), quit_it), True),
     ]
     if m.infrared is not False:
         unsure = " Skip this step if your scanner has no infrared." if m.infrared is None else ""
@@ -124,6 +124,14 @@ def checks(m: Model, program: str) -> list[Step]:
         out.append(Step("medium", "Scan 120 film", "record", "Another holder and a wider part of the sensor than 35 mm film.",
                         (opens, dust_off, "Put in the holder for 120 film and choose its frame size in the program.", "Scan one frame at 1200 dpi.", quit_it,
                          "Write the frame size (6x6, 6x9 and so on) in the note."), True))
+        out.append(Step("strip", "Scan a whole 35 mm strip", "record", "How the holder travels from frame to frame.",
+                        (opens, dust_off, "Put in the holder for 35 mm strips with a strip of several frames.", "Choose all frames and 1200 dpi, then scan.", quit_it,
+                         "Write the number of frames in the note."), True))
+    if m.loader:
+        out.append(Step("panorama", "Scan a panorama", "record", "One long picture instead of six frames: how far the holder travels in one go.",
+                        (opens, dust_off, "Put in the panoramic holder. If you have none, use the usual strip holder.",
+                         "Choose the panorama mode in the program. If it has none, quit it and skip this step.", "Scan at 1200 dpi.", quit_it,
+                         "Write in the note which holder you used."), True))
     if m.loader or m.medium:
         out.append(Step("slides", "Scan mounted slides", "record", "The holder for slides is found and moved differently.",
                         (opens, dust_off, "Put in the holder with mounted slides and choose positive.", "Scan one slide at 1200 dpi.", quit_it), True, usual=False))

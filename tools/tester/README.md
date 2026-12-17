@@ -14,7 +14,7 @@ Download for a Mac with Apple silicon: [releases](https://github.com/sasha-nordi
    needed for that model are ticked: the less is known of it, the more of them.
 4. Watches the scanner being switched off for 30 seconds and on again, then records the USB traffic (`tools/usbtrace`) while
    the person makes each check in their program: opening it without a scan, 3600 dpi, infrared, 1200 dpi, the highest
-   resolution, 120 film, slides, multi-exposure, other resolutions, an empty holder, a cancelled scan, the buttons. Each
+   resolution, 120 film, a whole 35 mm strip (120, 120 Pro), a panorama (135, 135i), slides, multi-exposure, other resolutions, an empty holder, a cancelled scan, the buttons. Each
    recording is measured at once: commands, image data, button signals, USB errors.
 5. Asks after each recording whether the scanner behaved as usual.
 6. Packs the recordings, `report.md`, `state.json` and the saved pictures the person ticked into one zip.
