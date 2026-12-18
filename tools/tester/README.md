@@ -84,8 +84,9 @@ Tests: `tests/test_tester.py`.
 
 ## Not tried
 
-Two owners of a 135i have used it: QuickScan Plus 2.8.8.1 on an Intel Mac (tester 0.2; its "infrared" scan held no
-infrared) and VueScan 9.8.60 on Windows with USBPcap (0.4.1 and 0.4.3). What 0.5.0 adds has run only in the tests and
+Two owners of a 135i have used it: QuickScan Plus on an Intel Mac (tester 0.2 with 2.8.8.1, whose "infrared" scan held
+no infrared, and 0.4.1 with 2.8.8.2, whose infrared scan is a real one) and VueScan 9.8.60 on Windows with USBPcap
+(0.4.1 and 0.4.3). What 0.5.0 and 0.5.1 add has run only in the tests and
 with the made-up scanner: nothing of it with a real scanner, a real program or on a real Windows. Linux is not supported.
 
 SilverFast 9 was tried by one owner on a Mac (8200i, 2026-12-17): the re-signed copy warned that its connection to
@@ -97,6 +98,10 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.5.1** (2026-12-19). The 135i: the checks ticked from the start are the recordings nobody has sent yet with
+  that program. QuickScan Plus: 7200 dpi, the other resolutions, a cancelled scan, an empty holder, a preview with
+  infrared, the panorama. VueScan: the two exposures and the preview with infrared. What is on record (the scans at
+  3600 with infrared and at 1200, the buttons) is still offered, unticked.
 - **0.5.0** (2026-12-18). The 135i: the tester checks each recording for infrared; clearer steps for QuickScan Plus and
   VueScan (Infrared clean is on VueScan's Filter tab and needs a colour film as Media); new steps Preview with infrared,
   Scan with two exposures (VueScan) and Scan black-and-white film (optional). Mac: the copy of the program is deleted

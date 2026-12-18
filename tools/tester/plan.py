@@ -233,7 +233,17 @@ def _checks_135i(m: Model, program: str, opens: str, quit_it: str, insert: str) 
              (opens, "Press each button on the scanner once, from left to right, 5 seconds apart.",
               "If a scan starts, let it finish.", quit_it, "Write the names of the buttons, in the order you pressed them, in the note.")),
     ]
-    return out
+    # What owners have already sent with this program (2026-12-18) is offered unticked, what is still missing is ticked.
+    # "open" and "plain" stay ticked: the other scans are told apart by what differs from them in the same sitting.
+    wanted = _WANTED_135I["QuickScan Plus" if quick else "VueScan"]
+    return [s._replace(usual=s.id in wanted) for s in out]
+
+
+# The recordings of a 135i still wanted, by program. QuickScan Plus (the vendor's driver): the highest resolution, the
+# other resolutions, a cancelled scan, the lamp alone, a preview with infrared and the panorama are on record from
+# VueScan only or not at all. VueScan: its two exposures and its preview with infrared are missing.
+_WANTED_135I = {"QuickScan Plus": {"open", "plain", "irpreview", "top", "panorama", "ladder", "empty", "cancel"},
+                "VueScan": {"open", "plain", "irpreview", "lock"}}
 
 
 def steps(m: Model, program: str = "the scanning program", chosen: list | None = None, by_hand: bool = False) -> list[Step]:

@@ -369,6 +369,7 @@ class TestThe135i(TesterCase):
         self.run_ = self.fresh()
         self.run_.choose_scanner(0x1436)
         self.run_.choose_program("/Pretend/QuickScan Plus.app")
+        self.run_.choose_checks(["open", "plain", "infrared", "irpreview", "low", "buttons"], "")   # infrared is on record and no longer ticked by itself
 
     def record(self, step, *lines):
         self.system.lines = lines
@@ -380,7 +381,10 @@ class TestThe135i(TesterCase):
     def test_the_steps(self):
         def ids(program, usual=None):
             return [s.id for s in plan.checks(plan.model(0x1436), program) if usual is None or s.usual == usual]
-        self.assertEqual(ids("VueScan", True), ["open", "plain", "infrared", "irpreview", "low", "panorama", "lock", "buttons"])
+        # ticked: what no owner has sent yet with that program; what is on record is offered unticked
+        self.assertEqual(ids("VueScan", True), ["open", "plain", "irpreview", "lock"])
+        self.assertEqual(ids("QuickScan Plus", True), ["open", "plain", "irpreview", "top", "panorama", "ladder", "empty", "cancel"])
+        self.assertIn("infrared", ids("QuickScan Plus", False))
         self.assertNotIn("lock", ids("QuickScan Plus"))
         self.assertIn("bw", ids("QuickScan Plus", False))
         told = {s.id: s.infrared for s in plan.checks(plan.model(0x1436), "VueScan")}
