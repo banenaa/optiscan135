@@ -3460,7 +3460,29 @@ notes in `local/notes/135i-stageA/`, not in the repository) and checked against 
 
 Not on record: whether the white lamp is dark during an infrared line (0x03 stays 30; the colour lines of a Toggle
 pass are 1.13 times brighter than a plain pass, which hints that the lights overlap); a separate infrared pass
-(bit 5 held, `CNT0_EN` clear, lamp off), known from the Mac driver only; whether the chip gives the last 80 lines.
+(bit 5 held, `CNT0_EN` clear, lamp off), known from the Mac driver only; whether the chip gives the last 80 lines (it does: the next section).
+
+### The second recordings of the first 135i owner (read 2026-12-18)
+
+A second run of the owner of issue 3 with the scanner tester 0.4.1: QuickScan Plus 2.8.8.2 (the first run: 2.8.8.1) on
+the same Intel Mac, no USB error in any recording. Read from the logs alone: the image data (4 GB) were not fetched. The
+logs are in `local/owners/135i-schabert68/run2`, not in the repository. **[trace]**
+
+- **The vendor's Mac program scans infrared as Toggle**, the way VueScan does: reg 0x0c = 01, 0x19 = 08, 0xd1 = 1a, and
+  0x32 written bd (the plain pass: 95). One pass of `LINCNT` 72398 lines of 5256 pixels in 270.2 s, 3.732 ms a line:
+  twice the plain pass (36219 lines in 135.1 s), as the section above says of VueScan. So both programs make the infrared
+  scan by alternating lines; a separate infrared pass (bit 5 held, `CNT0_EN` clear), which the reading of the Mac driver
+  promised, is on record nowhere.
+- **The chip gives the pass to its last line**: the program read exactly `LINCNT` lines, 2283143328 bytes, where VueScan
+  stopped about 80 short. `LINCNT` here is 2 x 36219 - 40.
+- Before the Toggle pass the two calibration reads are twice as long: 2 and 256 lines for 1 and 128.
+- The plain pass at 3600 and the pass at 1200 (12073 lines of 1752 pixels, 44.9 s, 0x32 = 9d) repeat the first run.
+- **1800 dpi** is recorded for the first time, started by a button of the scanner: 18110 lines of 2628 pixels in 67.5 s
+  (0x32 = 95). The other button scan is the one at 1200.
+- The buttons recording holds five signals: Eject, Positive, Negative, Custom, the power button.
+
+Not recorded again: the panorama holder (the step was skipped). Not looked at: the picture data, the calibration lines,
+the closing writes of the Toggle pass one by one, the bytes of the buttons.
 
 ### Infrared lines of a 135i read for dust (2026-12-18)
 
@@ -3864,7 +3886,7 @@ bring the holder home; "scan finished" may read clear before that pass, as
 after a cancelled whole pass. Each step ran on the scanner within the runs of
 2026-12-10; the cancel followed by them has run only on the model.
 The same holds for the strip preview, a pass that starts at the home sensor and
-stays: until 2026-12-19 its short pass home still expected the loader bit set
+stays: until 2026-12-18 its short pass home still expected the loader bit set
 (reg 0x101 dc, the holder was away: c4) and ended in `Aborted`, the holder left
 in the strip. Found and fixed on the model (`test_widescan`), not run on the
 scanner.
