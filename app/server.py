@@ -1947,6 +1947,10 @@ class Handler(BaseHTTPRequestHandler):
         scan = self.scan
         if method == "GET" and not parts:
             return self.json(scan.cut_info())
+        # An export or a dust job reads this scan's windows and frame settings while it runs; a cut would change them under it
+        marks = getattr(scan, "dust_marks", None)
+        if scan.export_lock.locked() or (marks is not None and (marks.job["running"] or marks.mending.locked())):
+            return self.json({"error": "An export or a dust repair is running: the cut can change once it has ended."}, 409)
         if method == "POST" and not parts:
             body = self.body()
             try:
