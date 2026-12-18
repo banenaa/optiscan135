@@ -52,10 +52,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._ours():
             return self._json({"error": "not allowed"}, 403)
-        if self.path == "/api/state":
-            return self._json(self.run.snapshot())
-        if self.path == "/api/look":
-            return self._json(self.run.look())
+        try:
+            if self.path == "/api/state":
+                return self._json(self.run.snapshot())
+            if self.path == "/api/look":
+                return self._json(self.run.look())
+        except Exception as e:   # an answer in any case: a dropped connection looks like a tester that has stopped
+            return self._json({"error": f"The tester could not look ({type(e).__name__}: {e}). Try again."}, 500)
         if self.path not in FILES:
             return self._json({"error": "not found"}, 404)
         name, kind = FILES[self.path]
@@ -79,7 +82,9 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/record": lambda: run.record(body["step"]),
                 "/api/answer": lambda: run.answer(body["step"], bool(body["odd"]), str(body.get("note", ""))),
                 "/api/pictures": run.look_for_pictures,
-                "/api/pack": lambda: run.pack(list(body.get("pictures", []))),
+                "/api/pack": lambda: run.pack(list(body.get("pictures", [])), bool(body.get("every"))),
+                "/api/reread": lambda: run.reread(body["step"]),
+                "/api/leftovers": run.remove_leftovers,
                 "/api/reveal": run.reveal, "/api/tell": run.tell,
             }
             if self.path not in actions:
@@ -110,8 +115,11 @@ def here(recorder: Path) -> Run:
     home.mkdir(exist_ok=True)
     if sys.platform == "win32":
         from . import windows
-        return Run(windows.Windows(), home, windows.desktop())
-    return Run(Mac(recorder), home, Path.home() / "Desktop")
+        run = Run(windows.Windows(), home, windows.desktop())
+    else:
+        run = Run(Mac(recorder), home, Path.home() / "Desktop")
+    run.start()
+    return run
 
 
 def main(argv=None) -> int:

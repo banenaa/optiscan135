@@ -22,19 +22,23 @@ class NotARecording(Exception):
     pass
 
 
-def packets(f):
-    """(time, packet) of a pcap file; one cut off at its end stops there."""
+def packets(f, lost: dict | None = None):
+    """(time, packet) of a pcap file; one cut off at its end stops there and is noted in `lost`."""
+    lost = {} if lost is None else lost
     head = f.read(24)
     if len(head) < 24:
         return
     magic, link = struct.unpack("<I16xI", head)
     if magic != 0xA1B2C3D4 or link != LINK:
         raise NotARecording("this is not a recording made by USBPcap")
-    while len(head := f.read(16)) == 16:
-        seconds, micro, size, _ = struct.unpack("<IIII", head)
-        packet = f.read(size)
+    while head := f.read(16):
+        seconds, micro, size, whole = struct.unpack("<IIII", head) if len(head) == 16 else (0, 0, 1, 0)
+        packet = f.read(size) if len(head) == 16 else b""
         if len(packet) < size:
+            lost["cut"] = lost.get("cut", 0) + 1
             return
+        if whole > size:
+            lost["clipped"] = lost.get("clipped", 0) + 1
         yield seconds + micro / 1e6, packet
 
 
@@ -42,8 +46,12 @@ def _is_descriptor(setup: bytes, data: bytes) -> bool:
     return setup[:2] == b"\x80\x06" and setup[2:4] == b"\x00\x01" and len(data) >= 12 and data[1] == 1
 
 
-def convert(sources: list, log: Path, vendor: int, product: int, keep: int = 8 << 30) -> int:
-    """Writes the log of the scanner's transfers in the recordings and returns how many there are."""
+def convert(sources: list, log: Path, vendor: int, product: int, keep: int = 8 << 30, lost: dict | None = None) -> int:
+    """Writes the log of the scanner's transfers in the recordings and returns how many there are. `lost` takes what
+    shows that the recording is not whole: `cut` files that end inside a packet, `clipped` packets and reads of the
+    scanner that hold less than they say, `unanswered` requests to the scanner whose result never came."""
+    lost = {} if lost is None else lost
+    lost.update(cut=0, clipped=0, unanswered=0)
     written = bulk_at = 0
     first = None
     with log.open("w") as out, Path(f"{log}.bulk").open("wb") as bulk:
@@ -52,10 +60,10 @@ def convert(sources: list, log: Path, vendor: int, product: int, keep: int = 8 <
             ours = {}      # address -> whether the scanner has it now
             waiting = {}   # irp -> what its request held
             with Path(source).open("rb") as f:
-                for when, packet in packets(f):
+                for when, packet in packets(f, lost):
                     if len(packet) < HEADER.size:
                         continue
-                    length, irp, status, _, info, bus, device, endpoint, transfer, _ = HEADER.unpack_from(packet)
+                    length, irp, status, _, info, bus, device, endpoint, transfer, said = HEADER.unpack_from(packet)
                     address, data, back = (bus, device), packet[length:], info & 1
                     key = (address, irp, endpoint & 0x7F)
                     if transfer == CONTROL:
@@ -93,6 +101,8 @@ def convert(sources: list, log: Path, vendor: int, product: int, keep: int = 8 <
                             data = waiting.pop(key, (b"", b""))[1]
                         else:
                             waiting.pop(key, None)
+                            if said > len(data):   # the scanner sent more than the recorder kept
+                                lost["clipped"] += 1
                         at = "-"
                         if data and bulk_at + len(data) <= keep and (transfer == BULK or len(data) == 1):   # a key report is longer
                             bulk.write(data)
@@ -104,4 +114,5 @@ def convert(sources: list, log: Path, vendor: int, product: int, keep: int = 8 <
                     first = when if first is None else first
                     out.write(f"t={max(0.0, when - first):.6f} {line}\n")
                     written += 1
+            lost["unanswered"] += sum(1 for address, _, _ in waiting if ours.get(address))
     return written

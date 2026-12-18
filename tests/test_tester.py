@@ -13,9 +13,12 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from tools.tester import entry, pcap, plan, server, windows
-from tools.tester.mac import Mac, Pretend, Problem, devices_of
+from tools.tester import entry, infrared, pcap, plan, server, windows
+from tools.tester import run as run_module
+from tools.tester.mac import Mac, Pretend, Problem, Unread, devices_of
 from tools.tester.run import Run, measure
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class TesterCase(unittest.TestCase):
@@ -169,6 +172,130 @@ class TestRun(TesterCase):
         self.assertIn("too early", run.error)
         self.assertNotIn("cycle", run.data["results"])
 
+    def names(self, run):
+        with zipfile.ZipFile(run.data["archive"]["path"]) as z:
+            return sorted(n.split("/", 1)[1] for n in z.namelist())
+
+    def test_only_the_last_whole_recording_of_a_step_is_packed(self):
+        run = self.begin()
+        for _ in range(2):
+            run.record("plain")
+            self.wait(run)
+            time.sleep(1.1)   # the name of a recording holds the second it began
+        first, second = run.data["results"]["plain"]["files"]
+        self.assertEqual(run.data["results"]["plain"]["kept"], second)
+        (run.folder / "usb-20260101-000000-plain.log").write_text("half written, named by no result")
+        self.assertEqual(run.snapshot()["earlier"]["files"], 1)
+        run.pack([])
+        self.wait(run)
+        self.assertEqual(self.names(run), ["report.md", "state.json", second])
+        run.data["archive"] = None
+        time.sleep(1.1)
+        run.pack([], every=True)
+        self.wait(run)
+        self.assertEqual(self.names(run), ["report.md", "state.json", first, second])
+
+    def test_a_failed_attempt_does_not_replace_a_whole_one(self):
+        run = self.begin()
+        run.record("plain")
+        self.wait(run)
+        whole = run.data["results"]["plain"]["kept"]
+        time.sleep(1.1)
+        self.system.seconds = 60
+        run.record("plain")
+        while run.busy != "record":
+            time.sleep(0.01)
+        run.stop()
+        self.wait(run)
+        result = run.data["results"]["plain"]
+        self.assertEqual((result["status"], result["kept"], len(result["files"])), ("empty", whole, 2))
+        self.assertEqual([p.name for p in run._attempts()], [whole])
+
+    def test_a_program_that_does_not_quit_is_stopped(self):
+        run = self.begin()
+        self.system.deaf = True
+        with mock.patch.object(run_module, "END_SECONDS", 0.3):
+            run.record("plain")
+            while run.busy != "record":
+                time.sleep(0.01)
+            started = time.time()
+            run.stop()
+            self.wait(run)
+        self.assertLess(time.time() - started, 5)
+        self.assertEqual((run.error, run.data["results"]["plain"]["killed"]), ("", True))
+
+    def test_a_program_that_cannot_be_stopped_does_not_hold_the_tester(self):
+        run = self.begin()
+        self.system.deaf = True
+        self.system.kill = lambda process: None
+        with mock.patch.object(run_module, "END_SECONDS", 0.2):
+            run.record("plain")
+            while run.busy != "record":
+                time.sleep(0.01)
+            process = run.process
+            run.stop()
+            self.wait(run, 15)
+        self.assertIn("does not quit", run.error)
+        process.kill()
+
+    def test_a_recording_that_waits_for_disk_space_is_read_again(self):
+        run = self.begin()
+        finish, calls = self.system.finish, []
+
+        def full(log, product):
+            calls.append(log)
+            if len(calls) == 1:
+                raise Unread("The disk is too full to read the recording.")
+            return finish(log, product)
+        self.system.finish = full
+        run.record("plain")
+        self.wait(run)
+        result = run.data["results"]["plain"]
+        self.assertEqual((result["status"], "measured" in result), ("unread", False))
+        self.assertIn("too full", run.error)
+        self.assertEqual(run._attempts(), [])
+        with self.assertRaisesRegex(Problem, "Record this step first"):
+            run.answer("plain", False, "")
+        run.reread("plain")
+        self.wait(run)
+        self.assertEqual((run.error, run.data["results"]["plain"]["status"], calls[0]), ("", "check", calls[1]))
+        with self.assertRaisesRegex(Problem, "no recording here"):
+            run.reread("plain")
+
+    def test_a_recording_that_ended_by_itself_is_not_a_whole_one(self):
+        run = self.begin()
+        self.system.ended = lambda process: "The recording stopped by itself because the disk was almost full."
+        self.system.finish = lambda log, product: {"clipped": 3}
+        run.record("plain")
+        self.wait(run)
+        result = run.data["results"]["plain"]
+        self.assertNotIn("kept", result)
+        self.assertEqual(len(result["warnings"]), 2)
+        self.assertEqual(result["measured"]["clipped"], 3)
+        self.assertIn("3 transfers are shorter", run.report())
+
+    def test_names_and_addresses_are_taken_out(self):
+        home = Path.home()
+        text = Run._private(f"licence of jane.doe@example.org, file://{home}/x, /Volumes/a/{home.name}/b")
+        self.assertEqual(text, "licence of (e-mail), file://~/x, /Volumes/a/user/b")
+        with mock.patch("tools.tester.run.Path.home", return_value=Path("/Users/scanner")):
+            if sys.platform != "win32":   # there the home folder is written with other strokes
+                self.assertEqual(Run._private('"scanner": 1, "/Users/scanner/x", "/Volumes/scanner"', words=False), '"scanner": 1, "~/x", "/Volumes/user"')
+            self.assertEqual(Run._private("the scanner of scanner"), "the user of user")
+
+    def test_what_a_crashed_tester_left_is_swept_at_the_start(self):
+        calls = []
+        self.system.sweep = lambda home, spare=frozenset(): calls.append(spare) or 2
+        self.system.leftovers = lambda copies: [{"key": "abc", "name": "SilverFast 9", "kind": "SilverFast", "bytes": 5}]
+        waiting = self.home / "test-181f-1"
+        waiting.mkdir()
+        (waiting / "state.json").write_text(json.dumps({"results": {"top": {"status": "unread", "raw": "usb-1-top.log"}, "low": {"status": "done"}}}))
+        run = self.fresh()
+        run.start()
+        self.assertEqual(calls, [{waiting / "raw-usb-1-top"}])
+        self.assertIn("deleted", run.notes[0])
+        self.assertEqual(run.snapshot()["leftovers"][0]["kind"], "SilverFast")
+
     def test_measure_tells_buttons_errors_and_a_cut_line(self):
         log = self.home / "x.log"
         log.write_text("t=0.1 CTL OUT rt=40 rq=04 val=0083 idx=0 len=2 ret=0 data=01\n"
@@ -179,6 +306,105 @@ class TestRun(TesterCase):
                        "t=0.6 BULK IN pipe=1 len=\n")
         m = measure(log)
         self.assertEqual((m["commands"], m["signals"], m["image_bytes"], m["errors"], m["disconnects"]), (1, 1, 512, 1, 1))
+
+
+def write(at, *pairs, value="0083"):
+    """A register write as the recorder logs it."""
+    data = "".join(f"{r:02x}{v:02x}" for r, v in pairs)
+    return f"t={at:.6f} CTL OUT rt=40 rq=04 val={value} idx=0000 len={len(data) // 2} ret=0 data={data}"
+
+
+def image(at, size=200_000):
+    return f"t={at:.6f} BULK IN pipe=1 len={size} ret=0 off=0"
+
+
+TOGGLE = (write(1, (0x0C, 0), (0x19, 0), (0x32, 0x1F)), write(2, (0x0C, 1), (0x19, 8)), write(2.1, (0x32, 0xBF)), image(3), image(4), write(5, (0x19, 0)))
+
+
+class TestInfrared(unittest.TestCase):
+    def passes(self, *lines):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "x.log").write_text("\n".join(lines) + "\n")
+            return infrared.passes(Path(d, "x.log"))
+
+    def test_toggle_is_both_registers_and_image_data(self):
+        self.assertEqual(self.passes(*TOGGLE), {"toggle": 1, "separate": 0})
+        self.assertEqual(self.passes(write(1, (0x0C, 1)), image(2)), {"toggle": 0, "separate": 0})          # the line counter is off
+        self.assertEqual(self.passes(write(1, (0x19, 8)), image(2)), {"toggle": 0, "separate": 0})
+        self.assertEqual(self.passes(write(1, (0x0C, 1), (0x19, 8)), write(2, (0x19, 0)), image(3)), {"toggle": 0, "separate": 0})   # set, never scanned
+        self.assertEqual(self.passes(write(1, (0x0C, 1), (0x19, 8), value="0183"), image(2)), {"toggle": 0, "separate": 0})   # other registers
+
+    def test_a_pass_of_its_own_is_bit_5_without_the_line_counter(self):
+        self.assertEqual(self.passes(write(1, (0x19, 0), (0x32, 0xB5)), image(2), write(3, (0x32, 0x95)), image(4)), {"toggle": 0, "separate": 1})
+        self.assertEqual(self.passes(write(1, (0x32, 0x95)), image(2)), {"toggle": 0, "separate": 0})
+        self.assertEqual(self.passes(write(1, (0x32, 0xB5)), image(2, 500)), {"toggle": 0, "separate": 0})   # too little for a scan
+
+    def test_a_missing_or_cut_log(self):
+        self.assertFalse(infrared.present(Path("/nonexistent/x.log")))
+        self.assertEqual(self.passes("t=1.0 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0c0", "t=2 BULK IN pipe=1 len="), {"toggle": 0, "separate": 0})
+
+    OWNERS = ROOT / "local" / "owners" / "135i-alfonscarpio" / "logs"
+
+    @unittest.skipUnless(OWNERS.is_dir(), "an owner's recordings, which are not in the repository")
+    def test_recordings_of_an_owner(self):
+        seen = {p.name[4:-4]: infrared.present(p) for p in self.OWNERS.glob("usb-*.log")}
+        self.assertTrue(seen["20261217-230855-infrared"])
+        self.assertFalse(seen["20261217-230706-plain"])
+        self.assertEqual([k for k, v in seen.items() if v and k > "20261217-23"], ["20261217-230855-infrared"])   # the clean sitting
+
+    @unittest.skipUnless((ROOT / "local/owners/135i-schabert68").is_dir(), "an owner's recordings, which are not in the repository")
+    def test_a_scan_called_infrared_that_has_none(self):
+        archive = next((ROOT / "local/owners/135i-schabert68").glob("*.zip"))
+        with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as d:
+            for name in z.namelist():
+                if name.endswith(".log"):
+                    Path(d, "x.log").write_bytes(z.read(name))
+                    self.assertEqual(infrared.passes(Path(d, "x.log")), {"toggle": 0, "separate": 0}, name)
+
+
+class TestThe135i(TesterCase):
+    def setUp(self):
+        super().setUp()
+        self.system = Pretend(0x1436, seconds=0.1)
+        self.run_ = self.fresh()
+        self.run_.choose_scanner(0x1436)
+        self.run_.choose_program("/Pretend/QuickScan Plus.app")
+
+    def record(self, step, *lines):
+        self.system.lines = lines
+        self.run_.record(step)
+        self.wait(self.run_)
+        self.assertEqual(self.run_.error, "")
+        return self.run_.data["results"][step]
+
+    def test_the_steps(self):
+        def ids(program, usual=None):
+            return [s.id for s in plan.checks(plan.model(0x1436), program) if usual is None or s.usual == usual]
+        self.assertEqual(ids("VueScan", True), ["open", "plain", "infrared", "irpreview", "low", "panorama", "lock", "buttons"])
+        self.assertNotIn("lock", ids("QuickScan Plus"))
+        self.assertIn("bw", ids("QuickScan Plus", False))
+        told = {s.id: s.infrared for s in plan.checks(plan.model(0x1436), "VueScan")}
+        self.assertEqual((told["plain"], told["infrared"], told["bw"], told["open"]), (False, True, True, None))
+        self.assertIn("Filter tab", " ".join(plan.checks(plan.model(0x1436), "VueScan")[2].todo))
+        self.assertTrue(all(s.infrared is None for s in plan.checks(plan.model(0x181F), "VueScan")))   # only the 135i is read
+        self.assertNotIn("SilverFast", str(plan.checks(plan.model(0x1436), "VueScan")))
+
+    def test_a_scan_with_infrared_that_has_none_is_told(self):
+        result = self.record("infrared")
+        self.assertEqual((result["status"], result["infrared"]), ("check", {"toggle": 0, "separate": 0}))
+        self.assertIn("Infrared did not switch on", result["warnings"][0])
+        self.assertIn("Preference", result["warnings"][0])
+        self.assertIn("Infrared did not switch on", self.run_.report())
+        self.assertIn("| no |", self.run_.report())
+        result = self.record("infrared", *TOGGLE)
+        self.assertEqual(result["infrared"]["toggle"], 1)
+        self.assertNotIn("warnings", result)
+        self.assertIn("toggle 1", self.run_.report())
+
+    def test_infrared_left_on_is_told(self):
+        self.assertIn("Infrared was on", self.record("plain", *TOGGLE)["warnings"][0])
+        self.assertNotIn("warnings", self.record("plain"))
+        self.assertNotIn("infrared", self.record("buttons", *TOGGLE))
 
 
 def usb(irp, device, endpoint, transfer, data=b"", back=0, stage=None, status=0):
@@ -209,6 +435,72 @@ class TestMac(unittest.TestCase):
             self.assertFalse(Path(d, "copies").exists())
             with self.assertRaisesRegex(Problem, "cannot be used for the test"):
                 windows.Windows().prepare({"path": "SilverFast", "kind": "SilverFast", "version": "9"}, Path(d, "copies"))
+
+
+class TestCopies(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+        self.copies = self.home / "OptiScan Scanner Tester" / "programs"
+        for key, name in (("aaa", "SilverFast 9"), ("bbb", "VueScan")):
+            (self.copies / key / f"{name}.app" / "Contents").mkdir(parents=True)
+            (self.copies / key / f"{name}.app" / "Contents" / "Info.plist").write_bytes(b"x" * 100)
+        # what belongs to the installed programs and must never be touched
+        self.theirs = [self.home / "Library/Preferences/LaserSoft Imaging/licence", self.home / "Library/Application Support/LaserSoft Imaging/x"]
+        for path in self.theirs:
+            path.parent.mkdir(parents=True)
+            path.write_text("theirs")
+
+    def test_leftovers_are_found_and_only_they_are_removed(self):
+        mac = Mac(self.home / "recorder")
+        self.assertEqual([(c["name"], c["kind"], c["bytes"]) for c in mac.leftovers(self.copies)], [("SilverFast 9", "SilverFast", 100), ("VueScan", "VueScan", 100)])
+        self.assertEqual(mac.leftovers(self.home / "nothing"), [])
+        outside = self.home / "outside"
+        outside.mkdir()
+        (outside / "kept.txt").write_text("x")
+        try:
+            (self.copies / "link").symlink_to(outside)
+        except OSError:   # Windows without the right to make links
+            pass
+        with mock.patch("tools.tester.mac._run") as ran:
+            mac.remove_copies(self.copies)
+        self.assertEqual(list(self.copies.iterdir()), [])
+        self.assertTrue((outside / "kept.txt").exists())
+        self.assertTrue(all(p.read_text() == "theirs" for p in self.theirs))
+        for call in ran.call_args_list:   # nothing but taking the copies off the list of applications
+            self.assertEqual(call.args[1], "-u")
+            self.assertTrue(str(call.args[2]).startswith(str(self.copies)))
+
+    def test_the_page_removes_them_only_when_asked(self):
+        run = Run(Mac(self.home / "recorder"), self.copies.parent, self.home)
+        run.start()
+        self.assertEqual(len(run.snapshot()["leftovers"]), 2)
+        self.assertEqual(len(list(self.copies.iterdir())), 2)   # looking deletes nothing
+        with mock.patch("tools.tester.mac._run"):
+            run.remove_leftovers()
+        self.assertEqual((run.snapshot()["leftovers"], list(self.copies.iterdir())), ([], []))
+
+    def test_a_copy_lives_for_one_recording(self):
+        app = self.home / "Applications" / "VueScan.app"
+        (app / "Contents/MacOS").mkdir(parents=True)
+        recorder = self.home / "libusbtrace-universal.dylib"
+        recorder.write_bytes(b"recorder")
+
+        def ran(*command):
+            if command[0].endswith("ditto"):
+                (Path(command[2]) / "Contents/MacOS").mkdir(parents=True)
+                (Path(command[2]) / "Contents/MacOS/VueScan").write_text("program")
+            return mock.Mock(returncode=0, stderr=b"")
+        mac = Mac(recorder)
+        with mock.patch("tools.tester.mac._run", side_effect=ran):
+            binary = mac.prepare({"path": str(app), "kind": "VueScan", "version": "9"}, self.copies)
+            self.assertTrue(binary.is_file() and self.copies in binary.parents)
+            self.assertEqual(mac.injected, self.copies.parent / "recorder" / recorder.name)   # outside the downloaded application
+            self.assertEqual(len(list(self.copies.iterdir())), 3)   # the leftovers wait for the person's word
+            mac.discard(self.copies)
+        self.assertEqual(sorted(p.name for p in self.copies.iterdir()), ["aaa", "bbb"])
+        self.assertFalse(binary.exists())
 
 
 class TestPcap(unittest.TestCase):
@@ -253,6 +545,16 @@ class TestPcap(unittest.TestCase):
                                     usb(2, 5, 0x80, 2, b"S3CRET", back=1, stage=3), b"\x00" * 9)
         self.assertNotIn(b"S3CRET".hex(), log)
 
+    def test_what_the_recorder_lost_is_counted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, log, lost = Path(tmp, "x.pcap"), Path(tmp, "x.log"), {}
+            read = pcap.HEADER.pack(27, 5, 0, 0, 1, 1, 5, 0x81, 3, 4096) + b"TAIL"   # says 4096 bytes, holds 4
+            source.write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 1 << 24, 249) + descriptor(1, 5, 0x07B3, 0x1B00)
+                               + usb(5, 5, 0x81, 3) + struct.pack("<IIII", 100, 5, len(read), len(read)) + read
+                               + usb(6, 5, 0x81, 3) + usb(7, 5, 0x00, 2, self.WRITE + b"\x01\x30", stage=0) + b"\x00" * 9)
+            pcap.convert([source], log, 0x07B3, 0x1B00, lost=lost)
+            self.assertEqual(lost, {"cut": 1, "clipped": 1, "unanswered": 2})
+
     def test_another_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "x.pcap").write_bytes(b"\x0a\x0d\x0d\x0a" + bytes(40))
@@ -278,6 +580,50 @@ class TestWindows(TesterCase):
             with self.assertRaisesRegex(Problem, message):
                 windows.Windows().finish(log, 0x1B00)
             self.assertFalse(raw.exists())
+
+    def raw_recording(self, log):
+        raw = windows.Windows.raw(log)
+        raw.mkdir()
+        (raw / "USBPcap1.pcap").write_bytes(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 1 << 24, 249) + descriptor(1, 5, 0x07B3, 0x1B00)
+                                            + usb(4, 5, 0x00, 2, TestPcap.WRITE + b"\x01\x30", stage=0) + usb(4, 5, 0x00, 2, back=1, stage=3))
+        return raw
+
+    def test_a_full_disk_keeps_the_raw_recording_and_leaves_no_half_log(self):
+        log = self.home / "usb-x.log"
+        raw = self.raw_recording(log)
+        with mock.patch("tools.tester.windows.shutil.disk_usage", return_value=mock.Mock(free=1000)):
+            with self.assertRaisesRegex(Unread, "too full"):
+                windows.Windows().finish(log, 0x1B00)
+        self.assertTrue((raw / "USBPcap1.pcap").exists())
+        self.assertFalse(log.exists())
+
+        def fills(sources, log, *args, **more):
+            log.write_text("half")
+            Path(f"{log}.bulk").write_text("half")
+            raise OSError(28, "No space left on device")
+        with mock.patch("tools.tester.pcap.convert", side_effect=fills):
+            with self.assertRaisesRegex(Unread, "Nothing is lost"):
+                windows.Windows().finish(log, 0x1B00)
+        self.assertTrue((raw / "USBPcap1.pcap").exists())
+        self.assertEqual([p.name for p in self.home.glob("usb-*")], [])
+        self.assertEqual(windows.Windows().finish(log, 0x1B00), {})   # with room again
+        self.assertFalse(raw.exists())
+        self.assertEqual(measure(log)["commands"], 2)
+
+    def test_raw_recordings_of_every_test_are_swept_but_not_one_that_waits(self):
+        left, waits = self.home / "test-1b00-1" / "raw-usb-1-plain", self.home / "test-1436-2" / "raw-usb-2-top"
+        for folder in (left, waits):
+            folder.mkdir(parents=True)
+            (folder / "USBPcap1.pcap").write_text("keys of a keyboard")
+        (left.parent / "usb-1-open.log").write_text("kept")
+        self.assertEqual(windows.Windows().sweep(self.home, {waits}), 1)
+        self.assertEqual((left.exists(), waits.exists(), (left.parent / "usb-1-open.log").exists()), (False, True, True))
+
+    def test_why_a_recording_ended(self):
+        here = windows.Windows()
+        self.assertEqual(here.ended(mock.Mock(poll=lambda: 0)), "")
+        self.assertIn("disk was almost full", here.ended(mock.Mock(poll=lambda: windows.DISK_LOW)))
+        self.assertIn("USBPcap stopped", here.ended(mock.Mock(poll=lambda: windows.RECORDER_QUIT)))
 
     def test_by_hand(self):
         self.system = Pretend(0x1B00, seconds=0.2, windows=True)
@@ -316,6 +662,16 @@ class TestStart(TesterCase):
     def test_the_server_does_not_look_up_the_name_of_the_computer(self):
         with mock.patch("socket.getfqdn", side_effect=AssertionError("a name lookup")):
             server.make(self.fresh()).server_close()
+
+
+class TestBuilds(unittest.TestCase):
+    def test_the_windows_build_runs_for_main_too(self):
+        text = (ROOT / ".github/workflows/tester.yml").read_text()
+        self.assertIn("branches: [scanner-tester, main]", text)
+        self.assertIn("tools/tester/**", text)
+
+    def test_the_version_has_its_entry(self):
+        self.assertIn(f"**{run_module.VERSION}**", (ROOT / "tools/tester/README.md").read_text())
 
 
 class TestWindow(unittest.TestCase):

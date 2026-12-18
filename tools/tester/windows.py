@@ -2,8 +2,9 @@
 
 USBPcap (desowin.org/usbpcap) is a driver the person installs; its recording needs an administrator. So the tester starts
 itself once more for each recording (`--record`), Windows asks, and that second process does only this: it runs USBPcap's own
-program on the controller the scanner hangs on and stops it when the file `stop` appears or the tester is gone. The raw
-recording holds the other devices of that controller too: `finish` keeps the scanner's transfers (pcap.py) and deletes it."""
+program on the controller the scanner hangs on and stops it when the file `stop` appears or the tester is gone; its exit
+code says why it ended. The raw recording holds the other devices of that controller too: `finish` keeps the scanner's
+transfers (pcap.py) and deletes it once the kept log is whole; raw recordings left behind are deleted at the next start."""
 
 from __future__ import annotations
 
@@ -18,12 +19,16 @@ import time
 from pathlib import Path
 
 from . import pcap, plan
-from .mac import PICTURES, Mac, Problem
+from .mac import PICTURES, Mac, Problem, Unread
 
 PAGE = "https://desowin.org/usbpcap/"
 BUFFER, LARGEST = 64 << 20, 16 << 20   # USBPcap's buffer and the largest transfer it keeps whole, bytes
 LEFT_FREE = 2e9                        # a recording stops before the disk is full
 NO_RECORDER, NO_CONTROLLER, FAILED = 3, 4, 5
+DISK_LOW, RECORDER_QUIT = 6, 7         # a recording that ended by itself
+ALIVE_SECONDS = 30                     # a tester that cannot be watched says it is there by touching `alive` this often at least
+ENDED = {DISK_LOW: "The recording stopped by itself because the disk was almost full, so its end is missing. Free disk space and record this step again.",
+         RECORDER_QUIT: "USBPcap stopped by itself in the middle, so the end of the recording is missing. Record this step again; if it happens again, restart Windows."}
 CANCELLED = 1223                       # ERROR_CANCELLED: the person pressed No
 _ID = re.compile(r"USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\\", re.I)
 
@@ -95,15 +100,25 @@ class Recording:
     """The second process, seen from the tester."""
 
     def __init__(self, handle, folder: Path):
-        self.handle, self.folder = handle, folder
+        self.handle, self.folder, self.touched = handle, folder, 0.0
 
     def poll(self):
+        if time.time() - self.touched > 2:   # for a recorder that cannot watch this process (another user's administrator)
+            self.touched = time.time()
+            try:
+                (self.folder / "alive").touch()
+            except OSError:
+                pass
         code = ctypes.c_ulong()
         ctypes.windll.kernel32.GetExitCodeProcess(ctypes.c_void_p(self.handle), ctypes.byref(code))
         return None if code.value == 259 else code.value   # 259: still running
 
     def terminate(self):
         (self.folder / "stop").touch()
+
+    def kill(self):
+        """May be refused: the recorder runs as administrator. The caller does not wait for it for ever."""
+        ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(self.handle), 1)
 
 
 def _as_administrator(arguments: list) -> int:
@@ -198,16 +213,54 @@ class Windows(Mac):
     def recorded(self, log: Path) -> int:
         return sum(p.stat().st_size for p in self.raw(log).glob("*.pcap")) if self.raw(log).is_dir() else 0
 
-    def finish(self, log: Path, product: int) -> None:
+    def finish(self, log: Path, product: int) -> dict:
+        """Makes the log from the raw recording. The raw one is deleted only when the log is whole or can never be made;
+        after a full disk it stays, the half-written log goes, and `Unread` says that it can be read again."""
         folder = self.raw(log)
+        sources = sorted(folder.glob("*.pcap"))
+        made = [log, Path(f"{log}.bulk")]
+        need = min(sum(p.stat().st_size for p in sources), 8 << 30) + 200e6   # the log is never larger than the raw recording
+        free = shutil.disk_usage(log.parent).free
+        if free < need:
+            raise Unread(f"The disk is too full to read the recording: {(need - free) / 1e9:.1f} GB more must be free. Nothing is lost yet. "
+                         "Leave the tester open, free some disk space and press Read the recording again.")
+        lost = {}
         try:
-            kept = pcap.convert(sorted(folder.glob("*.pcap")), log, plan.VENDOR_ID, product)
+            kept = pcap.convert(sources, log, plan.VENDOR_ID, product, lost=lost)
+            whole = all(p.is_file() for p in made) and made[0].stat().st_size > 0
         except pcap.NotARecording as e:
-            raise Problem(f"The recording cannot be read: {e}.") from e
-        finally:
+            self._forget(made)
             self._delete(folder)
+            raise Problem(f"The recording cannot be read: {e}.") from e
+        except OSError as e:
+            self._forget(made)
+            raise Unread("The recording could not be read, most likely because the disk is full. Nothing is lost yet. "
+                         f"Leave the tester open, free some disk space and press Read the recording again. ({e.strerror or e})") from e
+        if not whole:
+            self._forget(made)
+            raise Unread("The recording could not be written to the disk. Leave the tester open, free some disk space and press Read the recording again.")
+        self._delete(folder)
         if not kept:
+            self._forget(made)
             raise Problem("The recording holds nothing of the scanner. Connect it to another USB port, restart Windows and try again.")
+        return {k: v for k, v in lost.items() if v}
+
+    @staticmethod
+    def _forget(files: list) -> None:
+        for path in files:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def ended(self, process) -> str:
+        return ENDED.get(process.poll(), "")
+
+    def kill(self, process) -> None:
+        process.kill()
+
+    def discard(self, copies: Path) -> None:
+        pass
 
     @staticmethod
     def _delete(folder: Path) -> None:
@@ -218,10 +271,15 @@ class Windows(Mac):
             time.sleep(0.25)
         raise Problem(f"The raw recording could not be deleted. It may hold what other USB devices sent, so delete this folder yourself: {folder}")
 
-    def clean(self, folder: Path) -> None:
-        """Raw recordings left by a tester that was closed in the middle."""
-        for left in folder.glob("raw-*"):
-            self._delete(left)
+    def sweep(self, home: Path, spare: set = frozenset()) -> int:
+        """Deletes the raw recordings a tester that crashed or was closed in the middle has left, in every test of the
+        folder: they hold what other USB devices sent. `spare`: those that still wait to be read."""
+        count = 0
+        for left in home.glob("test-*/raw-*"):
+            if left not in spare:
+                self._delete(left)
+                count += 1
+        return count
 
     def facts(self) -> dict:
         return {"windows": platform.version(), "processor": platform.processor()}
@@ -291,6 +349,7 @@ def record(folder: Path, parent: int) -> int:
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenProcess.restype = ctypes.c_void_p
     tester = kernel.OpenProcess(0x00100000, False, parent)   # SYNCHRONIZE: to notice when it is gone
+    alive = folder / "alive"                                 # where that is refused, the tester touches this file
     files = [folder / f"{name.rsplit(chr(92), 1)[-1]}.pcap" for name in hub]
     running = [subprocess.Popen([str(program), "-d", name, "-o", str(file), "-s", str(LARGEST), "-b", str(BUFFER), "-A", "--inject-descriptors"],
                                 creationflags=0x08000000) for name, file in zip(hub, files)]
@@ -301,14 +360,22 @@ def record(folder: Path, parent: int) -> int:
                 return FAILED
             time.sleep(0.1)
         (folder / "started").touch()
+        code, born = 0, time.time()
         while not (folder / "stop").exists():
-            if any(p.poll() is not None for p in running) or shutil.disk_usage(folder).free < LEFT_FREE:
+            if any(p.poll() is not None for p in running):
+                code = RECORDER_QUIT
                 break
-            if not tester or kernel.WaitForSingleObject(ctypes.c_void_p(tester), 0) == 0:
+            if shutil.disk_usage(folder).free < LEFT_FREE:
+                code = DISK_LOW
+                break
+            if tester:
+                if kernel.WaitForSingleObject(ctypes.c_void_p(tester), 0) == 0:
+                    break
+            elif time.time() - (alive.stat().st_mtime if alive.exists() else born) > ALIVE_SECONDS:
                 break
             time.sleep(0.2)
         time.sleep(1)   # the last transfers reach the file
-        return 0
+        return code
     finally:
         for p in running:
             p.kill()

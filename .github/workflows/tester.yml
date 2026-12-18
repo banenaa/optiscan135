@@ -1,9 +1,11 @@
 # The scanner tester (tools/tester) for Windows: its tests, the program, and a start of it without a window. The result is kept
 # as an artifact of the run; a release of the tester is made by hand. The Mac one is built with tools/tester/build.sh.
+# Runs for the tester's own branch and for main, where the tester is merged, when something of the tester changed.
 name: tester
 on:
   push:
-    branches: [scanner-tester]
+    branches: [scanner-tester, main]
+    paths: ["tools/tester/**", "tools/usbtrace/**", "tests/test_tester.py", "packaging/notices.py", ".github/workflows/tester.yml"]
   workflow_dispatch:
 permissions:
   contents: read

@@ -39,7 +39,7 @@ MODELS = {
     0x130D: Model("OpticFilm 8200i", True, "GL845", SCANS, "SANE and pyopticfilm scan with it.", names=("OpticFilm 8200i SE", "OpticFilm 8200i Ai")),
     0x1406: Model("OpticFilm 120", True, "", PARTLY, "Only Plustek's settings file has been seen; no recording.", medium=True, top=5300, wanted=True),
     0x1422: Model("OpticFilm 135", False, "GL126", OURS, "Fully recorded and driven by OptiScan.", loader=True),
-    0x1436: Model("OpticFilm 135i", True, "GL128", SCANS, "pyopticfilm scans with it; a recording of Plustek's own program is missing.", loader=True, wanted=True),
+    0x1436: Model("OpticFilm 135i", True, "GL128", SCANS, "pyopticfilm scans with it; a recording of Plustek's own program with infrared is missing.", loader=True, wanted=True),
     0x181F: Model("OpticFilm 8300i", True, "GL128", SCANS, "pyopticfilm scans with the SE; no recording is known to come from an Ai.",
                   names=("OpticFilm 8300i Ai", "OpticFilm 8300i SE"), wanted=True),
     0x1820: Model("Film scanner 1820", True, "", PARTLY, "Only a settings file of Plustek's, close to the 8300i's; its name is not known.", wanted=True),
@@ -92,6 +92,8 @@ class Step(NamedTuple):
     todo: tuple = ()
     needs_image: bool = False   # a recording without image data does not count
     usual: bool = True          # ticked in the choice of checks from the start
+    infrared: bool | None = None   # whether the recording must hold an infrared scan; None: the tester cannot tell
+    hint: str = ""              # what to try when it does not
 
 
 def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
@@ -111,6 +113,8 @@ def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
                else "Switch on the infrared dust removal (Infrared clean in VueScan).")
     same = "Leave everything else as in the scan at 3600 dpi."
     near = " If 3600 is not offered, take the nearest and write it in the note." if m.medium else ""
+    if m.loader and m.infrared:
+        return _checks_135i(m, program, opens, quit_it, insert)
     out = [
         Step("open", "Open and close the program", "record", "What the program sends before any scan: it wakes the scanner and reads its state.",
              (opens, "Wait until it shows the scanner as ready. Do not preview or scan.", quit_it), usual=m.level != OURS),
@@ -160,6 +164,75 @@ def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
     out.append(Step("buttons", "Press the buttons", "record", "Shows which signal each button on the scanner sends.",
                     (opens, "Press each button on the scanner once, from left to right, 5 seconds apart.",
                      "If a scan starts, let it finish.", quit_it, "Write the names of the buttons, in the order you pressed them, in the note.")))
+    return out
+
+
+def _checks_135i(m: Model, program: str, opens: str, quit_it: str, insert: str) -> list[Step]:
+    """The 135i: its infrared is what is wanted most, and the tester reads from each recording whether it was on
+    (tools/tester/infrared.py), so every scan says whether it has to be."""
+    quick = program == "QuickScan Plus"
+    if quick:
+        ir_off = "Open Preference and make sure that Remove Scratch/ Dust is not ticked."
+        ir_on = "Open Preference, tick Remove Scratch/ Dust and close Preference with OK."
+        hint = ("Open Preference again and look whether Remove Scratch/ Dust is still ticked; a scan with infrared takes clearly longer than one "
+                "without. Some versions of QuickScan Plus never switch infrared on: if it fails a second time, keep the recording and write so "
+                "in the note. VueScan does switch it on; its free trial is enough for the test.")
+        preview = "Make one preview (prescan) of the strip and do not scan. If your program has no preview, quit it and skip this step."
+        one = "Scan the strip."
+    else:
+        ir_off = "On the Filter tab set Infrared clean to None."
+        ir_on = ("On the Input tab set Media to Color negative. On the Filter tab set Infrared clean to Medium. "
+                 "If there is no Filter tab, press More at the bottom of the window.")
+        hint = ("Infrared clean is on the Filter tab, and VueScan shows it only while Media on the Input tab is a colour film (Color negative), "
+                "not B/W negative. Set it to Medium and scan again.")
+        preview = "Press Preview once and wait until the picture appears. Do not press Scan."
+        one = "Scan one frame."
+    told = "When the program has quit, the tester reads the recording and tells you whether infrared was really on."
+    out = [
+        Step("open", "Open and close the program", "record", "What the program sends before any scan: it wakes the scanner and reads its state.",
+             (opens, "Wait until it shows the scanner as ready. Do not preview or scan.", quit_it)),
+        Step("plain", "Scan at 3600 dpi", "record", "The basic scan: warm-up, calibration, motor and colour.",
+             (opens, "Choose colour negative, 3600 dpi. Leave the rest as it is.", ir_off, insert, one + " Wait until the picture appears.", quit_it),
+             True, infrared=False),
+        Step("infrared", "Scan with infrared", "record", "Shows how the infrared light is switched and read. This is the recording we need most.",
+             (opens, ir_on, "Scan the same film at 3600 dpi again.", quit_it, told), True, infrared=True, hint=hint),
+        Step("irpreview", "Preview with infrared", "record", "A preview is a quick scan of its own, and with infrared it is set up differently.",
+             (opens, "Leave infrared on, as in the step before.", preview, quit_it), infrared=True, hint=hint),
+        Step("low", "Scan at 1200 dpi", "record", "A second resolution shows which settings change with it.",
+             (opens, ir_off, "Choose 1200 dpi, with everything else as before.", "Scan the same film.", quit_it), True, infrared=False),
+        Step("top", f"Scan at {m.top} dpi", "record", "The highest resolution: the slowest motor and the whole sensor. The recording can be several GB.",
+             (opens, ir_off, f"Choose {m.top} dpi. Leave everything else as in the scan at 3600 dpi.", "Scan one frame, or the strip if the program scans only whole strips.", quit_it),
+             True, usual=False, infrared=False),
+        Step("panorama", "Scan a panorama", "record", "One long picture instead of six frames: how far the holder travels in one go.",
+             (opens, ir_off, "Put in the panoramic holder. If you have none, use the usual strip holder.",
+              "Choose the panorama mode in the program. If it has none, quit it and skip this step.", "Scan at 1200 dpi.", quit_it,
+              "Write in the note which holder you used."), True, infrared=False),
+    ]
+    if not quick:
+        out.append(Step("lock", "Scan with two exposures", "record", "The same frame with the usual and with twice the exposure shows how the scanner sets its exposure time.",
+                        (opens, ir_off, "Choose 1200 dpi and press Preview.",
+                         "On the Input tab tick Lock exposure. If it is not there, set Options on the Input tab to Professional; if it still is not there, quit VueScan and skip this step.",
+                         "Scan one frame.", "Under Lock exposure there is now RGB exposure with a number. Type a number twice as large and scan the same frame again.",
+                         quit_it, "Write both numbers in the note. Untick Lock exposure the next time you open VueScan."), True, infrared=False))
+    out += [
+        Step("bw", "Scan black-and-white film", "record", "Silver in the film stops infrared light, so dust removal fails on it. One scan without and one with infrared show how the scanner sees such film. Skip it if you have no such film.",
+             (opens, "Put in a strip of true black-and-white film (not one developed in colour chemistry, such as Ilford XP2).",
+              "Scan one frame at 3600 dpi with infrared off, as in the step Scan at 3600 dpi.",
+              ("Tick Remove Scratch/ Dust in Preference" if quick else "Keep Media on Color negative, or VueScan hides the infrared; set Infrared clean on the Filter tab to Medium")
+              + " and scan the same frame again.", quit_it, "Write the name of the film in the note."), True, usual=False, infrared=True, hint=hint),
+        Step("slides", "Scan mounted slides", "record", "The holder for slides is found and moved differently.",
+             (opens, ir_off, "Put in the holder with mounted slides and choose positive.", "Scan one slide at 1200 dpi.", quit_it), True, usual=False, infrared=False),
+        Step("ladder", "Scan at other resolutions", "record", "Each resolution has its own motor speed and sensor timing.",
+             (opens, ir_off, "Scan the same frame at 600, 1800 and 2400 dpi, one after another. Leave out what is not offered.", quit_it,
+              "Write the resolutions you scanned, in order, in the note."), True, usual=False, infrared=False),
+        Step("empty", "Scan with an empty holder", "record", "The lamp alone: how even the light is and how much the sensor takes.",
+             (opens, ir_off, "Put the holder in without film.", "Scan one frame at 1200 dpi.", quit_it), True, usual=False, infrared=False),
+        Step("cancel", "Cancel a scan", "record", "How the program stops a running scan and brings the scanner home safely.",
+             (opens, "Start a scan at 3600 dpi and press Cancel in the program after about 20 seconds.", "Wait until the scanner is quiet.", quit_it), usual=False),
+        Step("buttons", "Press the buttons", "record", "Shows which signal each button on the scanner sends.",
+             (opens, "Press each button on the scanner once, from left to right, 5 seconds apart.",
+              "If a scan starts, let it finish.", quit_it, "Write the names of the buttons, in the order you pressed them, in the note.")),
+    ]
     return out
 
 

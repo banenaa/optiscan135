@@ -15,14 +15,21 @@ Download for a Mac (Apple silicon or Intel) or a Windows PC: [releases](https://
 4. Watches the scanner being switched off for 30 seconds and on again, then records the USB traffic (`tools/usbtrace`) while
    the person makes each check in their program: opening it without a scan, 3600 dpi, infrared, 1200 dpi, the highest
    resolution, 120 film, a whole 35 mm strip (120, 120 Pro), a panorama (135, 135i), slides, multi-exposure, other resolutions, an empty holder, a cancelled scan, the buttons. Each
-   recording is measured at once: commands, image data, button signals, USB errors.
+   recording is measured at once: commands, image data, button signals, USB errors. With a 135i the tester also reads from
+   the register writes whether infrared was on (`infrared.py`) and says so when a scan "with infrared" has none, or a
+   plain one has it; its own steps are a preview with infrared, two exposures (VueScan's Lock exposure) and, not ticked,
+   black-and-white film without and with infrared.
 5. Asks after each recording whether the scanner behaved as usual.
-6. Packs the recordings, `report.md`, `state.json` and the saved pictures the person ticked into one zip.
+6. Packs the recordings, `report.md`, `state.json` and the saved pictures the person ticked into one zip: of a step
+   recorded several times the last whole recording, all of them only if the person ticks so. The home folder, the user's
+   name and e-mail addresses are taken out of the texts.
 
 The tester itself never opens the scanner and sends it nothing: only the chosen program drives it. Nothing is sent over the
-internet. The installed program is not changed on disk; a copy of it, which may share its settings and licence, signed ad hoc so that macOS lets the recorder in, is kept
-with the recordings in `~/OptiScan Scanner Tester`. A closed window loses nothing: choosing the same scanner goes on with
-the test that was not packed.
+internet. The installed program is not changed on disk; a copy of it, which may share its settings and licence, signed ad hoc so that macOS lets the recorder in, is made
+in `~/OptiScan Scanner Tester/programs` for each recording and deleted when the recording ends. Copies found there at the
+start (testers before 0.5 never deleted them) are shown on the first page and deleted when the person agrees; nothing
+outside that folder is touched, least of all a program's own settings and licence files in the Library folders. A closed
+window loses nothing: choosing the same scanner goes on with the test that was not packed.
 
 ## Try it and build it
 
@@ -36,7 +43,11 @@ application and its zip in `local/testerbuild`, for the kind of Mac it runs on.
 There the scanning program is not copied: USBPcap, a driver the person installs once, records the USB traffic, and the person
 opens the program and presses Finish the recording. USBPcap needs an administrator, so `windows.py` starts the tester once more for each recording
 and Windows asks. It records the controller the scanner hangs on with every device on it, a keyboard too; `pcap.py` keeps only
-the device whose descriptor is the scanner's, writes it in the format of `tools/usbtrace`, and the raw file is deleted at once.
+the device whose descriptor is the scanner's, writes it in the format of `tools/usbtrace`, and the raw file is deleted as
+soon as that log is whole. If the disk is too full to write it, the raw file stays and the page offers to read it again;
+raw files left by a tester that crashed are deleted at the next start. A recording that ended by itself (disk almost
+full, USBPcap gone) or has holes (transfers shorter than sent, requests without an answer) is said to be so on the page
+and in the report.
 The scanner's own driver stays as it is. `--pretend 1b00 --windows` shows these pages; `build_windows.py` and
 `.github/workflows/tester.yml` build the program on GitHub.
 
@@ -67,11 +78,32 @@ paper scanner; such a device is tested as unknown.
 ## Files
 
 `plan.py` models, programs and the texts of the steps; `run.py` the state of a test, the check of a recording, the archive;
+`infrared.py` whether a 135i's recording holds infrared;
 `mac.py` USB list, program copy and start; `windows.py` and `pcap.py` the same for Windows; `server.py` requests; `static/` the page; `entry.py` the window.
 Tests: `tests/test_tester.py`.
 
 ## Not tried
 
-With a real scanner and a real scanning program. SilverFast 9 was tried by one owner on a Mac (8200i, 2026-12-17): the
-re-signed copy warned that its connection to LaserSoft was not secure, and the owner's SilverFast then showed a licence
-error. The cause is not proved, but SilverFast is no longer offered on any system. VueScan may refuse to run as a copy too, or ask for its licence again. On Windows nothing was run with USBPcap yet. Linux is not supported.
+Two owners of a 135i have used it: QuickScan Plus 2.8.8.1 on an Intel Mac (tester 0.2; its "infrared" scan held no
+infrared) and VueScan 9.8.60 on Windows with USBPcap (0.4.1 and 0.4.3). What 0.5.0 adds has run only in the tests and
+with the made-up scanner: nothing of it with a real scanner, a real program or on a real Windows. Linux is not supported.
+
+SilverFast 9 was tried by one owner on a Mac (8200i, 2026-12-17): the re-signed copy warned that its connection to
+LaserSoft was not secure, and the owner's installed SilverFast then showed a licence error, later reported as working
+on mobile data and failing on the home Wi-Fi. The tester changed no network setting and wrote nothing outside its own
+folder, but testers 0.2 to 0.4.3 never removed the copy: it stayed in `~/OptiScan Scanner Tester/programs`. The cause is
+not proved. SilverFast is no longer offered on any system, and since 0.5.0 a copy left behind is offered for removal at
+the start. VueScan may refuse to run as a copy too, or ask for its licence again.
+
+## Versions
+
+- **0.5.0** (2026-12-18). The 135i: the tester checks each recording for infrared; clearer steps for QuickScan Plus and
+  VueScan (Infrared clean is on VueScan's Filter tab and needs a colour film as Media); new steps Preview with infrared,
+  Scan with two exposures (VueScan) and Scan black-and-white film (optional). Mac: the copy of the program is deleted
+  after every recording, leftovers of older versions are offered for removal, the recorder is loaded from the tester's
+  folder without the download mark, a program that does not quit is stopped after 20 s. Windows: a full disk no longer
+  loses a recording or leaves half a log in the archive; a recording that ended by itself or has holes is reported; raw
+  recordings left by a crash are deleted at the next start. Both: only the last whole recording of a step is packed
+  unless asked; e-mail addresses are taken out; the last page no longer asks for a public link first.
+- **0.4.3** (2026-12-17). SilverFast is no longer offered.
+- **0.4.1**. Opens at once; a build for Intel Macs. **0.4**. Windows, recording with USBPcap.

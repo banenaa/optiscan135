@@ -1,6 +1,6 @@
 // The scanner tester's page: asks the server for the state and draws the checklist and the step in hand.
 const $ = (id) => document.getElementById(id);
-let state = null, shown = null, drawn = "", seen = null, problem = "", asking = false;
+let state = null, shown = null, drawn = "", seen = null, problem = "", asking = false, stopped = false;
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -53,8 +53,8 @@ function list() {
   $("model").textContent = state.scanner ? state.scanner.name : "No scanner yet";
   $("steps").replaceChildren(...state.steps.map((s, i) => {
     const status = result(s.id).status || "open";
-    const mark = status === "done" ? "✓" : status === "skipped" ? "–" : status === "empty" || status === "check" ? "!" : i + 1;
-    const said = { done: "done", skipped: "skipped", empty: "nothing recorded", check: "needs an answer", open: "not done" }[status];
+    const mark = status === "done" ? "✓" : status === "skipped" ? "–" : ["empty", "check", "unread"].includes(status) ? "!" : i + 1;
+    const said = { done: "done", skipped: "skipped", empty: "nothing recorded", check: "needs an answer", unread: "not read yet", open: "not done" }[status];
     const b = el("button", { type: "button", class: status, disabled: !!state.busy || (!state.scanner && i > 0) || (!state.program && i > 1), onclick: () => show(s.id) },
       el("span", { class: "mark", "aria-hidden": "true" }, String(mark)), el("span", {}, s.title));
     b.setAttribute("aria-label", `${s.title}, ${said}`);
@@ -72,8 +72,18 @@ function modelTable() {
       el("br"), el("small", { class: "dim" }, m.known)), el("td", {}, m.level, el("br"), el("small", { class: "dim" }, m.chip || "chip not known")))))));
 }
 
+// What an earlier tester left in its own folder: copies of scanning programs, removed only when the person says so.
+function leftovers() {
+  if (!state.leftovers.length || state.busy) return null;
+  const names = state.leftovers.map((c) => `${c.name} (${size(c.bytes)})`).join(", ");
+  const fast = state.leftovers.some((c) => c.kind === "SilverFast");
+  return el("div", { class: "notice" }, el("p", {}, el("b", {}, "An earlier run of the tester left a copy of a scanning program: "), names, "."),
+    el("p", {}, `It is in ${state.copies} and is not needed any more.${fast ? " Do not open the copy of SilverFast: it may upset the licence of your SilverFast." : ""} Removing it deletes only this copy. Your installed program, its settings and its licence are not touched.`),
+    el("div", { class: "row" }, button("Remove the copy", () => act("leftovers"), true)));
+}
+
 function scannerStep() {
-  if (!seen) return [el("p", {}, "Looking for the scanner…")];
+  if (!seen) return [el("p", {}, problem ? "The tester could not look for the scanner." : "Looking for the scanner…"), problem ? el("div", { class: "row" }, button("Look again", look, true)) : null];
   const again = el("div", { class: "row" }, button("Look again", look, !seen.devices.length));
   if (!seen.devices.length) return [el("p", {}, "No Plustek scanner is connected. Connect its USB cable, switch it on and look again."), again, modelTable()];
   return [el("div", { class: "choices" }, ...seen.devices.map((d) => el("button", { type: "button", class: "choice", disabled: d.paper, onclick: () => act("scanner", { product: d.product }, goNext) },
@@ -100,11 +110,11 @@ function checksStep() {
 }
 
 function programStep() {
-  if (!seen) return [el("p", {}, "Looking for scanning programs…")];
+  if (!seen) return [el("p", {}, problem ? "The tester could not look for scanning programs." : "Looking for scanning programs…"), problem ? el("div", { class: "row" }, button("Look again", look, true)) : null];
   const again = button("Look again", look, !seen.programs.length);
   const noSilverFast = el("p", { class: "dim" }, "SilverFast cannot be used for the test, because the test may upset its licence. Please do not open it during the test.");
   if (!seen.programs.length) return [el("p", {}, "No QuickScan Plus or VueScan was found. Install the one you use with this scanner, check that it scans, and look again."), noSilverFast, el("div", { class: "row" }, again)];
-  return [el("p", {}, windows() ? "Choose the one you normally scan with." : "Choose the one you normally scan with. The tester records a copy of it. The installed program itself is not changed, but the copy may share its settings and licence."),
+  return [el("p", {}, windows() ? "Choose the one you normally scan with." : "Choose the one you normally scan with. For each recording the tester makes a copy of it, records the copy and deletes it when the recording has ended. The installed program itself is not changed, but the copy may share its settings and licence."),
     el("div", { class: "choices" }, ...seen.programs.map((p) => el("button", { type: "button", class: "choice", onclick: () => act("program", { path: p.path }, goNext) },
       el("b", {}, p.name), el("small", {}, p.version)))), noSilverFast, el("div", { class: "row" }, again)];
 }
@@ -138,19 +148,24 @@ function recordStep(step) {
   if (state.busy === "read") return [el("div", { class: "live" }, el("b", {}, "Checking the recording…"))];
   const r = result(step.id), start = (text, main) => button(text, () => act("record", { step: step.id }), main);
   const skip = button("Skip", () => act("skip", { step: step.id }, goNext));
+  if (r.status === "unread") return [el("p", {}, "The recording has been made but could not be read yet, most likely because the disk is too full. Nothing is lost. Leave the tester open, free some disk space and read it again."),
+    el("div", { class: "row" }, button("Read the recording again", () => act("reread", { step: step.id }), true), start("Record again", false), skip)];
   if (r.status === "empty") return [el("p", {}, step.needs_image ? windows() ? "No scan was recorded. The recording may have been finished before the scan." : "No scan was recorded. The program may have been closed before the scan, or macOS kept the recorder out." : "Too little was recorded. Keep the program open while you press the buttons."),
     measures(r.measured), todo(step), el("div", { class: "row" }, start("Record again", true), skip)];
   if (r.measured && r.status !== "skipped") {
     const note = el("textarea", { id: "note", value: r.note || "", maxLength: 2000 });
     const radio = (value, text) => el("label", {}, el("input", { type: "radio", name: "odd", value, checked: r.odd === (value === "yes") }), text);
-    return [el("p", {}, "The recording is good."), measures(r.measured),
+    const warnings = r.warnings || [], light = r.infrared && (r.infrared.toggle || r.infrared.separate);
+    return [warnings.length ? el("div", { class: "notice" }, el("p", {}, el("b", {}, "This recording is not what the step needs.")), ...warnings.map((w) => el("p", {}, w)),
+      el("p", { class: "dim" }, "Record it again if you can. If it cannot be helped, answer below and keep it: it is still useful, and the report says what happened."))
+      : el("p", {}, light ? "The recording is good, and infrared was on in it." : "The recording is good."), measures(r.measured),
       el("fieldset", {}, el("legend", {}, "Did the scanner sound and behave as usual?"), radio("no", "Yes, as usual"), radio("yes", "No, something was odd")),
       el("label", {}, step.id === "buttons" ? "Names of the buttons, in the order you pressed them" : "Anything to add? (optional)", note),
       el("div", { class: "row" }, button("Save and go on", () => {
         const odd = document.querySelector("input[name=odd]:checked");
         if (!odd) { problem = "Answer whether the scanner behaved as usual."; return draw(); }
         act("answer", { step: step.id, odd: odd.value === "yes", note: note.value }, goNext);
-      }, true), start("Record again", false))];
+      }, !warnings.length), start("Record again", !!warnings.length))];
   }
   return [todo(step), el("div", { class: "row" }, start("Start recording", true), skip)];
 }
@@ -159,29 +174,31 @@ function packStep() {
   if (state.busy === "pack") return [el("div", { class: "live" }, el("b", {}, "Making the file…"), el("progress", { id: "progress", max: 1, value: state.progress, "aria-label": "Progress" }))];
   if (state.archive) return [el("p", {}, el("b", {}, state.archive.name), ` is on your Desktop (${size(state.archive.bytes)}). Thank you!`),
     el("ol", { class: "todo" }, el("li", {}, "Put the file into a cloud folder you use: Google Drive, OneDrive, iCloud Drive, Dropbox."), el("li", {}, "Make a link to it that others can open."),
-      el("li", {}, "Post the link on GitHub, or send it to the person who asked you.")),
+      el("li", {}, "Send the link by e-mail or a private message to the person who asked you. Post it on GitHub only if you do not mind that anyone can then download the file with the pictures you scanned: what is written there is public.")),
     el("div", { class: "row" }, button("Show the file", () => act("reveal"), true), button("Open GitHub", () => act("tell"))),
-    el("p", { class: "dim" }, windows() ? "After sending it you can delete the folder “OptiScan Scanner Tester” in your user folder. USBPcap can be uninstalled in Windows Settings." : "After sending it you can move the folder “OptiScan Scanner Tester” in your home folder to the Trash.")];
+    el("p", { class: "dim" }, windows() ? "After sending it you can delete the folder “OptiScan Scanner Tester” in your user folder. USBPcap can be uninstalled in Windows Settings." : "After sending it you can move the folder “OptiScan Scanner Tester” in your home folder to the Trash. The copy of your scanning program has already been deleted from it.")];
   const recorded = state.steps.filter((s) => result(s.id).measured);
   if (!recorded.length) return [el("p", {}, "Nothing has been recorded yet. Go back to a scan in the list.")];
   const open = state.steps.filter((s) => s.kind === "record" && !settled(s.id));
   const pictures = state.pictures.length ? el("div", { class: "files" }, ...state.pictures.map((p) => el("label", {},
     el("input", { type: "checkbox", class: "picture", value: p.id }), `${p.name} (${size(p.bytes)})`))) : null;
+  const every = state.earlier.files ? el("label", {}, el("input", { type: "checkbox", id: "every" }),
+    ` Also include the earlier attempts of steps you recorded more than once (${size(state.earlier.bytes)} more). Usually not needed.`) : null;
   return [open.length ? el("p", {}, `Not finished: ${open.map((s) => s.title).join(", ")}. You can make the file without them.`) : null,
-    el("p", {}, `The file holds the recordings, your answers, ${windows() ? "the processor and the version of Windows" : "the model of this Mac and the version of macOS"}. The recordings contain the film you scanned, so anyone with the file can see those pictures.`),
+    el("p", {}, `The file holds the recordings, your answers, ${windows() ? "the processor and the version of Windows" : "what the scanning program printed while it ran, the model of this Mac and the version of macOS"}. Your user name and e-mail addresses are taken out of the texts. The recordings contain the film you scanned, so anyone with the file can see those pictures.`),
     el("p", {}, "The pictures your program saved are useful for comparison. Look for them and tick the ones to include." + (windows() ? "" : " macOS may ask for access to your folders.")),
-    pictures, el("div", { class: "row" }, button("Make the file", () => act("pack", { pictures: [...document.querySelectorAll(".picture:checked")].map((c) => Number(c.value)) }), true),
+    pictures, every, el("div", { class: "row" }, button("Make the file", () => act("pack", { pictures: [...document.querySelectorAll(".picture:checked")].map((c) => Number(c.value)), every: !!$("every")?.checked }), true),
       button("Look for saved pictures", () => act("pictures", {}, () => { if (!state.pictures.length) throw new Error("No pictures saved since this test began were found."); })))];
 }
 
 function draw(force = false) {
   if (!state) return;
   if (!shown || !state.steps.some((s) => s.id === shown)) shown = nextOpen();
-  const said = problem || state.error;
+  const said = problem || state.error || (stopped ? "The tester does not answer. If this stays, close this window and open the tester again." : "");
   $("error").hidden = !said;
   $("error").textContent = said;
   // redrawn only when something other than a running number changed: a half-written note must stay
-  const now = JSON.stringify([shown, state.busy, state.phase, state.results, state.scanner, state.program, state.archive, state.pictures, state.label, state.checks, state.ready, seen]);
+  const now = JSON.stringify([shown, state.busy, state.phase, state.results, state.scanner, state.program, state.archive, state.pictures, state.label, state.checks, state.ready, state.leftovers, state.notes, state.earlier, seen]);
   if (!force && now === drawn) {
     if ($("left")) $("left").textContent = state.left;
     if ($("recorded")) $("recorded").textContent = `${size(state.recorded)} so far`;
@@ -192,7 +209,8 @@ function draw(force = false) {
   list();
   const step = state.steps.find((s) => s.id === shown);
   const body = { scanner: scannerStep, program: programStep, recorder: recorderStep, checks: checksStep, cycle: cycleStep, record: recordStep, pack: packStep }[step.kind](step);
-  $("card").replaceChildren(el("h2", {}, step.title), el("p", { class: "why" }, step.why), ...body.filter(Boolean));
+  const first = ["scanner", "program"].includes(step.kind) ? [leftovers(), ...state.notes.map((n) => el("p", { class: "dim" }, n))] : [];
+  $("card").replaceChildren(el("h2", {}, step.title), el("p", { class: "why" }, step.why), ...[...first, ...body].filter(Boolean));
 }
 
 window.stillBusy = () => { problem = "The tester is still working. Finish or end this step before you close the window."; draw(); };
@@ -201,8 +219,9 @@ async function tick() {
   if (!asking) {
     try {
       const fresh = await ask("state");
+      stopped = false;
       if (!asking) { state = fresh; draw(); }
-    } catch { problem = "The tester has stopped. Close this window and open it again."; draw(); }
+    } catch { stopped = true; draw(); }
   }
   setTimeout(tick, state?.busy ? 400 : 1500);
 }

@@ -3,6 +3,7 @@ state.json of the test's folder after every change, so that a closed window lose
 
 from __future__ import annotations
 
+import errno
 import json
 import re
 import shutil
@@ -11,16 +12,18 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import plan
-from .mac import Problem
+from . import infrared, plan
+from .mac import Problem, Unread
 
-VERSION = "0.4.3"
+VERSION = "0.5.0"
+END_SECONDS = 20                            # a program that was asked to quit and has not is stopped after this long
 FREE_GB = 10
 OFF_SECONDS = 30
 MIN_TRANSFERS, MIN_IMAGE = 100, 5_000_000   # less than this is not a scan
 GONE = {"e00002c0", "e00002ed"}             # no device, not responding: the scanner was switched off or unplugged
 GONE |= {"c0007000", "c0000e00", "c0010000"}   # the same from Windows, and a wait for a button that was given up
 _FIELD = re.compile(r"(\w+)=(\S+)")
+_MAIL = re.compile(r"[\w.+-]+(?:@|%40)[\w-]+(?:\.[\w-]+)+")
 
 
 def measure(log: Path) -> dict:
@@ -59,6 +62,14 @@ def good(step: plan.Step, m: dict) -> bool:
     return m["commands"] >= MIN_TRANSFERS and (not step.needs_image or m["image_bytes"] >= MIN_IMAGE)
 
 
+def _holes(lost: dict) -> str:
+    """What the recorder lost, in words; a wait or two that nothing answered at the end are the usual ones for a button."""
+    parts = [f"{lost['clipped']} transfers are shorter than what the scanner sent"] if lost.get("clipped") else []
+    parts += ["the file ends in the middle of a transfer"] if lost.get("cut") else []
+    parts += [f"{lost['unanswered']} requests have no answer"] if lost.get("unanswered", 0) > 4 else []
+    return f"The recorder lost part of the data: {', '.join(parts)}. Record again if you can; a lower resolution loses less." if parts else ""
+
+
 class Run:
     def __init__(self, system, home: Path, desktop: Path, off_seconds: float = OFF_SECONDS):
         self.system, self.home, self.desktop, self.off_seconds = system, home, desktop, off_seconds
@@ -74,6 +85,9 @@ class Run:
         self.progress = 0.0
         self.cancel = threading.Event()
         self.found: list[Path] = []      # pictures offered for the archive
+        self.copies = home / "programs"  # where the Mac's copy of the scanning program is while it is recorded
+        self.leftovers: list[dict] = []  # copies found there at the start
+        self.notes: list[str] = []       # what the tester did by itself, for the first page
 
     @staticmethod
     def _blank() -> dict:
@@ -104,12 +118,57 @@ class Run:
             part.write_text(json.dumps(self.data, indent=1))
             part.replace(self.folder / "state.json")
 
+    def start(self) -> None:
+        """Once, when the tester opens: what an earlier one left behind."""
+        with self.lock:
+            self._sweep()
+            self.leftovers = self.system.leftovers(self.copies)
+
+    def _sweep(self) -> None:
+        """Raw recordings of a tester that crashed, in every test of the folder; those that wait to be read stay."""
+        spare = set()
+        for path in self.home.glob("test-*/state.json"):
+            try:
+                results = json.loads(path.read_text()).get("results", {})
+            except (OSError, ValueError, AttributeError):
+                continue
+            spare |= {path.parent / f"raw-{Path(r['raw']).stem}" for r in results.values() if isinstance(r, dict) and r.get("status") == "unread" and r.get("raw")}
+        try:
+            count = self.system.sweep(self.home, spare)
+        except Problem as e:
+            self.notes.append(str(e))
+            return
+        if count:
+            self.notes.append("A recording that an earlier run of the tester left unfinished was deleted: it still held what other USB devices had sent.")
+
+    def remove_leftovers(self) -> None:
+        with self.lock:
+            self._idle()
+            self.system.remove_copies(self.copies)
+            self.leftovers = self.system.leftovers(self.copies)
+
+    def _attempts(self, every: bool = False) -> list[Path]:
+        """The files of the recordings that go into the archive: of each step the last one that was whole (the last one
+        made, if none was), or all of them. A file no result names, such as a half-written one, is never taken."""
+        names = []
+        for result in self.data["results"].values():
+            files = result.get("files") or []
+            kept = result.get("kept") if result.get("kept") in files else None
+            names += files if every else [kept or files[-1]] if files else []
+        paths = []
+        for name in dict.fromkeys(names):
+            for path in (self.folder / name, self.folder / f"{name}.bulk", (self.folder / name).with_suffix(".program.txt")):
+                if path.is_file() and path.name.startswith("usb-"):
+                    paths.append(path)
+        return paths
+
     def snapshot(self) -> dict:
         with self.lock:
             recorded = 0
             if self.busy == "record" and self.log:
                 recorded = self.system.recorded(self.log)
             model, picked = self.model(), {s.id for s in self.steps()}
+            more = [p for p in self._attempts(True) if p not in self._attempts()] if self.folder and not self.busy else []
             return {"label": self.data.get("label", ""), "names": list(model.names), "known": model.known,
                     "checks": [{"id": c.id, "title": c.title, "why": c.why, "usual": c.usual, "on": c.id in picked}
                                for c in plan.checks(model, self._program(), self.system.by_hand)],
@@ -118,6 +177,8 @@ class Run:
                     "results": self.data["results"], "archive": self.data["archive"], "busy": self.busy, "phase": self.phase,
                     "left": max(0, round(self.until - time.time())) if self.phase == "wait" else 0, "error": self.error,
                     "recorded": recorded, "progress": self.progress, "folder": str(self.folder or ""),
+                    "leftovers": self.leftovers, "notes": self.notes, "copies": str(self.copies),
+                    "earlier": {"files": len(more), "bytes": sum(p.stat().st_size for p in more)},
                     "steps": [s._asdict() for s in self.steps()],
                     "pictures": [{"id": i, "name": p.name, "bytes": p.stat().st_size if p.exists() else 0}
                                  for i, p in enumerate(self.found)]}
@@ -159,7 +220,7 @@ class Run:
                 self.folder = self.home / f"test-{product:04x}-{time.strftime('%Y%m%d-%H%M%S')}"
                 self.folder.mkdir(parents=True, exist_ok=True)
                 self.data = self._blank()
-            self.system.clean(self.folder)
+            self._sweep()
             self.data["scanner"], self.error, self.found = device, "", []
             self.data["results"]["scanner"] = {"status": "done"}
             self.save()
@@ -238,8 +299,15 @@ class Run:
                 job()
             except Problem as e:
                 problem = str(e)
+            except OSError as e:
+                if e.errno == errno.ENOSPC:
+                    problem = "The disk is full. Free some space and try again."
+                elif isinstance(e, PermissionError):
+                    problem = f"The tester is not allowed to write {e.filename or 'a file'}. Check that the folder can be written to, and try again."
+                else:
+                    problem = f"Something went wrong with a file: {e.strerror or e} ({e.filename or type(e).__name__})."
             except Exception as e:
-                problem = f"{type(e).__name__}: {e}"
+                problem = f"Something went wrong inside the tester ({type(e).__name__}: {e}). Please tell us about it."
             with self.lock:
                 self.busy, self.phase, self.process, self.error = None, "", None, problem
         threading.Thread(target=work, daemon=True).start()
@@ -289,27 +357,88 @@ class Run:
             self._work("prepare", lambda: self._record(step))
 
     def _record(self, step: plan.Step) -> None:
-        binary = self.system.prepare(self.data["program"], self.home / "programs")
-        if self.cancel.is_set():
-            return
-        log = self.folder / f"usb-{time.strftime('%Y%m%d-%H%M%S')}-{step.id}.log"
-        with self.lock:
-            self.log, self.process = log, self.system.launch(binary, log)
-            self.busy = "record"
-        while self.process.poll() is None:
-            if self.cancel.wait(0.3):
-                self.process.terminate()
-                while self.process.poll() is None:
-                    time.sleep(0.1)
+        try:
+            binary = self.system.prepare(self.data["program"], self.copies)
+            if self.cancel.is_set():
+                return
+            log = self.folder / f"usb-{time.strftime('%Y%m%d-%H%M%S')}-{step.id}.log"
+            with self.lock:
+                self.log, self.process = log, self.system.launch(binary, log)
+                self.busy = "record"
+            process, killed = self.process, False
+            while process.poll() is None:
+                if self.cancel.wait(0.3):
+                    process.terminate()
+                    killed = self._wait_for_the_end(process)
+        finally:
+            self.system.discard(self.copies)   # no copy of a scanning program outlives its recording
         with self.lock:
             self.busy = "read"
-        self.system.finish(log, self.data["scanner"]["product"])
-        measured = measure(log)
+        self._read(step, log, {"stopped": self.cancel.is_set() and not self.system.by_hand, "killed": killed,
+                               "exit": process.poll(), "cut": self.system.ended(process)})
+
+    def _wait_for_the_end(self, process) -> bool:
+        """After the program was asked to quit: waits, then stops the one the tester itself started, and never waits for
+        ever. Returns whether it had to be stopped."""
+        end = time.time() + END_SECONDS
+        while process.poll() is None:
+            if time.time() > end:
+                self.system.kill(process)
+                end = time.time() + 5
+                while process.poll() is None:
+                    if time.time() > end:
+                        raise Problem("The recorder does not stop. Restart Windows and record this step again." if self.system.by_hand else
+                                      "The program does not quit. Restart the Mac and record this step again.")
+                    time.sleep(0.1)
+                return True
+            time.sleep(0.1)
+        return False
+
+    def _read(self, step: plan.Step, log: Path, how: dict) -> None:
+        """Makes a result of a recording that has ended."""
         with self.lock:
-            old = self.data["results"].get(step.id, {})
-            self.data["results"][step.id] = {"status": "check" if good(step, measured) else "empty", "measured": measured,
-                                             "files": [*old.get("files", []), log.name], "stopped": self.cancel.is_set() and not self.system.by_hand}
+            old = {k: v for k, v in self.data["results"].get(step.id, {}).items() if k in ("files", "kept")}
+        try:
+            lost = self.system.finish(log, self.data["scanner"]["product"])
+        except Unread:
+            with self.lock:
+                self.data["results"][step.id] = {**old, "status": "unread", "raw": log.name, "how": how}
+                self.save()
+            raise
+        measured = {**measure(log), **lost}
+        whole = good(step, measured) and not how.get("cut")
+        warnings = [w for w in (how.get("cut"), _holes(lost)) if w]
+        result = {**old, "status": "check" if good(step, measured) else "empty", "measured": measured,
+                  "files": [*old.get("files", []), log.name], "stopped": how.get("stopped", False)}
+        if how.get("killed"):
+            result["killed"] = True
+        if how.get("exit"):
+            result["exit"] = how["exit"]
+        if whole:
+            result["kept"] = log.name
+        if step.infrared is not None and good(step, measured):
+            seen = infrared.passes(log)
+            result["infrared"] = seen
+            if step.infrared and not any(seen.values()):
+                warnings.append("Infrared did not switch on in this recording: the scanner was never told to use its infrared light. " + step.hint)
+            elif not step.infrared and any(seen.values()):
+                warnings.append("Infrared was on in this recording, and this step needs a scan without it. Switch the infrared dust removal off in the program and record again.")
+        if warnings:
+            result["warnings"] = warnings
+        with self.lock:
+            self.data["results"][step.id] = result
             self.save()
+
+    def reread(self, name: str) -> None:
+        """Reads once more a recording that could not be read, because the disk was full."""
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            step = self.step(name, "record")
+            result = self.data["results"].get(name, {})
+            if result.get("status") != "unread":
+                raise Problem("There is no recording here that waits to be read.")
+            self._work("read", lambda: self._read(step, self.folder / result["raw"], result.get("how", {})))
 
     def stop(self) -> None:
         """Ends the wait for the power switch, or the program that is being recorded. Nothing else can be stopped."""
@@ -330,7 +459,7 @@ class Run:
                  f"- USB: 07b3:{scanner['product']:04x}, version {scanner['version']:04x}, {scanner.get('usb_name') or 'no name'}",
                  f"- Program: {program.get('name', 'none')} {program.get('version', '')}".rstrip(), f"- Tester: {VERSION}"]
         lines += [f"- {k}: {v}" for k, v in self.system.facts().items()]
-        lines += ["", "| Step | Result | Commands | Image data | Button signals | USB errors | Odd |", "|---|---|---|---|---|---|---|"]
+        lines += ["", "| Step | Result | Commands | Image data | Button signals | USB errors | Infrared | Odd |", "|---|---|---|---|---|---|---|---|"]
         notes = []
         picked = {s.id for s in self.steps()}
         every = [s for s in self.steps() if s.kind == "cycle"] + [
@@ -340,12 +469,17 @@ class Run:
             m = r.get("measured")
             cells = [m["commands"], f"{m['image_bytes'] / 1e6:.0f} MB", m["signals"], m["errors"]] if m else [""] * 4
             odd = "" if "odd" not in r else "yes" if r["odd"] else "no"
-            lines.append("| " + " | ".join(map(str, [step.title, r.get("status", "not done"), *cells, odd])) + " |")
+            seen = r.get("infrared")
+            light = "" if seen is None else "no" if not any(seen.values()) else ", ".join(f"{k} {v}" for k, v in seen.items() if v)
+            lines.append("| " + " | ".join(map(str, [step.title, r.get("status", "not done"), *cells, light, odd])) + " |")
             if r.get("note"):
                 notes.append(f"- {step.title}: " + " ".join(r["note"].split()))
+            notes += [f"- {step.title}, the tester: {w}" for w in r.get("warnings", [])]
+            if len(r.get("files", [])) > 1:
+                notes.append(f"- {step.title}: recorded {len(r['files'])} times; whole: {r.get('kept', 'none')}")
         return "\n".join(lines + (["", "## Notes", "", *notes] if notes else [])) + "\n"
 
-    def pack(self, pictures: list[int]) -> None:
+    def pack(self, pictures: list[int], every: bool = False) -> None:
         with self.lock:
             self._idle()
             self._has_scanner()
@@ -353,12 +487,13 @@ class Run:
                 raise Problem("Nothing has been recorded yet.")
             chosen = [self.found[i] for i in pictures if isinstance(i, int) and 0 <= i < len(self.found)]
             self.progress = 0.0
-            self._work("pack", lambda: self._pack(chosen))
+            self._work("pack", lambda: self._pack(chosen, bool(every)))
 
-    def _pack(self, pictures: list[Path]) -> None:
-        """Only the test's own files and the chosen pictures; the person's home folder is taken out of the texts."""
+    def _pack(self, pictures: list[Path], every: bool = False) -> None:
+        """Only the recordings the results name and the chosen pictures; of a step recorded several times the last whole
+        one, unless `every`. The person's home folder and e-mail addresses are taken out of the texts."""
         name = f"scanner-test-{self.data['scanner']['product']:04x}-{time.strftime('%Y%m%d-%H%M%S')}"
-        files = [p for p in sorted(self.folder.iterdir()) if p.name.startswith("usb-") and p.is_file()]
+        files = self._attempts(every)
         total = sum(p.stat().st_size for p in files + pictures) or 1
         if shutil.disk_usage(self.desktop).free < total + 1e9:
             raise Problem("There is not enough free disk space for the file. Free some and try again.")
@@ -366,8 +501,8 @@ class Run:
         done = 0
         try:
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
-                z.writestr(f"{name}/report.md", self._private(self.report()))
-                z.writestr(f"{name}/state.json", self._private(json.dumps(self.data, indent=1)))
+                z.writestr(f"{name}/report.md", self._private(self.report(), words=False))
+                z.writestr(f"{name}/state.json", self._private(json.dumps(self.data, indent=1), words=False))
                 taken = set()
                 for path in files + pictures:
                     inside = path.name
@@ -395,9 +530,15 @@ class Run:
             self.save()
 
     @staticmethod
-    def _private(text: str) -> str:
+    def _private(text: str, words: bool = True) -> str:
+        """Without the home folder, the user's name and e-mail addresses. `words`: the name wherever it stands as a word
+        (what a program printed); otherwise only as a part of a path, so that a user called "scanner" does not rename
+        the keys of state.json."""
         home = Path.home()
-        return re.sub(rf"\b{re.escape(home.name)}\b", "user", text.replace(str(home), "~").replace(str(home).replace("\\", "\\\\"), "~"))
+        text = text.replace(str(home), "~").replace(str(home).replace("\\", "\\\\"), "~")
+        name = re.escape(home.name)
+        text = re.sub(rf"\b{name}\b" if words else rf"(?<=[/\\]){name}(?!\w)", "user", text)
+        return _MAIL.sub("(e-mail)", text)
 
     def reveal(self) -> None:
         if self.data["archive"]:

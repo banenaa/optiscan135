@@ -33,6 +33,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px
 .choices { display: grid; gap: 10px; margin: 18px 0; }
 .choice { display: flex; justify-content: space-between; gap: 12px; text-align: left; padding: 14px 16px; }
 .choice small, .dim { color: var(--dim); }
+.notice { max-width: 660px; background: #3d3520; border-left: 4px solid var(--accent); padding: 4px 16px 12px; border-radius: 4px; margin: 0 0 20px; }
 #error { max-width: 660px; background: #482c28; border-left: 4px solid var(--bad); padding: 12px 16px; border-radius: 4px; margin-bottom: 24px; }
 .live { background: var(--well); border-radius: 8px; padding: 20px; margin: 18px 0; }
 .live b { font-size: 20px; display: block; }
