@@ -71,9 +71,15 @@ def normalize_cmy(cmy) -> list[float]:
     return [round(v - low, 4) for v in values]
 
 
+class Clean(dict):
+    """Settings as `clean` leaves them (and `slide` and `mono` after it, which copy them). `render` and `render_wide`
+    take these as they are: `slide` may put a slide's contrast below LIMITS, as the page's shader takes it, and a
+    second clean would clamp it back (a slide's contrast 0.5 to 0.9 once gave the same file)."""
+
+
 def clean(settings: dict | None) -> dict:
     """Settings with defaults for what is missing, everything in range."""
-    s = copy.deepcopy(DEFAULTS)
+    s = Clean(copy.deepcopy(DEFAULTS))
     for key, value in (settings or {}).items():
         if key in s:
             s[key] = value
@@ -244,7 +250,7 @@ def sector_label(settings: dict, mode: str, k: int, step: float) -> str:
 def render(d: np.ndarray, settings: dict, exposure: float, black: float, white: float, pivot: float) -> np.ndarray:
     """Balanced density 0..1 (..., 3) -> sRGB-encoded 0..1, float32. The same
     steps in the same order as the fragment shader."""
-    s = clean(settings)
+    s = settings if isinstance(settings, Clean) else clean(settings)
     d = np.asarray(d, dtype=np.float32)
     d = np.clip(d + 3.0 * PURITY * (d - d.mean(axis=-1, keepdims=True)), 0.0, 1.0)
     floor = 10.0**-RANGE
@@ -313,7 +319,7 @@ def render_wide(d: np.ndarray, settings: dict, exposure: float, black: float, wh
     per-channel curve is continued outside 0..1 (see `extend`). Pixels that `render` never clipped
     come out the same. With `clipped` also returns the mask of pixels at which `render` clips
     somewhere (a test uses it)."""
-    s = clean(settings)
+    s = settings if isinstance(settings, Clean) else clean(settings)
     d = np.asarray(d, dtype=np.float32)
     hit = np.zeros(d.shape[:-1], dtype=bool)
 

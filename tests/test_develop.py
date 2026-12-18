@@ -356,6 +356,15 @@ class Slide(unittest.TestCase):
         t = (develop.slide_light(p, n["high"]) - floor) / (1.0 - floor)
         self.assertLess(np.abs(v - np.where(t <= 0.0031308, t * 12.92, 1.055 * t ** (1 / 2.4) - 0.055)).max(), 1e-4)
 
+    def test_a_contrast_below_the_default_is_kept_as_the_page_shows_it(self):
+        # chain.slide counts a slide's contrast from the film's own (contrast / CONTRAST), as ring.js slide() does for
+        # the shader; the file must not clamp it again to LIMITS (0.5): sliders 0.5 to 0.9 once gave the same file.
+        d = np.random.default_rng(5).random((64, 3)).astype(np.float32)
+        for render in (chain.render, chain.render_wide):
+            flat, less = (render(d, chain.slide(chain.clean({"contrast": c})), 1.0, 0.0, 1.0, 0.4) for c in (0.6, 0.9))
+            self.assertGreater(np.abs(flat - less).max(), 1e-3, render.__name__)
+            self.assertLess(np.abs(flat - 0.4).mean(), np.abs(less - 0.4).mean(), render.__name__)  # flatter: nearer the pivot
+
     def test_a_lighter_place_of_the_film_is_lighter_in_the_picture(self):
         p = np.full((300, 260, 3), 2000.0)
         p[:, 130:] = 40000.0
