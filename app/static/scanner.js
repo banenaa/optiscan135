@@ -235,8 +235,12 @@ function emptyTable() {
   $("sc-replace").hidden = true;
   for (const id of ["sc-frames-go", "sc-frames-best", "sc-frames-colours"]) $(id).disabled = true;
 }
-async function loadPlan() {
-  try { plan = (await get("/api/scanner/plan")).data; } catch (e) { plan = null; }
+// `same`: a table that already shows this very plan is left as it is, with what the person has set in it since.
+async function loadPlan(same = false) {
+  let got;
+  try { got = (await get("/api/scanner/plan")).data; } catch (e) { got = null; }
+  if (same && plan && JSON.stringify(got) === JSON.stringify(plan)) return;
+  plan = got;
   if (!plan || plan.error || !plan.frames?.length) { plan = null; emptyTable(); return; }
   const list = $("sc-frame-list");
   list.replaceChildren();
@@ -440,20 +444,21 @@ function apply(s) {
 async function openInPlace() {
   if (!$("app").classList.contains("tab-scan")) { location.reload(); return; }
   inPlace = true;
+  loadPlan();  // the frame table needs the open scan, not a ready one: it is there while the frames are developed
   try {
     for (;;) {
       const scan = await fetch("/api/scan").then((r) => r.json());
       if (scan.ready) break;
       if (scan.error) throw new Error(scan.error);
       $("sc-progress").textContent = scan.progress ? `${scan.progress.stage} (${scan.progress.done}/${scan.progress.total})` : "Opening the scan…";
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 150));
     }
     const img = $("strip-img"), before = img.getAttribute("src");
     window.dispatchEvent(new Event("optiscan:opened"));
     const until = performance.now() + 6000;  // the picture of the new scan has come (or never will): then the rows go
     while (performance.now() < until && (img.getAttribute("src") === before || !img.complete || !img.naturalWidth)) await new Promise((r) => setTimeout(r, 40));
     window.optiscanStale = "scan";
-    loadPlan();  // the frame table and the list of scans, as a page loaded anew has them
+    loadPlan(true);  // the frame table and the list of scans, as a page loaded anew has them
     loadList().catch(() => {});
   } finally {
     inPlace = false;

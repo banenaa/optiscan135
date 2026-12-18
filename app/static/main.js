@@ -18,6 +18,7 @@ const state = { scan: null, frame: 1, settings: {}, mode: "colour", step: STEPS.
 const textures = new Map(); // frame number -> {tex, promise}
 let renderer, detailView, geom, redrawPending = false, saveTimer = 0, version = Date.now();
 const dirty = new Set();
+const known = {};  // frame number -> the turn the server last said: sent back with a save, so that a turn made there meanwhile stays (takeTurn)
 
 const json = (url, init) => fetch(url, init).then((r) => r.json());
 const cur = () => state.settings[state.frame];
@@ -241,16 +242,36 @@ function updateStatus() {
 function loadFrame(n) {
   let entry = textures.get(n);
   if (entry) { textures.delete(n); textures.set(n, entry); return entry.promise; }
-  entry = { tex: null };
-  entry.promise = Promise.all([0, 1, 2, 3].map((level) =>
-    fetch(`/api/frame/${n}/density?level=${level}`).catch(() => { throw new Error(`Frame ${n}: the server did not answer`); }).then(async (r) => {
+  entry = { tex: null, whole: null };
+  const level = (l) =>
+    fetch(`/api/frame/${n}/density?level=${l}`).catch(() => { throw new Error(`Frame ${n}: the server did not answer`); }).then(async (r) => {
       if (!r.ok) throw new Error(`Frame ${n}: the server answered ${r.status}`);
       const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
       const u16 = new Uint16Array(await r.arrayBuffer());
       const data = new Float32Array(u16.length);
       for (let i = 0; i < u16.length; i++) data[i] = u16[i] / 65535;
       return { w, h, data };
-    }))).then((levels) => { entry.tex = renderer.makeTexture(levels); return entry; });
+    });
+  // The two small levels first, a sixteenth of the bytes: the frame is on the screen with them at once (a little soft
+  // where it is shown large). `whole`: the two large ones have come too, and the texture of all four has taken the
+  // small one's place; the picture is then the same as when the four were waited for.
+  entry.promise = Promise.all([2, 3].map(level)).then((small) => {
+    entry.tex = renderer.makeTexture(small);
+    entry.whole = Promise.all([0, 1].map(level)).then((large) => {
+      if (textures.get(n) !== entry) return;  // dropped meanwhile, and its small texture freed there
+      const before = entry.tex;
+      entry.tex = renderer.makeTexture([...large, ...small]);
+      renderer.free(before);
+      if (state.frame === n) requestRedraw();
+    });
+    entry.whole.catch(() => {  // the small picture must not stay as if it were the frame: tried again next time
+      if (textures.get(n) !== entry) return;
+      textures.delete(n);
+      renderer.free(entry.tex);
+      entry.tex = null;
+    });
+    return entry;
+  });
   entry.promise.catch(() => { if (textures.get(n) === entry) textures.delete(n); });  // a failed load is tried again next time
   textures.set(n, entry);
   while (textures.size > 4) {
@@ -269,11 +290,13 @@ async function show(n) {
   $("message").textContent = textures.get(n)?.tex ? "" : "Loading frame…";
   updateUi();
   window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
-  await loadFrame(n);
+  const entry = await loadFrame(n);
   if (state.frame !== n) return;
   $("message").textContent = "";
   requestRedraw();
   detailView.request(0);
+  await entry.whole;  // the neighbours only after all of this frame: their bytes do not hold up the one on the screen
+  if (state.frame !== n) return;
   for (const m of [n + 1, n - 1]) if (m >= 1 && m <= state.scan.frames.length) loadFrame(m);
 }
 
@@ -313,8 +336,16 @@ async function send() {
   dirty.clear();
   try {
     await Promise.all(todo.map(async (n) => {
-      const r = await fetch(`/api/frame/${n}/settings`, { method: "PUT", body: JSON.stringify(state.settings[n]) });
+      const turn = state.settings[n].rotation, was = known[n];
+      const r = await fetch(`/api/frame/${n}/settings${was == null ? "" : `?was=${was}`}`, { method: "PUT", body: JSON.stringify(state.settings[n]) });
       if (!r.ok) throw new Error(String(r.status));
+      const kept = (await r.json()).rotation;  // not the turn sent: the server had turned the frame, and the page had not heard
+      if (kept == null) return;
+      if (kept !== turn && state.settings[n]?.rotation === turn) {
+        state.settings[n].rotation = kept;
+        if (n === state.frame) { updateUi(); requestRedraw(); }
+      }
+      known[n] = kept;
     }));
   } catch {
     for (const n of todo) dirty.add(n);
@@ -657,17 +688,21 @@ function buildCanvasInput() {
 // The number on the film of frame n of the scan (its window): a scan of frames 2, 3 and 5 shows 2, 3, 5, not 1, 2, 3.
 const label = (n) => state.scan?.frames?.find((f) => f.number === +n)?.label ?? n;
 window.optiscanLabel = label;
-function buildStrips() {
+// `from`: the frames before this one have their cards (a scan still being opened gives its frames one after another).
+// The picture of the strip and the boxes on it come when the scan is whole: the strip is made of all its frames.
+function buildStrips(from = 0) {
   const { width, height } = state.scan.strip;
-  $("strip-img").src = `/api/strip.jpg?v=${version}`;  // tabs.js picks the picture of the window shown; v: another scan is another picture
-  for (const old of document.querySelectorAll("#strip-box .win, #filmstrip .card")) old.remove();
-  for (const f of state.scan.frames) {
+  for (const old of document.querySelectorAll(from ? "#strip-box .win" : "#strip-box .win, #filmstrip .card")) old.remove();
+  if (!state.scan.partial) $("strip-img").src = `/api/strip.jpg?v=${version}`;  // tabs.js picks the picture of the window shown; v: another scan is another picture
+  for (const f of state.scan.partial ? [] : state.scan.frames) {
     const w = f.window, el = document.createElement("div");
     el.className = "win"; el.dataset.n = f.number; el.dataset.label = f.label ?? f.number; el.title = `Frame ${f.label ?? f.number}`;
     Object.assign(el.style, { left: `${(w.x / width) * 100}%`, top: `${(w.y / height) * 100}%`, width: `${(w.w / width) * 100}%`, height: `${(w.h / height) * 100}%` });
     el.innerHTML = `<span>${f.label ?? f.number}</span>`;
     el.onclick = () => show(f.number);
     $("strip-box").append(el);
+  }
+  for (const f of state.scan.frames.slice(from)) {
     const card = document.createElement("div");
     card.className = "card"; card.dataset.n = f.number; card.title = `Frame ${f.label ?? f.number}`;
     card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${version}"><span>${f.label ?? f.number}</span>`;
@@ -691,33 +726,93 @@ async function start() {
 // place, where loading the whole page anew made everything vanish and come back.
 async function openScan() {
   undo = null;  // what was kept belongs to the scan that was open
+  const mine = ++opening;
   let scan = await json("/api/scan");
   if (scan.error === "no scan") { $("message").textContent = "No scan is open. Scan, or open one from the list."; return; }
+  // The frames the server has since the last look, into the page. Before the scan is ready these are its first frames,
+  // each with the numbers it keeps (Scan.info): the first is shown while the others are made, and the filmstrip
+  // grows as they come.
+  let had = 0, first = null;
+  const take = async () => {
+    const news = scan.frames.slice(had), settings = {};
+    const forget = () => {  // another scan in place of the open one: nothing of the old one may stay
+      clearTimeout(saveTimer);  // the server has the new scan open already: an edit still unsent would land on its frames
+      dirty.clear();
+      for (const e of textures.values()) if (e.tex) renderer.free(e.tex);
+      textures.clear();
+      if (fine.tex) renderer.free(fine.tex);
+      Object.assign(fine, { frame: 0, rect: null, tex: null, wanted: "" });
+    };
+    if (!had && state.scan) forget();  // before the first frame of the new scan is asked for: the old one's is not taken for it
+    if (news.length && news[0].number === 1) loadFrame(1).catch(() => {});  // its bytes come while the settings are asked for
+    await Promise.all(news.map(async (f) => { settings[f.number] = clean(await json(`/api/frame/${f.number}/settings`)); }));
+    if (mine !== opening) return;
+    if (!had) {
+      clearTimeout(saveTimer);  // an edit made on the old scan while the settings were asked for
+      dirty.clear();
+      version = Date.now();
+      state.settings = {};
+      state.frame = 1;
+      for (const n of Object.keys(known)) delete known[n];
+      film = filmOf(scan.film, scan.bw);
+      bw = film === "bw";
+      showBw();
+    }
+    for (const f of news) { state.settings[f.number] = settings[f.number]; known[f.number] = settings[f.number].rotation; }
+    state.scan = scan.ready ? scan : { ...scan, ready: true, partial: true };  // ready: the page draws the frames it has
+    buildStrips(had);
+    had = scan.frames.length;
+    if (!first && had) { $("message").textContent = ""; first = show(1); }
+  };
   while (!scan.ready) {
-    if (scan.error) { $("message").textContent = scan.error; return; }
-    const p = scan.progress;
-    $("message").textContent = p ? `${p.stage} (${p.done}/${p.total})` : "Opening the scan…";
-    await new Promise((r) => setTimeout(r, 700));
+    if (scan.error) { busy(""); $("message").textContent = scan.error; return; }
+    // not the scan whose frames were taken (another was opened meanwhile, or this one cut anew): all anew
+    if (had && (state.scan?.name !== scan.name || (scan.frames?.length || 0) < had)) { had = 0; first = null; }
+    if ((scan.frames?.length || 0) > had) await take();
+    if (mine !== opening) return;
+    const p = scan.progress, text = p ? `${p.stage} (${p.done}/${p.total})` : "Opening the scan…";
+    if (had) busy(`Opening the scan: ${text}`); else $("message").textContent = text;  // with a frame on the screen the line at the top says it
+    await new Promise((r) => setTimeout(r, 150));  // the question costs the server a millisecond
     scan = await json("/api/scan");
   }
-  if (state.scan) {  // another scan in place of the open one: nothing of the old one may stay
-    clearTimeout(saveTimer);  // the server has the new scan open already: an edit still unsent would land on its frames
-    dirty.clear();
-    for (const e of textures.values()) if (e.tex) renderer.free(e.tex);
-    textures.clear();
-    if (fine.tex) renderer.free(fine.tex);
-    Object.assign(fine, { frame: 0, rect: null, tex: null, wanted: "" });
+  if (had && state.scan?.name !== scan.name) { had = 0; first = null; }  // not the scan whose frames were taken: all anew
+  const early = had;  // frames taken before the scan was ready: their settings were read before any turn
+  await take();
+  if (mine !== opening) return;
+  busy("");
+  if (!first) $("message").textContent = "";
+  if (scan.turning || (early && scan.turned?.length)) followTurn(mine);  // also a turn that ended before this look
+  await first;
+}
+let opening = 0;  // which openScan is at work: one begun later ends the waiting of the one before
+
+// The automatic turn works on after the scan is shown (Scan._warm): the frames it turns are taken as they come.
+async function followTurn(mine) {
+  const taken = new Set();
+  for (let tries = 0; tries < 600; tries++) {
+    await new Promise((r) => setTimeout(r, 300));
+    if (mine !== opening) return;
+    let info;
+    try { info = await json("/api/scan"); } catch { continue; }
+    if (mine !== opening || info.name !== state.scan?.name || !info.ready) return;
+    for (const n of info.turned || []) if (!taken.has(n)) { taken.add(n); await takeTurn(n).catch(() => taken.delete(n)); }
+    if (!info.turning) return;
   }
-  state.scan = scan;
+}
+// The turn of frame n as the server has it now. Only the turn is taken: the other settings are the page's own, and a
+// turn the person made meanwhile (not the one the server last said) stays and is saved as a turn by hand.
+async function takeTurn(n) {
+  const got = clean(await json(`/api/frame/${n}/settings`));
+  if (!state.settings[n]) return;
+  if (state.settings[n].rotation === known[n]) state.settings[n].rotation = got.rotation;
+  known[n] = got.rotation;
   version = Date.now();
-  $("message").textContent = "";
-  film = filmOf(scan.film, scan.bw);
-  bw = film === "bw";
-  showBw();
-  state.settings = {};
-  await Promise.all(scan.frames.map(async (f) => { state.settings[f.number] = clean(await json(`/api/frame/${f.number}/settings`)); }));
-  buildStrips();
-  await show(1);
+  refreshThumb(n);
+  if (n !== state.frame) return;
+  updateUi();
+  requestRedraw();
+  detailView.request();
+  window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
 }
 
 // The line at the top that says the page is at work: while a scan is read into the page, and when the page loads anew.

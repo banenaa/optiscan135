@@ -29,6 +29,7 @@ import threading
 import time
 import traceback
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -287,15 +288,121 @@ def auto_turn_chosen() -> bool:
         return True
 
 
+OPEN_MEMORY = 2 << 30  # bytes the frames of a scan being opened may take on the threads together (workers)
+
+
+def workers(each: float) -> int:
+    """Threads for work that takes `each` bytes a frame while a scan is opened: 4 at most (beyond that nothing was gained,
+    and the page needs a core), fewer when the frames are large (a wide pass: a window of it is 850 MB in float)."""
+    return int(max(1, min(4, os.cpu_count() or 2, OPEN_MEMORY // max(1.0, each))))
+
+
+def keep_file(path: Path, write) -> None:
+    """write(open file) into `path` through a file of its own beside it, renamed when it is whole: a cache file is there
+    or it is not, never half of one (it is written in a thread while the scan is already shown, and another opening
+    of the scan may read the folder meanwhile)."""
+    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            write(fh)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def film_head(pictures, strip: dict | None, positive: bool, each=map) -> dict | None:
+    """What develop.measure(pictures, strip, positive, auto=True) says of the film as a whole, with no frame in it yet
+    ("frames": []): given back to develop.measure as `strip` with one picture, it gives that frame's own numbers, the
+    same ones, so the frames can be measured one by one and on threads, and the first is shown before the last is
+    made. None when the film's numbers cannot be had apart from its frames here (a positive measured on its own
+    pictures): all at once then. `each`: map, or a pool's.
+    The numbers of a negative measured on its own pictures are develop.measure_auto's first half, step for step
+    (tests/test_open_speed.py holds the two together)."""
+    if positive:
+        return develop.measure([], strip, True, auto=True) if strip else None
+    if strip and strip.get("auto"):
+        return develop.measure([], strip, False, auto=True)
+    pics = list(each(negative.film_only, pictures))
+    low, high = negative.levels(pics)
+    low = np.minimum(low, np.asarray(high) / 2.0)
+    out = {"auto": True, "low": np.asarray(low).tolist(), "high": np.asarray(high).tolist(), "balance": develop.film_balance(low, high).tolist()}
+    as_read = list(each(lambda p: develop.as_picture(develop.auto_density(p, out)), pics))
+    out["exposure"] = float(negative.look(as_read, develop._LOW, develop._HIGH, chain.RANGE, develop.AUTO_MIDDLE, False, None, False)[1])
+    out["frames"] = []
+    return out
+
+
+class Dropped(Exception):
+    """The scan being opened was replaced by another (a newer cut): nobody waits for the rest of it."""
+
+
+class Superseded(Exception):
+    """A newer request of the same kind came while this picture was rendered: nobody waits for it."""
+
+
+CROPS_KEPT = 48 << 20  # bytes of full-size crops kept in memory (Scan.detail_crop): a place looked at again costs nothing
+PRUNED = re.compile(r"^(?:preview-\d+-|meta-|strip-|sharpness-\d+|noise-\d+|table-).*?-w([0-9a-f]{8})(?=[-.])")  # the cache files of one cut
+
+
+class Densities:
+    """The balanced density of every frame that can be shown (develop.density of its preview), made when it is first
+    asked for and kept: a scan opened again shows its first frame without the others being developed before it. Read
+    as the dict it stands for: `n in`, sorted(), [n]. A frame is in it from `offer`; `shape` does not develop it."""
+
+    def __init__(self, develop_frame):
+        self._develop, self._made, self._from, self._locks, self._shapes = develop_frame, {}, {}, {}, {}
+
+    def offer(self, n: int, preview) -> None:
+        self._from[n], self._locks[n] = preview, threading.Lock()
+        self._shapes[n] = tuple(preview.shape)  # last: the frame is in from here
+
+    def shape(self, n: int) -> tuple:
+        return self._shapes[n]
+
+    def __contains__(self, n) -> bool:
+        return n in self._shapes
+
+    def __iter__(self):
+        return iter(sorted(self._shapes))
+
+    def __len__(self) -> int:
+        return len(self._shapes)
+
+    def __getitem__(self, n: int) -> np.ndarray:
+        if n not in self._shapes:
+            raise KeyError(n)
+        with self._locks[n]:  # two requests for a frame: it is developed once
+            if n not in self._made:
+                self._made[n] = self._develop(n, self._from[n])
+                del self._from[n]  # the preview is not needed again: only the density stays in memory
+            return self._made[n]
+
+    def __setitem__(self, n: int, d: np.ndarray) -> None:
+        self._locks.setdefault(n, threading.Lock())
+        self._made[n], self._shapes[n] = d, tuple(d.shape)
+
+
 class Scan:
-    def __init__(self, directory: Path, mirror: bool):
+    def __init__(self, directory: Path, mirror: bool, prior: "Scan | None" = None):
         self.dir, self.mirror = directory, mirror
+        # `prior`: the scan this one replaces after a change of its cut. The previews of the windows that stayed are
+        # read from its cache (waited for: `kept`), not made again from the pass.
+        self.prior = prior if prior is not None and prior.dir == directory else None
+        self.kept = threading.Event()  # the cache files of this opening are written, or will not be
+        self.dropped = False  # replaced while it was opened: the rest of the opening is not done (Dropped)
+        self.first: list = []  # the frames to measure and show first: those whose windows the person just changed
         self.film = self._film()
         self.cache = directory / "app-cache"
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()  # the settings and who turned a frame; taken again by the turn that writes both
         self.ready, self.error, self.stage, self.done, self.total = False, None, "starting", 0, 0
         self.export_lock = threading.Lock()
-        self.density, self.levels, self.stats, self.windows, self.edits = {}, {}, {}, [], {}
+        self.levels, self.stats, self.windows, self.edits = {}, {}, [], {}
+        self.density = Densities(lambda n, preview: develop.density(preview, self.numbers, n))
+        self.shown = False  # the film's numbers are known: frames can be shown one by one before `ready` (info)
+        self.turning, self.turned = False, []  # the automatic turn is at work after `ready`; the frames it has turned
+        # until that turn has ended: the frames whose settings the page has saved (left alone). From the start: a frame
+        # shown before `ready` can be edited before it too.
+        self.touched: set | None = set()
         self.numbers, self.gains = {}, None
         self._gains_key = (None, None)  # (the gains, their checksum) for frame_key
         self.labels = []  # the number on the film of the frame in each window (film_numbers): what the page and the files show
@@ -304,7 +411,12 @@ class Scan:
         self.dpi, self.exposure = 3600, 1.0
         self.width = frames.pass_width(directory / "pass.raw")  # pixels in a line: 10368 for a pass at sensor speed 1
         self.fill, self.fills, self.sharp, self.sharp_lock = None, {}, {}, threading.Lock()
+        # detail_lock: the one whole frame kept for Fit (fit_cache). The grain and the table picture have their own, and a
+        # full-size crop takes none: a picture that is already made never waits behind one being rendered.
         self.grain, self.fit_cache, self.detail_lock = {}, {}, threading.Lock()
+        self.grain_lock, self.table_lock = threading.Lock(), threading.Lock()
+        self.crops, self.crops_lock = {}, threading.Lock()  # (frame_key, box): JPEG of detail_crop, the last ones (CROPS_KEPT)
+        self.asked, self.asked_lock = {}, threading.Lock()  # kind of picture: the number of its newest request (latest)
         self.export_note = ""
         self.turn_undo: dict = {}  # frame: (turn before, turn after, who turned it before) of the last automatic turn
         self.export_started, self.export_ends = 0.0, []  # when this export began, and when each of its frames was written
@@ -313,9 +425,11 @@ class Scan:
         self.export_saved: list = []  # of the last export with OptiSave: the frames written smaller
         self.export_dust = {"repaired": [], "unrepaired": []}  # of the last export: the frames whose dust was repaired, and those where it could not be
         self.calibration, self.bad_columns, self.ckey = self._calibration()
+        self.ckey_columns = self.ckey  # the part of the key a preview of one window depends on, with the side (_donors)
         self.cut = self._read_cut()
-        if self.cut:  # the person's windows: caches of other windows are not used
-            self.ckey += "-w%08x" % zlib.crc32(json.dumps(self.cut).encode())
+        self.ckey_cut = "%08x" % zlib.crc32(json.dumps(self.cut).encode()) if self.cut else None
+        if self.cut:  # the person's windows: the meta and the strip of other windows are not used
+            self.ckey += "-w" + self.ckey_cut
         self.holder = scanner.holder_choice(SCANS)  # the holder named in the settings (framefind.CHOICES); "auto" finds it
         if self.holder != "auto":  # other frames: other caches ("auto" keeps the caches made before it, the same windows)
             self.ckey += "-h" + self.holder
@@ -527,40 +641,151 @@ class Scan:
     def load(self):
         try:
             self._load()
+        except Dropped:  # a newer cut took its place: nothing to show, nothing to keep
+            self.error = "replaced by a newer cut"
+            self.kept.set()
         except Exception as e:  # shown by the page
             import traceback
             traceback.print_exc()
             self.error = f"{type(e).__name__}: {e}"
+            self.kept.set()
+        finally:
+            self.prior = None  # the scan before is not held in memory beyond this
+
+    def alive(self) -> None:
+        """Dropped when this scan was replaced while it is opened: called between the pieces of the work."""
+        if self.dropped and not self.ready:
+            raise Dropped()
+
+    def _keep(self, late) -> None:
+        """Writes the cache files a first opening left for later (`late` of _build), then takes away those of cuts no
+        longer in use; `kept` is set whatever came of it."""
+        try:
+            if late:
+                late()
+                if not self.dropped:  # a scan replaced meanwhile: its cut is no longer the one in force, the newer one's files stay
+                    self._prune()
+        except Exception:  # only a cache: the scan is made again next time
+            import traceback
+            traceback.print_exc()
+        finally:
+            self.kept.set()
+
+    def _prune(self) -> None:
+        """app-cache does not grow with every move of a box: the previews (24 MB a frame), meta, strip and measures of
+        every cut but the one in force are removed. What has no cut in its name stays: the frames as found (Reset
+        comes back to them at once), the streaks, the table pictures, auto-crop.json. Nothing outside app-cache."""
+        for path in self.cache.iterdir():
+            m = PRUNED.match(path.name)
+            if m and m.group(1) != self.ckey_cut and path.suffix in (".npy", ".json", ".jpg") and path.is_file():
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+
+    def _donors(self, dpi: int, lines: int) -> dict:
+        """{window: the file of its preview} from what the cache holds of other cuts of this pass, same side, same bad
+        columns: a preview is negative.window of its own window and nothing else of the cut, so a window that stayed
+        where it was is read back (0.01 s) and not made again (0.3 s and more). Only files no older than the pass
+        and its streaks."""
+        out, side = {}, "m" if self.mirror else "p"
+        try:
+            since = max((self.dir / "pass.raw").stat().st_mtime_ns, (self.cache / "gains.npy").stat().st_mtime_ns)
+        except OSError:
+            return out
+        for path in sorted(self.cache.glob(f"meta-{side}*.json")):
+            tag = path.stem[5:].removesuffix("-pos")
+            m = re.fullmatch(r"[mp](-c[0-9a-f]{8})?(-w[0-9a-f]{8})?(-h.+)?", tag)
+            if not m or (m.group(1) or "") != self.ckey_columns:
+                continue
+            try:
+                meta = json.loads(path.read_text())
+                if meta.get("cache") != CACHE_VERSION or meta.get("width") != self.width or meta.get("dpi") != dpi or meta.get("lines") != lines:
+                    continue
+                for n, w in enumerate(meta["windows"], 1):
+                    file = self.cache / f"preview-{n}-{tag}.npy"
+                    if file.stat().st_mtime_ns >= since:
+                        out[tuple(int(v) for v in w)] = file
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return out
 
     def _load(self):
         self.cache.mkdir(exist_ok=True)
+        if self.prior is not None and self.prior.ready:  # its previews are this one's donors: written within a second of its being ready
+            self.prior.kept.wait(20)  # (one given up before it was ready writes none, and is not waited for)
+        for left in self.cache.glob("*.tmp"):  # of keep_file, when the app was closed while it wrote: nothing reads them
+            try:
+                if time.time() - left.stat().st_mtime > 600:
+                    left.unlink()
+            except OSError:
+                pass
         meta, previews = self._cached()
+        late = None  # the cache files a first opening has still to write
         if meta:
             self._adopt(meta)
+            self.labels = film_numbers(self.windows, self._listed())
+            self.stage = "measuring the frames"
+            passes = self._frame_passes()
+            # the same as self.fill per frame, from the samples of the pass itself (as the meter of a preview reads them)
+            self.fills = self.with_pass(lambda samples, data: {n: self._frame_fill(data, n, passes) for n in sorted(previews)})
+            for n in sorted(previews):  # every frame can be shown from here; its density is made when it is asked for
+                self.density.offer(n, previews[n])
+            self.shown = True
         if not meta or not self.strip_jpg:
-            meta, previews = self.with_pass(lambda samples, data: self._build(meta, previews, samples, data))
-        for n in sorted(previews):
-            self.density[n] = develop.density(previews[n], self.numbers, n)
+            meta, previews, late = self.with_pass(lambda samples, data: self._build(meta, previews, samples, data))
         self.fill = self._fill(previews)
-        # the same per frame, from the samples of the pass itself (as the meter of a preview reads them)
-        self.labels = film_numbers(self.windows, self._listed())
-        self.stage = "measuring the frames"
-        passes = self._frame_passes()
-        self.fills = self.with_pass(lambda samples, data: {n: self._frame_fill(data, n, passes) for n in sorted(previews)})
         self.strip_size = Image.open(io.BytesIO(self.strip_jpg)).size
-        self.stage = "turning the frames upright"
+        del previews  # each stays only until its frame is developed (Densities)
+        self.alive()
+        if not BACKGROUND:  # nothing is left for later: the cache is written and the frames are turned before the scan is ready
+            self._keep(late)
+            self.stage = "turning the frames upright"
+            self._turn()
+            self.touched = None
+        else:
+            self.turning = AUTO_TURN
+            if not self.turning:
+                self.touched = None
+        self.done, self.ready, self.stage = self.total, True, "ready"
+        if BACKGROUND:
+            threading.Thread(target=self._keep, args=(late,), daemon=True, name="optiscan-bg-cache").start()
+            threading.Thread(target=self._warm, daemon=True, name="optiscan-bg-warm").start()
+
+    def _turn(self):
         try:
             self.turn_new()
         except Exception:  # a scan opens whether or not its frames could be turned
             import traceback
             traceback.print_exc()
-        self.done, self.ready, self.stage = self.total, True, "ready"
-        if BACKGROUND:  # the large picture of the pass for the Scan and Cut windows, made before they ask (seconds the first time)
-            threading.Thread(target=self._warm, daemon=True).start()
+
+    def settled(self, seconds: float = 60.0) -> None:
+        """Waits for the automatic turn still at work after `ready` (a second or two after a first opening): what is
+        written to files lies as it does when the frames were turned before the scan was ready."""
+        until = time.time() + seconds
+        while self.turning and time.time() < until:
+            time.sleep(0.02)
 
     def _warm(self):
+        """After `ready`, ahead of the page: the density of every frame (its filmstrip asks for them all), the automatic
+        turn (the page takes the turned frames from info()["turned"] while "turning" is said), then the large picture
+        of the pass for the Scan and Cut windows (seconds the first time)."""
         try:
-            self.table_jpg()
+            numbers = sorted(self.density)
+            if numbers:
+                with ThreadPoolExecutor(workers(8.0 * np.prod(self.density.shape(numbers[0])) * 4), thread_name_prefix="open-") as pool:
+                    list(pool.map(lambda n: self.dropped or self.density[n], numbers))
+            if not self.dropped:  # a scan replaced by a newer cut writes no turns beside it
+                self._turn()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+        finally:
+            with self.lock:
+                self.turning, self.touched = False, None
+        try:
+            if not self.dropped:
+                self.table_jpg()
         except Exception:  # the window that asks for it makes it then, and shows what went wrong
             pass
 
@@ -593,7 +818,9 @@ class Scan:
         self.total = len(self.windows) + 1
 
     def _build(self, meta, previews, samples, data):
-        """With the pass open: what the cache lacks."""
+        """With the pass open: what the cache lacks. Returns (meta, previews, what writes the cache files: called when
+        the scan is ready, in a thread)."""
+        fresh, linked = {}, {}  # the previews made here: not yet in the cache; those read from another cut's file
         if not meta:
             self.stage = "finding the frames"
             dpi = frames.dpi_of(samples, self.width)
@@ -603,6 +830,7 @@ class Scan:
             else:
                 windows, about = found_windows(samples, data, dpi, self.width, self.holder, self.positive)
             self.dpi, self.windows, self.total = dpi, [tuple(w) for w in windows], len(windows) + 1
+            self.labels = film_numbers(self.windows, self._listed())
             self.stage = "streaks of the sensor"
             kept = self.cache / "gains.npy"  # the streaks belong to the pass, not to the cut: another cut reads them back
             self.gains = None
@@ -612,26 +840,92 @@ class Scan:
                 except (OSError, ValueError):
                     self.gains = None
             if self.gains is None or self.gains.shape != (data.shape[1], 3):
-                self.gains = stripes.gains(data, dpi)
-                np.save(kept, self.gains)  # the streaks alone: the bad columns are added after, whatever the calibration
+                self.gains = gains = stripes.gains(data, dpi)
+                keep_file(kept, lambda fh: np.save(fh, gains))  # the streaks alone: the bad columns are added after, whatever the calibration
             self.gains = self._with_defects(self.gains)
-            previews = {}
-            for n, w in enumerate(self.windows, 1):
-                self.stage = f"preview of frame {n}"
-                previews[n] = negative.binned(negative.window(data, *w, dpi, self.mirror, self.gains), 3)
-                np.save(self.cache / f"preview-{n}-{self.tag()}.npy", previews[n])
-                self.done = n
+            numbers, counted = list(range(1, len(self.windows) + 1)), threading.Lock()
+            sizes = [4.0 * 3 * (w[1] - w[0]) * (w[3] - w[2]) for w in self.windows] or [1.0]  # bytes of a window of the pass in float
+            donors = self._donors(dpi, int(data.shape[0]))
+
+            def preview(n):
+                self.alive()
+                made, donor = None, donors.get(self.windows[n - 1])
+                if donor is not None:  # this window as another cut had it: the same preview, read back
+                    try:
+                        made = np.load(donor)
+                        linked[n] = donor
+                    except (OSError, ValueError):
+                        made = None
+                if made is None:
+                    made = negative.binned(negative.window(data, *self.windows[n - 1], dpi, self.mirror, self.gains), 3)
+                with counted:
+                    self.done += 1
+                    self.stage = f"preview of frame {min(self.done + 1, len(numbers))}"
+                return made
+
+            # The frames are independent and numpy lets go of the interpreter: made on threads they are the same arrays.
+            # The film's own numbers, when this scan takes them from its preview pass, are read meanwhile.
+            self.stage = "preview of frame 1"
+            with ThreadPoolExecutor(workers(2.0 * max(sizes)), thread_name_prefix="open-") as pool:
+                strip = pool.submit(self._film_numbers)
+                previews = dict(zip(numbers, pool.map(preview, numbers)))
+                strip = strip.result()
             self.stage = "statistics"
-            numbers = strip_numbers(data, self.windows, dpi, self.mirror, self.gains, [previews[n] for n in sorted(previews)], self._film_numbers(), self.positive)
+            pictures, passes = [previews[n] for n in numbers], self._frame_passes()
+            with ThreadPoolExecutor(workers(8.0 * max(p.nbytes for p in pictures) if pictures else 1.0), thread_name_prefix="open-") as pool:
+                head = film_head(pictures, strip, self.positive, pool.map) if measure_binning(dpi) == 3 else None
+                if head is None:  # measured all at once: on other pictures than the previews, or a positive on its own
+                    self.numbers = strip_numbers(data, self.windows, dpi, self.mirror, self.gains, pictures, strip, self.positive)
+                else:  # the film is known: a frame is measured by itself and shown, the first before the last is made
+                    self.numbers = {**head, "frames": [None] * len(numbers)}
+                self.exposure = self.numbers["exposure"]
+
+                def frame(n):
+                    self.alive()
+                    if head is not None:
+                        self.numbers["frames"][n - 1] = develop.measure([previews[n]], head, self.positive, auto=True)["frames"][0]
+                    f = self.numbers["frames"][n - 1]
+                    self.stats[n], self.fills[n] = (f["black"], f["white"], f["pivot"]), self._frame_fill(data, n, passes)
+                    self.density.offer(n, previews[n])
+                    self.shown = True
+
+                # the frames the person just moved come first: theirs is the picture waited for (info()["made"])
+                list(pool.map(frame, [n for n in self.first if n in numbers] + [n for n in numbers if n not in self.first]))
             meta = {"cache": CACHE_VERSION, "dpi": dpi, "width": self.width, "windows": [list(w) for w in windows], "lines": int(data.shape[0]),
-                    "numbers": numbers, "found": about}
+                    "numbers": self.numbers, "found": about}
             self._adopt(meta)
+            fresh = dict(previews)
+        strip_jpg = None
         if not self.strip_jpg:
+            self.alive()
             self.stage = "the strip"
-            self.strip_jpg = self._strip(data)
-            (self.cache / f"strip-{self.ktag()}.jpg").write_bytes(self.strip_jpg)
-        (self.cache / f"meta-{self.ktag()}.json").write_text(json.dumps(meta))
-        return meta, previews
+            self.strip_jpg = strip_jpg = self._strip(data)
+        tag, ktag, text = self.tag(), self.ktag(), json.dumps(meta)
+
+        def late():
+            # The meta says the cache is whole, so it is written last and an old one is taken away first: a stop in
+            # between leaves no cache, and the scan is made again.
+            if fresh:
+                (self.cache / f"meta-{ktag}.json").unlink(missing_ok=True)
+            for n in sorted(fresh):
+                a, path = fresh.pop(n), self.cache / f"preview-{n}-{tag}.npy"
+                if n in linked:  # the file of the other cut under this cut's name too: no second 24 MB, and nothing written
+                    if linked[n] == path:  # this cut's own file, read back: it is there (a link to itself would leave the .tmp)
+                        continue
+                    tmp =path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+                    try:
+                        os.link(linked[n], tmp)
+                        tmp.replace(path)
+                        continue
+                    except OSError:  # no links on this disk, or the other cut's file is gone: written as any other
+                        tmp.unlink(missing_ok=True)
+                # in one piece: np.save of the binned picture as it comes (not contiguous) took 0.25 s a frame, not 0.02
+                keep_file(path, lambda fh, a=a: np.save(fh, np.ascontiguousarray(a)))
+            if strip_jpg is not None:
+                keep_file(self.cache / f"strip-{ktag}.jpg", lambda fh: fh.write(strip_jpg))
+            keep_file(self.cache / f"meta-{ktag}.json", lambda fh: fh.write(text.encode()))
+
+        return meta, previews, late
 
     def _film_numbers(self) -> dict | None:
         """The look numbers of the whole film for a scan made of a pass of it (scan.json "of": the preview, which has every
@@ -788,9 +1082,10 @@ class Scan:
         # a window off its frame once left the table grey after the cut was put right.
         side = "m" if self.mirror else "p"
         path = self.cache / (f"table2-raw-{side}.jpg" if raw else f"table2-{side}-{self.table_key()}.jpg")  # 2: the lines no pass went over are dark
-        with self.detail_lock:
-            if path.exists():
-                return path.read_bytes()
+        try:  # made already: read with no lock at all (the file is whole or not there: keep_file)
+            return path.read_bytes()
+        except OSError:
+            pass
 
         def work(samples, data):
             picture = self._table_picture(data)
@@ -803,12 +1098,17 @@ class Scan:
             rgb[~picture.any(axis=(1, 2))] = HOLDER  # a scan frame by frame has no lines between its frames: not the white of a positive
             return jpeg(rgb, 88)
 
-        body = self.with_pass(work)
-        path.write_bytes(body)
-        if not raw:  # the positives of other numbers (and the one of before there were keys) are not shown again
-            for old in self.cache.glob(f"table2-{side}*.jpg"):
-                if old != path:
-                    old.unlink(missing_ok=True)
+        with self.table_lock:  # two that ask at once: made once
+            try:
+                return path.read_bytes()
+            except OSError:
+                pass
+            body = self.with_pass(work)
+            keep_file(path, lambda fh: fh.write(body))
+            if not raw:  # the positives of other numbers (and the one of before there were keys) are not shown again
+                for old in self.cache.glob(f"table2-{side}*.jpg"):
+                    if old != path:
+                        old.unlink(missing_ok=True)
         return body
 
     def table_key(self) -> str:
@@ -831,12 +1131,23 @@ class Scan:
         return {"x": left, "y": x0 / kl, "w": right - left, "h": (x1 - x0) / kl}
 
     def info(self) -> dict:
+        """What the page knows of the scan. Before "ready" the frames that can already be shown are listed too (the
+        first ones, in order, with the numbers they keep; "count" says how many there will be): the page shows them
+        while the others are made; the strip and the fill of the whole scan come with "ready". "turning": the
+        automatic turn is still at work, "turned" the frames it has turned since the scan was opened."""
         out = {"name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != SCANS.resolve(), "custom_cut": self.cut is not None,
                "found": self.found, "holder": self.holder,
                "mirror": self.mirror, "bw": self.bw, "film": self.film, "ready": self.ready, "error": self.error,
                "progress": {"stage": self.stage, "done": self.done, "total": self.total},
                "calibration": self.calibration["date"] if self.calibration else None}
-        if self.ready:
+        if self.ready or self.shown:
+            ready = self.ready  # read once: the frames of an answer that says "ready" are all of them
+            have = sorted(self.density)
+            if not ready:  # those made one after another from the first: the page counts on frame n being the n-th
+                # "made": every frame that can be shown, in no order (the one just moved on the cut table comes first)
+                out["made"] = [{"number": n, "full": list(develop.frame_size(self.windows[n - 1], self.dpi, self.width))[::-1]} for n in have]
+                have = [n for i, n in enumerate(have, 1) if n == i]
+            out["count"], out["turning"], out["turned"] = len(self.windows), self.turning, list(self.turned)
             out["dpi"] = self.dpi
             out["lines"], out["pixels"] = self.pass_lines(), self.width  # of the pass: what raw crops are asked in
             out.update(
@@ -847,12 +1158,12 @@ class Scan:
                 colour={"to_p3": colour.SRGB_TO_P3.tolist(), "luma_srgb": colour.SRGB_LUMA.tolist(), "luma_p3": colour.P3_LUMA.tolist()},
                 sectors={m: [{"angle": a, "name": n, "cmy": list(c), "brightness": b, "contrast": k}
                              for a, n, c, b, k in table] for m, table in chain.SECTORS.items()},
-                frames=[{"number": n, "label": self.labels[n - 1] if n <= len(self.labels) else n, "width": self.density[n].shape[1], "height": self.density[n].shape[0],
+                frames=[{"number": n, "label": self.labels[n - 1] if n <= len(self.labels) else n, "width": self.density.shape(n)[1], "height": self.density.shape(n)[0],
                          "black": self.stats[n][0], "white": self.stats[n][1], "pivot": self.stats[n][2],
                          "window": self.strip_window(self.windows[n - 1]),
                          "fill": self.fills.get(n),  # how full the converter was in this frame alone
                          "full": list(develop.frame_size(self.windows[n - 1], self.dpi, self.width))[::-1]}  # [columns, rows] at full size, before the rotation
-                        for n in sorted(self.density)])
+                        for n in have])
         return out
 
     def sharpness(self, n: int) -> dict:
@@ -900,10 +1211,11 @@ class Scan:
             return self.sharp[key]
 
     def level(self, n: int, level: int) -> np.ndarray:
+        d = self.density[n]  # developed under the frame's own lock: the settings are not held up meanwhile
         with self.lock:
             key = (n, level)
             if key not in self.levels:
-                self.levels[key] = negative.binned(self.density[n], 2**level).astype(np.float32)
+                self.levels[key] = negative.binned(d, 2**level).astype(np.float32, copy=False)  # level 0 is the density itself
             return self.levels[key]
 
     def density_crop(self, n: int, u0: float, v0: float, u1: float, v1: float):
@@ -974,7 +1286,7 @@ class Scan:
         and those settings (a change of colour measures again; the detail sliders do not)."""
         s = self.look(chain.clean(settings))
         key = (n, json.dumps({k: v for k, v in s.items() if k not in ("rotation", "patch", *detail.KEYS)}, sort_keys=True))
-        with self.detail_lock:
+        with self.grain_lock:
             if key not in self.grain:
                 plain = {**s, **{k: 0.0 for k in detail.KEYS}}
                 rows, cols = develop.frame_size(self.windows[n - 1], self.dpi, self.width)
@@ -995,37 +1307,72 @@ class Scan:
         rows, cols = develop.frame_size(self.windows[n - 1], self.dpi, self.width)
         return (cols, rows) if rotation % 180 == 0 else (rows, cols)
 
-    def detail_crop(self, n: int, settings: dict, cx: float, cy: float, w: int, h: int) -> bytes:
+    def latest(self, kind: str | None):
+        """A request for a picture of `kind` (a view of the page: "cut", "loupe", "edit") begins: gives back the check
+        its render calls between the blocks, which raises Superseded once a newer request of the kind has begun.
+        The page shows only the last picture it asked for, and the renders of a drag are not done one after another
+        to the end. No kind: never superseded."""
+        if not kind:
+            return lambda *done: None
+        with self.asked_lock:
+            mine = self.asked[kind] = self.asked.get(kind, 0) + 1
+
+        def check(*done):  # also develop's progress(done, total)
+            if self.asked.get(kind) != mine:
+                raise Superseded(kind)
+
+        return check
+
+    def detail_crop(self, n: int, settings: dict, cx: float, cy: float, w: int, h: int, kind: str | None = None) -> bytes:
         """JPEG of w x h full-size pixels of the developed, turned frame round (cx, cy) (0..1): exactly
-        what the export writes there. The region is rendered with the margin the filters read."""
+        what the export writes there. The region is rendered with the margin the filters read.
+        No lock is held: crops, the table picture and the thumbnails do not wait for one another, and the last
+        crops are kept (the same frame, settings and place: the same bytes). `kind`: latest()."""
+        check = self.latest(kind)
         s = self.look(chain.clean(settings))
-        grain = self.grain_level(n, s) if self.needs_grain(s) else None
         W, H = self.final_size(n, s["rotation"])
         w, h = max(1, min(w, W)), max(1, min(h, H))
         x0, y0 = min(max(round(cx * W - w / 2), 0), W - w), min(max(round(cy * H - h / 2), 0), H - h)
+        key = (self.frame_key(n, s), x0, y0, w, h)
+        with self.crops_lock:
+            kept = self.crops.get(key)
+            if kept is not None:
+                self.crops[key] = self.crops.pop(key)  # the newest last
+                return kept
+        check()
+        grain = self.grain_level(n, s) if self.needs_grain(s) else None
+        check()
         rows, cols = develop.frame_size(self.windows[n - 1], self.dpi, self.width)
         pitch = develop.pitch_dpi(self.dpi, self.width)
         r0, r1, c0, c1 = develop.pre_box((rows, cols), self.mirror, s["rotation"], (x0, x0 + w, y0, y0 + h))
         m = detail.margin(pitch) if detail.active(s) else 0
         region = (max(0, r0 - m), min(rows, r1 + m), max(0, c0 - m), min(cols, c1 + m))
-        with self.detail_lock:
-            v = self.with_pass(lambda samples, data: develop.render_float(
-                data, self.windows[n - 1], self.dpi, self.gains, self.numbers, n, s, region, grain, pitch))
-        crop = develop.orient(v[r0 - region[0] : r1 - region[0], c0 - region[2] : c1 - region[2]], self.mirror, s["rotation"])
-        return jpeg(colour.to_srgb(crop), 92)
+        v = self.with_pass(lambda samples, data: develop.render_float(
+            data, self.windows[n - 1], self.dpi, self.gains, self.numbers, n, s, region, grain, pitch, progress=check))
+        # burned per pixel, so in blocks on threads (develop.burn_rows) and before the turn: the same values
+        crop = develop.orient(develop.burn_rows(v[r0 - region[0] : r1 - region[0], c0 - region[2] : c1 - region[2]], progress=check), self.mirror, s["rotation"])
+        body = jpeg(crop, 92)
+        with self.crops_lock:
+            self.crops[key] = body
+            while len(self.crops) > 1 and sum(len(b) for b in self.crops.values()) > CROPS_KEPT:
+                del self.crops[next(iter(self.crops))]  # the oldest
+        return body
 
-    def detail_fit(self, n: int, settings: dict, fit: int) -> bytes:
+    def detail_fit(self, n: int, settings: dict, fit: int, kind: str | None = None) -> bytes:
         """JPEG of the whole frame rendered at full size with the settings (the last render is kept per
-        frame and settings), reduced with Lanczos to fit a square of `fit` pixels."""
+        frame and settings), reduced with Lanczos to fit a square of `fit` pixels. `kind`: latest(); a request
+        that waited for the render of an older one and is itself no longer the newest renders nothing."""
+        check = self.latest(kind)
         s = self.look(chain.clean(settings))
         key = (n, json.dumps({k: v for k, v in s.items() if k not in ("patch",)}, sort_keys=True))
         grain = self.grain_level(n, s) if self.needs_grain(s) else None
-        with self.detail_lock:
+        with self.detail_lock:  # one whole frame is kept (107 MB): one render at a time
+            check()
             if self.fit_cache.get("key") != key:
-                self.fit_cache.clear()
-                self.fit_cache["key"] = key
-                self.fit_cache["words"] = self.with_pass(lambda samples, data: develop.developed(
-                    data, self.windows[n - 1], self.dpi, self.mirror, self.gains, self.numbers, n, s, grain))
+                self.fit_cache.clear()  # before the render: a render given up leaves no picture under another's key
+                words = self.with_pass(lambda samples, data: develop.developed(
+                    data, self.windows[n - 1], self.dpi, self.mirror, self.gains, self.numbers, n, s, grain, progress=check))
+                self.fit_cache["key"], self.fit_cache["words"] = key, words
             words = self.fit_cache["words"]
         k = min(1.0, fit / max(words.shape[:2]))
         size = (max(1, round(words.shape[1] * k)), max(1, round(words.shape[0] * k)))
@@ -1041,61 +1388,151 @@ class Scan:
         sRGB), "instagram" (see develop.instagram_image, which `border`, `fit`, `margin` and `margin_colour` are for). `into`: a folder the person chose instead of <scan dir>/export; the names there
         begin with the name of the scan, so that the frames of two films do not take each other's place. The files
         are named relative to the scan's folder when they are in it, else by their whole path. One export at a time:
-        None when another is running."""
+        None when another is running. One format of export_many."""
+        done = self.export_many(numbers, [{"format": fmt, "border": border, "into": into, "fit": fit, "margin": margin,
+                                           "margin_colour": margin_colour, "optisave": optisave}])
+        if done is None:
+            return None
+        if "note" in done[0]:
+            self.export_note = done[0]["note"]
+        return done[0]["files"]
+
+    def export_many(self, numbers: list[int], targets: list[dict]) -> list[dict] | None:
+        """The frames in every target at once: a target is the options of one format ({"format", "border", "fit",
+        "margin", "margin_colour", "optisave"} as export_options gives them, and "into", see `export`). Each frame is
+        developed once for all the formats of one colour space (sRGB TIFF, JPEG and Instagram are one 16-bit frame
+        written three ways), and for the two spaces together the frame is rendered once and burned twice: the files
+        are those of one export per format, byte for byte. The dust repair is laid in once per space, before any
+        file of it is written. Returns for each target {"format", "files", and "note", "optisave" when there is
+        something to say}; None when another export is running. export_state follows the rows of the frame."""
         if not self.export_lock.acquire(blocking=False):
             return None
         try:
+            from optiscan import tiff
+
             self.export_dust = {"repaired": [], "unrepaired": []}
             self.export_saved = []  # OptiSave: per frame written smaller, its label, share of the full size and pixels
-            sizes = {n: self.optisave(n) for n in numbers} if optisave and fmt in ("tiff", "tiff-prophoto") else {}  # measured before the pass is held
             self.export_started, self.export_ends = time.time(), []
-            space = "prophoto" if fmt == "tiff-prophoto" else "srgb"
-            folder = into if into is not None else self.dir / "export" / EXPORT_FOLDERS[fmt]
-            stem = f"{self.dir.name}-frame" if into is not None else "frame"
-            if fmt == "tiff" and develop.tiff_profile("srgb") is None:
-                self.export_note = "Pillow is missing: the sRGB TIFF is written untagged"
-            folder.mkdir(parents=True, exist_ok=True)
+            self.export_state = {"running": True, "format": targets[0]["format"], "formats": [t["format"] for t in targets], "frame": "", "at": 1,
+                                 "of": len(numbers), "what": "measuring", "done": 0, "total": 0, "share": 0.0, "file": "", "started": self.export_started}
+            jobs = []
+            for t in targets:
+                fmt, into = t["format"], t.get("into")
+                tif = fmt in ("tiff", "tiff-prophoto")
+                job = {"format": fmt, "options": t, "space": None if fmt == "dng" else "prophoto" if fmt == "tiff-prophoto" else "srgb",
+                       "folder": into if into is not None else self.dir / "export" / EXPORT_FOLDERS[fmt],
+                       "stem": f"{self.dir.name}-frame" if into is not None else "frame", "ext": EXPORT_EXT.get(fmt, "jpg"),
+                       "sizes": {n: self.optisave(n) for n in numbers} if t.get("optisave") and tif else {},  # measured before the pass is held
+                       "out": {"format": fmt, "files": []}}
+                if t.get("optisave") and tif:
+                    job["out"]["optisave"] = []
+                if fmt == "tiff" and develop.tiff_profile("srgb") is None:
+                    job["out"]["note"] = "Pillow is missing: the sRGB TIFF is written untagged"
+                job["folder"].mkdir(parents=True, exist_ok=True)
+                jobs.append(job)
+            raw, dev = [j for j in jobs if not j["space"]], [j for j in jobs if j["space"]]
+            spaces = [sp for sp in ("srgb", "prophoto") if any(j["space"] == sp for j in dev)]  # sRGB first: the dust repair is made on it
+
+            def say(**now):  # only this thread writes the state while the export runs, and always as one new dict
+                self.export_state = {**self.export_state, **now}
+
+            def rows(lo, hi):  # develop's progress(done, in all) as the share lo..hi of the frame; the bar never goes back
+                return lambda done, total: say(what="developing", done=done, total=total,
+                                               share=max(self.export_state["share"], lo + (hi - lo) * done / max(1, total)))
 
             def work(samples, data):
-                files = []
+                pitch = develop.pitch_dpi(self.dpi, data.shape[1])
                 for i, n in enumerate(numbers, 1):
                     s = self.look(self.settings(n))  # read once: an edit made while the frame is written does not part the picture from its key
                     label = self.labels[n - 1] if n <= len(self.labels) else n  # the number on the film
-                    self.export_state = {"running": True, "format": fmt, "frame": label, "at": i, "of": len(numbers), "what": "developing", "done": 0, "total": 0,
-                                         "file": f"{stem}-{label}.{EXPORT_EXT.get(fmt, 'jpg')}", "started": self.export_started}
                     window = self.windows[n - 1]
-                    if fmt == "dng":  # the scanner's samples as they are: nothing developed, no dust repair, no grain
-                        path = folder / f"{stem}-{label}.dng"
-                        self._dng(data, n, s, label, path)
-                        files.append(str(path.relative_to(self.dir)) if path.is_relative_to(self.dir) else str(path))
-                        self.export_ends.append(time.time())
-                        continue
-                    grain = self.grain_level(n, s) if self.needs_grain(s) else None
-                    touch = self._dust(n, s, grain, label, space, data)
-                    if fmt in ("tiff", "tiff-prophoto"):
-                        path = folder / f"{stem}-{label}.tif"
-                        scale = sizes.get(n, {}).get("scale", 1.0)
-                        size = develop.export_frame(data, window, self.dpi, self.mirror, self.gains, self.numbers, n, s, path, grain=grain,
-                                                    space=space, touch=touch, scale=scale)
-                        if scale < 1:
-                            self.export_saved.append({"frame": label, "scale": scale, "size": list(size), "dpi": sizes[n]["dpi"]})
-                    else:
-                        path = folder / f"{stem}-{label}.jpg"
-                        words = develop.developed(data, window, self.dpi, self.mirror, self.gains, self.numbers, n, s, grain)
-                        if touch:  # at 16 bit, before the picture is made smaller or rounded
-                            touch(words)
-                        if fmt == "jpeg":
-                            develop.save_jpeg(develop.to_8bit(words), path, 95)
-                        else:
-                            develop.save_jpeg(develop.instagram_image(words, border, fit, margin, margin_colour), path, 92)
-                    files.append(str(path.relative_to(self.dir)) if path.is_relative_to(self.dir) else str(path))
-                    self.export_ends.append(time.time())
-                return files
+                    path = {id(j): j["folder"] / f"{j['stem']}-{label}.{j['ext']}" for j in jobs}
 
-            return self.with_pass(work)
+                    def done(job, p):
+                        job["out"]["files"].append(str(p.relative_to(self.dir)) if p.is_relative_to(self.dir) else str(p))
+
+                    def put(job, words):  # one file of the developed frame (16 bit, turned, the dust repair in it)
+                        fmt, p = job["format"], path[id(job)]
+                        mended = self.export_state["what"] == "dust" and self.export_state["total"]  # a repair was just made: its share stays
+                        say(what="writing", format=fmt, file=p.name, done=0, total=0, share=EXPORT_MENDED if mended else self.export_state["share"])
+                        if job["ext"] == "tif":  # as develop.export_frame writes it
+                            scale = job["sizes"].get(n, {}).get("scale", 1.0)
+                            out = develop.reduced(words, scale) if scale < 1 else words
+                            height, width = out.shape[:2]
+                            tiff.write(p, width, height, (np.ascontiguousarray(row).tobytes() for row in out),
+                                       max(1, round(pitch * min(1.0, scale))), None, develop.tiff_profile(job["space"]))
+                            saved(job, scale, (width, height))
+                        elif fmt == "jpeg":
+                            develop.save_jpeg(develop.to_8bit(words), p, 95)
+                        else:
+                            o = job["options"]
+                            develop.save_jpeg(develop.instagram_image(words, o.get("border", "white"), o.get("fit"), o.get("margin", 0), o.get("margin_colour", "white")), p, 92)
+                        done(job, p)
+
+                    def saved(job, scale, size):
+                        if scale < 1:
+                            entry = {"frame": label, "scale": scale, "size": list(size), "dpi": job["sizes"][n]["dpi"]}
+                            job["out"]["optisave"].append(entry)
+                            self.export_saved.append(entry)
+
+                    lead = (dev or raw)[0]
+                    self.export_state = {"running": True, "format": lead["format"], "formats": [j["format"] for j in jobs], "frame": label, "at": i,
+                                         "of": len(numbers), "what": "developing", "done": 0, "total": 0, "share": 0.0,
+                                         "file": path[id(lead)].name, "started": self.export_started}
+                    for job in raw:  # the scanner's samples as they are: nothing developed, no dust repair, no grain
+                        self._dng(data, n, s, label, path[id(job)])
+                        done(job, path[id(job)])
+                    if dev:
+                        grain = self.grain_level(n, s) if self.needs_grain(s) else None
+                        touch = {sp: self._dust(n, s, grain, label, sp, data) for sp in spaces}
+                        # the rows fill the bar of the frame up to here; a repair still to be made takes far longer than they do
+                        top = EXPORT_ROWS_MENDING if touch[spaces[0]] and self._to_mend(n, s) else EXPORT_ROWS
+                        args = (data, window, self.dpi, self.mirror, self.gains, self.numbers, n, s)
+                    if len(dev) == 1 and dev[0]["ext"] == "tif":  # one TIFF: written from the blocks, the frame held once
+                        job, sp = dev[0], spaces[0]
+                        scale = job["sizes"].get(n, {}).get("scale", 1.0)
+                        size = develop.export_frame(*args, path[id(job)], grain=grain, space=sp, touch=touch[sp], scale=scale, progress=rows(0.0, top))
+                        saved(job, scale, size)
+                        done(job, path[id(job)])
+                    elif len(spaces) == 1:  # one frame for every format of the space
+                        sp = spaces[0]
+                        words = develop.developed(*args, grain, space=sp, progress=rows(0.0, top))
+                        if touch[sp]:  # at 16 bit, before the picture is made smaller or rounded
+                            touch[sp](words)
+                        for job in dev:
+                            put(job, words)
+                    elif dev:  # both spaces: the burn is all that differs, so the frame is rendered once (in float) and burned twice
+                        v = develop.render_float(data, window, self.dpi, self.gains, self.numbers, n, s, None, grain, progress=rows(0.0, top / 2))
+                        for k, sp in enumerate(spaces):
+                            words = develop.burn_rows(v, sp, True, progress=rows(top * (2 + k) / 4, top * (3 + k) / 4))
+                            if sp == spaces[-1]:
+                                del v
+                            words = np.ascontiguousarray(develop.orient(words, self.mirror, s["rotation"]))
+                            if touch[sp]:
+                                touch[sp](words)
+                            for job in dev:
+                                if job["space"] == sp:
+                                    put(job, words)
+                            del words
+                    self.export_ends.append(time.time())
+
+            self.with_pass(work)
+            for kind, said in self.export_dust.items():  # once for a frame, whatever the number of its spaces
+                first = {}
+                for e in said:
+                    first.setdefault(e["frame"] if isinstance(e, dict) else e, e)
+                self.export_dust[kind] = list(first.values())
+            return [j["out"] for j in jobs]
         finally:
             self.export_state = {"running": False}
             self.export_lock.release()
+
+    def _to_mend(self, n: int, s: dict) -> bool:
+        """Whether the dust repair of frame n is still to be made (no patch kept for the frame as it is now)."""
+        try:
+            return dust.marks_of(self).kept_patch(n, s) is None
+        except Exception:
+            return True
 
     def _dng(self, data, n: int, s: dict, label, path: Path) -> None:
         """Frame n as a DNG (optiscan/dng.py): the samples of the pass inside the frame's window, linear and a negative
@@ -1116,22 +1553,32 @@ class Scan:
         dng.write(path, width, height, (row.tobytes() for row in words), develop.pitch_dpi(self.dpi, data.shape[1]), preview, notes)
 
     def export_progress(self) -> dict:
-        """export_state for the page, with the time: "started" (epoch s), "elapsed", "file" (being written) and "eta"
-        (seconds left, from the mean time of the frames of this export already written; None until one is)."""
+        """export_state for the page, with the time: "started" (epoch s), "elapsed", "file" (being written), "part"
+        (0..1 of the whole export: the frames written and the share of the one in work, which follows its rows) and
+        "eta" (seconds left: the frame in work by its own pace from its first rows on, the frames after it by the
+        mean time of those already written, else by that pace too; None until there is either)."""
         state = dict(self.export_state)
         if not state.get("running"):
             return state
         now, ends = time.time(), list(self.export_ends)
+        ends = ends[: max(0, state["at"] - 1)]  # the state was read first: a frame ended since is still the one in work here
+        done, total = state.get("done") or 0, state.get("total") or 0
+        share = min(1.0, max(0.0, state.pop("share", 0.0)))
+        if state.get("what") == "dust" and total:  # the repair fills what the rows left of the frame's bar
+            share += (EXPORT_MENDED - share) * done / total
+        state["part"] = round(min(1.0, (state["at"] - 1 + share) / max(1, state["of"])), 4)
         state["elapsed"] = round(now - state["started"], 1)
+        spent = now - (ends[-1] if ends else state["started"])  # in the frame in work
+        left = state["of"] - len(ends) - 1  # frames after it
+        mean = (ends[-1] - state["started"]) / len(ends) if ends else None
         state["eta"] = None
-        if ends:
-            mean = (ends[-1] - state["started"]) / len(ends)
-            state["eta"] = round(max(0.0, mean * (state["of"] - len(ends)) - (now - ends[-1])), 1)
         if state.get("what") == "dust":  # a repair takes far longer than a frame: its own progress says what is left of it
-            done, total = state.get("done") or 0, state.get("total") or 0
-            spent = now - (ends[-1] if ends else state["started"])
-            later = (ends[-1] - state["started"]) / len(ends) * (state["of"] - len(ends) - 1) if ends else 0.0
-            state["eta"] = round(spent * (total - done) / done + max(0.0, later), 1) if done else None
+            state["eta"] = round(spent * (total - done) / done + (mean * left if ends else 0.0), 1) if done else None
+        elif share > 0:
+            whole = spent / share  # this frame from start to end, at its pace so far
+            state["eta"] = round(whole - spent + (mean if ends else whole) * left, 1)
+        elif ends:
+            state["eta"] = round(max(0.0, mean * (left + 1) - spent), 1)
         return state
 
     def preview(self, n: int, fmt: str, border: str = "white", fit: str | None = None, margin: float = 0, margin_colour: str = "white",
@@ -1242,12 +1689,21 @@ class Scan:
             tmp.write_text(json.dumps(kept, indent=1))
             tmp.replace(self.dir / TURNS_FILE)
 
-    def put_frame_settings(self, n: int, settings: dict) -> dict:
-        """put_settings for a request of the page: a change of the turn is a turn by hand, which the automatic turn leaves alone."""
-        before = self.settings(n)["rotation"]
-        out = self.put_settings(n, settings)
-        if out["rotation"] != before:
-            self.mark_turns({n: "hand"})
+    def put_frame_settings(self, n: int, settings: dict, was: int | None = None) -> dict:
+        """put_settings for a request of the page: a change of the turn is a turn by hand, which the automatic turn leaves alone.
+        `was`: the turn the page last had from the server. The page sends all the settings of a frame, so one that has
+        not yet heard of a turn made meanwhile (the automatic one, after the scan was shown) would put the old turn
+        back with any other change: when the turn it sends is the one it had, the person did not turn the frame, and
+        the turn kept here stays. The answer says it, and the page takes it."""
+        with self.lock:
+            before = self.settings(n)["rotation"]
+            if was is not None and before != was and chain.clean(settings)["rotation"] == was:
+                settings = {**settings, "rotation": before}
+            out = self.put_settings(n, settings)
+            if self.touched is not None:
+                self.touched.add(n)  # the automatic turn at work leaves a frame the person is editing as it lies
+            if out["rotation"] != before:
+                self.mark_turns({n: "hand"})
         return out
 
     def turn_upright(self, undo: bool = False) -> dict:
@@ -1255,6 +1711,7 @@ class Scan:
         the turn, or None when not sure}, "frames": {frame: {"by": "model" | "sky" | "hand", "confidence", "turned": whether
         the turn changed}}}. With `undo`: puts back the turns as they were before the last automatic turn of this scan
         (once; a frame turned since is left as it is), answers {"undone": [frames]}."""
+        self.settled()  # the turn of a scan just opened ends first: the two do not write the turns and their undo at once
         if undo:
             before, self.turn_undo = self.turn_undo, {}
             done = []
@@ -1290,20 +1747,24 @@ class Scan:
         The turns can be put back with Undo of the cut table."""
         if not AUTO_TURN or not auto_turn_chosen() or not orient.available():
             return []
-        by, turned, marks = self.turned_by(), [], {}
+        by, turned = self.turned_by(), []
         for n in sorted(self.density):
             if str(n) in by or self.settings(n)["rotation"] != 0:
                 continue
             turn, how, _ = self.upright_of(n)
             if how != "model" or turn is None:
                 continue
-            marks[n] = "auto"
-            if turn:
-                self.turn_undo[n] = (0, turn, None)
-                self.put_settings(n, {**self.settings(n), "rotation": turn})
-                turned.append(n)
-        if marks:
-            self.mark_turns(marks)
+            # The scan may be on the screen already (_warm): what the person did while the model looked at the frame
+            # stays. One lock over the check and the two writes, so that no save of the page falls between them.
+            with self.lock:
+                if (self.touched and n in self.touched) or self.settings(n)["rotation"] != 0 or str(n) in self.turned_by():
+                    continue
+                if turn:
+                    self.turn_undo[n] = (0, turn, None)
+                    self.put_settings(n, {**self.settings(n), "rotation": turn})
+                    turned.append(n)
+                    self.turned = self.turned + [n]
+                self.mark_turns({n: "auto"})
         return turned
 
     def thumb(self, n: int, size: int = 240) -> bytes:
@@ -1342,6 +1803,9 @@ def scan_label(name: str, lines: int, width: int) -> str:
 # The folder of each format of the export beside a scan, in <scan dir>/export/: two formats never write over each other.
 EXPORT_FOLDERS = {"tiff-prophoto": "tiff-prophoto", "tiff": "tiff-srgb", "jpeg": "jpeg", "instagram": "instagram", "dng": "dng"}
 EXPORT_EXT = {"tiff-prophoto": "tif", "tiff": "tif", "dng": "dng"}  # the others: jpg
+# The bar of an export inside one frame (Scan.export_many, export_progress): up to where the rows of its develop fill it
+# (the rest is the writing of its files), the same when its dust repair is still to be made, and where that repair ends.
+EXPORT_ROWS, EXPORT_ROWS_MENDING, EXPORT_MENDED = 0.9, 0.1, 0.95
 
 
 def folder_bytes(folder: Path) -> int:
@@ -1459,6 +1923,7 @@ class Handler(BaseHTTPRequestHandler):
     early = None    # the scan of a pass whose lines are all in, made while the holder is on its way back (lines_in)
     handed = None   # (key, Scan) opened for GET /api/scanner/negative (app/handover.py), not shown by the page
     handed_lock = threading.Lock()
+    cut_lock = threading.Lock()  # a change of the cut and the scan opened for it: one at a time (cut_route)
 
     def log_message(self, *args):
         pass
@@ -1571,7 +2036,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "no scan"}, 503)
         if parts[1:] == ["scan"] and method == "GET":
             return self.json(scan.info())
-        if not scan.ready:
+        # a frame that can be shown (Scan.info) answers what the Edit window asks of it while the others are made
+        early = len(parts) == 4 and parts[1] == "frame" and parts[2].isdigit() and int(parts[2]) in scan.density
+        # a cut changed again while the last one is still made: taken at once, the newer opening takes the other's place
+        early = early or (parts[1:] == ["cut"] and method == "POST" and scan.total > 0 and not scan.error)
+        if not scan.ready and not early:
             return self.json({"error": "not ready"}, 503)
         if parts[1:2] == ["cut"] and len(parts) <= 3:
             return self.cut_route(method, parts[2:])
@@ -1601,17 +2070,20 @@ class Handler(BaseHTTPRequestHandler):
             if what == "thumb.jpg":
                 return self.send(scan.thumb(n, qint(query, "size", 240, 60, 4096)), "image/jpeg")
             if what == "settings":
-                if method == "PUT":
-                    return self.json(scan.put_frame_settings(n, self.body()))
+                if method == "PUT":  # ?was=: the turn the page had (put_frame_settings)
+                    return self.json(scan.put_frame_settings(n, self.body(), int(query["was"]) if query.get("was", "").isdigit() else None))
                 return self.json(scan.settings(n))
             if what == "detail.jpg":
                 try:
                     settings = json.loads(query["settings"]) if "settings" in query else scan.settings(n)
+                    kind = query.get("for")  # the view that asks: a newer request of the same view takes this one's place
                     if "fit" in query:
-                        body = scan.detail_fit(n, settings, qint(query, "fit", None, 16, 16384))
+                        body = scan.detail_fit(n, settings, qint(query, "fit", None, 16, 16384), kind)
                     else:
                         body = scan.detail_crop(n, settings, qfloat(query, "x", 0.5), qfloat(query, "y", 0.5),
-                                                qint(query, "w", 900, 16, 4096), qint(query, "h", 900, 16, 4096))
+                                                qint(query, "w", 900, 16, 4096), qint(query, "h", 900, 16, 4096), kind)
+                except Superseded:  # the page has asked for another picture since, and dropped this request
+                    return self.json({"error": "superseded"}, 409)
                 except (ValueError, KeyError) as e:
                     return self.json({"error": str(e)}, 400)
                 return self.send(body, "image/jpeg")
@@ -1648,6 +2120,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(body, "image/jpeg", headers={"X-Dust": state} if state else None)
         if parts[1:] == ["export"] and method == "POST":
             options = self.body()
+            scan.settled()  # an export asked for in the first seconds of a scan: its frames are turned first
             try:
                 opts = export_options(options)
             except ValueError as e:
@@ -1663,6 +2136,26 @@ class Handler(BaseHTTPRequestHandler):
                 if not into.is_absolute() or not into.is_dir():
                     return self.json({"error": f"The export folder is not there: {options['folder']}. Choose another."}, 400)
             started = time.time()
+            if "targets" in options:  # every format in one go: a frame is developed once for all of them (Scan.export_many)
+                targets = options["targets"]
+                try:
+                    if not isinstance(targets, list) or not targets or not all(isinstance(t, dict) for t in targets):
+                        raise ValueError("targets: a list of formats with their options")
+                    many = [{**export_options(t), "into": None} for t in targets]
+                except ValueError as e:
+                    return self.json({"error": str(e)}, 400)
+                for t, m in zip(targets, many):
+                    if t.get("folder"):
+                        m["into"] = Path(str(t["folder"])).expanduser()
+                        if not m["into"].is_absolute() or not m["into"].is_dir():
+                            return self.json({"error": f"The export folder is not there: {t['folder']}. Choose another."}, 400)
+                results = scan.export_many(wanted, many)
+                if results is None:
+                    return self.json({"error": "an export is running"}, 409)
+                out = {"results": results, "seconds": round(time.time() - started, 1)}
+                if scan.export_dust["repaired"] or scan.export_dust["unrepaired"]:
+                    out["dust"] = scan.export_dust
+                return self.json(out)
             scan.export_note = ""
             files = scan.export(wanted, fmt, opts["border"], into, opts["fit"], opts["margin"], opts["margin_colour"], opts["optisave"])
             if files is None:
@@ -1765,6 +2258,7 @@ class Handler(BaseHTTPRequestHandler):
         (kept while its files stay as they are). RuntimeError when it does not open."""
         shown = Handler.scan
         if shown is not None and shown.dir.resolve() == folder.resolve() and shown.ready:
+            shown.settled()
             return shown
         key = tuple((folder / f).stat().st_mtime_ns if (folder / f).exists() else 0 for f in ("pass.raw", "scan.json", "cut.json"))
         with Handler.handed_lock:
@@ -1774,6 +2268,7 @@ class Handler(BaseHTTPRequestHandler):
             scan.load()
             if not scan.ready:
                 raise RuntimeError(scan.error or f"The scan {folder.name} did not open.")
+            scan.settled()  # its frames are handed on turned, as when the turn came before `ready`
             Handler.handed = ((str(folder.resolve()), key), scan)
             return scan
 
@@ -1947,31 +2442,54 @@ class Handler(BaseHTTPRequestHandler):
         scan = self.scan
         if method == "GET" and not parts:
             return self.json(scan.cut_info())
-        # An export or a dust job reads this scan's windows and frame settings while it runs; a cut would change them under it
-        marks = getattr(scan, "dust_marks", None)
-        if scan.export_lock.locked() or (marks is not None and (marks.job["running"] or marks.mending.locked())):
-            return self.json({"error": "An export or a dust repair is running: the cut can change once it has ended."}, 409)
-        if method == "POST" and not parts:
-            body = self.body()
-            try:
-                scan.put_cut(body.get("windows"), body.get("origin"))
-            except ValueError as e:
-                return self.json({"error": str(e)}, 400)
-        elif method == "POST" and parts == ["auto"]:
-            try:
-                said = scan.auto_cut(self.body().get("trim", 0))
-            except ValueError as e:
-                return self.json({"error": str(e)}, 400)
-            Handler.scan = Scan(scan.dir, scan.mirror)
-            threading.Thread(target=Handler.scan.load, daemon=True).start()
-            return self.json({"ok": True, **said})
-        elif (method == "DELETE" and not parts) or (method == "POST" and parts == ["reset"]):
-            scan.reset_cut()
-        else:
-            return self.json({"error": "not found"}, 404)
-        Handler.scan = Scan(scan.dir, scan.mirror)
-        threading.Thread(target=Handler.scan.load, daemon=True).start()
+        moved = None
+        body = self.body() if method == "POST" and (not parts or parts == ["auto"]) else None
+        # One change at a time, from the scan in force when its turn comes: two that crossed would each open a scan of
+        # their own, and the one left behind (not dropped) would go on, write its cache and take the other's away.
+        with Handler.cut_lock:
+            scan = Handler.scan
+            if scan is None or not scan.total or scan.error:  # opened anew since this request came: asked again (cut.js)
+                return self.json({"error": "not ready"}, 503)
+            # An export or a dust job reads this scan's windows and frame settings while it runs; a cut would change them under it
+            marks = getattr(scan, "dust_marks", None)
+            if scan.export_lock.locked() or (marks is not None and (marks.job["running"] or marks.mending.locked())):
+                return self.json({"error": "An export or a dust repair is running: the cut can change once it has ended."}, 409)
+            if method == "POST" and not parts:
+                try:
+                    was = [tuple(w) for w in scan.windows]
+                    scan.put_cut(body.get("windows"), body.get("origin"))
+                    now = Scan.cut_of(scan.dir) or []
+                    moved = [n for n, w in enumerate(now, 1) if n > len(was) or w != was[n - 1]]  # the frames whose picture is another now
+                except ValueError as e:
+                    return self.json({"error": str(e)}, 400)
+            elif method == "POST" and parts == ["auto"]:
+                if not scan.ready:
+                    return self.json({"error": "not ready"}, 503)
+                try:
+                    said = scan.auto_cut(body.get("trim", 0))
+                except ValueError as e:
+                    return self.json({"error": str(e)}, 400)
+                self.recut(scan)
+                return self.json({"ok": True, **said})
+            elif (method == "DELETE" and not parts) or (method == "POST" and parts == ["reset"]):
+                if not scan.ready:
+                    return self.json({"error": "not ready"}, 503)
+                scan.reset_cut()
+            else:
+                return self.json({"error": "not found"}, 404)
+            self.recut(scan, moved)
         return self.json({"ok": True})
+
+    @staticmethod
+    def recut(scan: "Scan", moved: list | None = None) -> None:
+        """The scan opened again after its cut was changed: what is left of the old opening is given up (Scan.dropped),
+        the new one reads back the previews of the windows that stayed (Scan(prior=)) and begins with the frames in
+        `moved`."""
+        scan.dropped = True
+        new = Scan(scan.dir, scan.mirror, prior=scan)
+        new.first = list(moved or [])
+        Handler.scan = new
+        threading.Thread(target=new.load, daemon=True).start()
 
     def calibrate_from(self, body: dict):
         """Makes the calibration from the dark and white lines of a stored scan and opens the scan again with it."""

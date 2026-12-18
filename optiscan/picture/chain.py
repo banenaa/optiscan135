@@ -291,9 +291,9 @@ def srgb_encode(x: np.ndarray) -> np.ndarray:
 def contrast_curve(v: np.ndarray, pivot: float, contrast: float) -> np.ndarray:
     """The contrast curve on 0..1 (v is clipped to it)."""
     v = np.clip(v, 0.0, 1.0)
-    below = pivot * (np.clip(v, 0.0, pivot) / pivot) ** contrast
-    above = 1.0 - (1.0 - pivot) * ((1.0 - np.clip(v, pivot, 1.0)) / (1.0 - pivot)) ** contrast
-    return np.where(v < pivot, below, above)
+    low = v < pivot
+    p = np.where(low, v / pivot, (1.0 - v) / (1.0 - pivot)) ** contrast  # one power a pixel, on the side it lies on: the same bits as a power for each side
+    return np.where(low, pivot * p, 1.0 - (1.0 - pivot) * p)
 
 
 def extend(fn, v: np.ndarray, f0: float, f1: float) -> np.ndarray:
@@ -302,12 +302,17 @@ def extend(fn, v: np.ndarray, f0: float, f1: float) -> np.ndarray:
     straight on with slope 1, joined without a jump. For f0 = 0 and f1 = 1 (the contrast curve, an
     unbent tone curve) these are -fn(-v) and 2 - fn(2 - v), and v itself beyond."""
     v = np.asarray(v, dtype=np.float32)
-    inside = fn(np.clip(v, 0.0, 1.0))
-    high = 2.0 * f1 - fn(np.clip(2.0 - v, 0.0, 1.0))
-    low = 2.0 * f0 - fn(np.clip(-v, 0.0, 1.0))
-    out = np.where(v > 1.0, high, np.where(v < 0.0, low, inside))
-    out = np.where(v > 2.0, 2.0 * f1 - f0 + (v - 2.0), out)
-    out = np.where(v < -1.0, 2.0 * f0 - f1 + (v + 1.0), out)
+    out = np.asarray(fn(np.clip(v, 0.0, 1.0)))
+    if out.dtype.kind != "f" or not out.flags.writeable:
+        out = out.astype(np.result_type(out.dtype, np.float32))
+    # fn once for all, and once more only for the pixels outside, which are few or none: the same expressions as
+    # for a whole array, so the same bits
+    for outside, value in ((v > 1.0, lambda u: 2.0 * f1 - fn(np.clip(2.0 - u, 0.0, 1.0))),
+                           (v < 0.0, lambda u: 2.0 * f0 - fn(np.clip(-u, 0.0, 1.0))),
+                           (v > 2.0, lambda u: 2.0 * f1 - f0 + (u - 2.0)),
+                           (v < -1.0, lambda u: 2.0 * f0 - f1 + (u + 1.0))):
+        if outside.any():
+            out[outside] = value(v[outside])
     return out.astype(np.float32)
 
 

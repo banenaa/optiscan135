@@ -74,15 +74,40 @@ puts the marks in on request.
 
 A file found-N.png in that folder (any mask of the frame's size, from a
 finder) is shown over the frame in yellow.
+
+The locks, one set for a folder whatever scan the editor has made of it (Marks.__init__). Held in this order when
+more than one is: mending, making(n), lock.
+  mending       one repair at a time (the model takes all the processor): `patch`, for the page and for the export.
+  making(n)     one for every frame: the files frame-N.* and the infrared marks of frame n. Held while frame n is
+                developed, so two askers of one frame develop it once; the frames do not wait for each other, and
+                neither do the marks of another frame. Only DEVELOPING frames are developed at a time (`room`:
+                a develop takes about half a gigabyte): the others wait for a place with making(n) held.
+  lock          the record (`data`, marks.json) and `job`; never held while anything slow is done.
+What takes no lock: a frame that is already developed is read from its files (`frame`: frame-N.jpg is removed
+before the key of a new develop is written, so a picture read under the key of now is the picture of that key),
+and so is the question whether infrared marks are still to be put in (`infrared_once`).
+The page asks for one frame at a time and gives up the one before: the frame asked for last is the one wanted
+(`want`). A develop that still waits for a place when another frame is wanted is not begun (Overtaken, the page
+gets 409); one that has begun is finished and kept, in its own place, beside the develop of the frame wanted now.
+The samples of a repaired frame are kept after the job of the page says it has ended (`_run`), one at a time
+(`sampling`, which the export of the samples takes too): they take seconds and nothing the page shows waits for them.
+
+The repair of the page says how far it is piece by piece (`job`: "step", "pieces", "of", "boxes"; GET piece/N.K.png
+is what piece K put into the frame, 8 bit, for the page to show until the whole repair is there). What the model
+gave for a piece is kept in fills-N.npz under a hash of the piece and of what was hidden in it (`remembered`):
+the model gives the same for the same piece, so a repair after one more mark asks the model for the pieces that
+changed and takes the others from there, value for value.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -105,6 +130,8 @@ STANDS_OUT = 0.04  # of the scale: the least a pixel under a mark differs from t
 SHARE = 0.3       # ... and of the most any pixel under that mark differs
 REPAIR = 1        # the version of the repair: another number, and the kept patches are made again
 GEOMETRY = ("size", "mirror", "rotation", "window")  # of a frame, in its record: what the places of its marks hang on
+DEVELOPING = 2    # frames developed at a time: the one wanted now beside one that was begun for a frame left since
+FILLS = 1         # the version of fills-N.npz
 
 
 class NotRepaired(Exception):
@@ -113,6 +140,10 @@ class NotRepaired(Exception):
 
 class Misfit(NotRepaired):
     """The marks were made on another cut of the frame."""
+
+
+class Overtaken(Exception):
+    """The frame was not developed: the page asked for another one while this one waited its turn."""
 
 
 def blur(a: np.ndarray, k: int) -> np.ndarray:
@@ -200,21 +231,13 @@ def lama():
     return fill
 
 
-def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progress=None) -> np.ndarray:
-    """Replaces in place, in a float32 sRGB picture 0..1 (H, W, 3), what stands out under the marks; returns the
-    mask of what was replaced. `fill(piece, hidden)` gives a piece of SIDE pixels a side with its hidden pixels
-    filled (`lama()`, or a stand-in); grain as uneven as the film next to the place is put on top, drawn from `seed`.
-    The replaced pixels may lie a little outside 0..1. `progress(done, total)`, in pixels, is called after every
-    piece; when it raises, the work ends there: nothing was written anywhere but into `picture`.
-    NotRepaired for a frame smaller than a piece."""
+def pieces(mask: np.ndarray):
+    """The pieces the repair goes through for what `mask` marks, in their order: (y0, x0, now, left) for each, a
+    piece of SIDE pixels a side from (y0, x0), `now` what is filled in it this time and `left` how many pixels
+    wait after it. Nothing of this hangs on the picture, so the pieces can be counted before the model is asked."""
     side, room = SIDE, INNER
-    h, w = picture.shape[:2]
-    if h < side or w < side:
-        raise NotRepaired(f"the frame is {w} x {h} pixels, smaller than the piece of {side} the model takes")
-    mask = defects(picture, marks)
+    h, w = mask.shape
     left = mask.copy()
-    total = int(mask.sum())
-    rng = np.random.default_rng(seed)
     while True:
         rows = np.flatnonzero(left.any(axis=1))
         if not len(rows):
@@ -223,11 +246,36 @@ def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progre
         x = int(np.flatnonzero(left[y])[0])
         y0, x0 = min(max(y - 96, 0), max(h - side, 0)), min(max(x - side // 2, 0), max(w - side, 0))
         here = (slice(y0, y0 + side), slice(x0, x0 + side))
-        tile, hidden = picture[here], mask[here]
         inner = np.zeros((side, side), dtype=bool)  # room around what is filled, except at the side of the frame
         inner[(room if y0 else 0):(side - room if y0 + side < h else side), (room if x0 else 0):(side - room if x0 + side < w else side)] = True
         now = left[here] & inner
         now[y - y0, x - x0] = True  # so that every piece gets something done
+        left[here] &= ~now
+        yield y0, x0, now, int(left.sum())
+
+
+def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progress=None, piece=None) -> np.ndarray:
+    """Replaces in place, in a float32 sRGB picture 0..1 (H, W, 3), what stands out under the marks; returns the
+    mask of what was replaced. `fill(piece, hidden)` gives a piece of SIDE pixels a side with its hidden pixels
+    filled (`lama()`, or a stand-in); grain as uneven as the film next to the place is put on top, drawn from `seed`.
+    The replaced pixels may lie a little outside 0..1. `progress(done, total)`, in pixels, is called after every
+    piece; when it raises, the work ends there: nothing was written anywhere but into `picture`.
+    `piece(k, of, box, part)`, when given, is called before the first piece (k = 0, no box) and after piece k of
+    `of`: `box` [x0, y0, x1, y1] is where it filled something and `part` the picture there as it is now.
+    NotRepaired for a frame smaller than a piece."""
+    side = SIDE
+    h, w = picture.shape[:2]
+    if h < side or w < side:
+        raise NotRepaired(f"the frame is {w} x {h} pixels, smaller than the piece of {side} the model takes")
+    mask = defects(picture, marks)
+    total = int(mask.sum())
+    rng = np.random.default_rng(seed)
+    of = sum(1 for _ in pieces(mask)) if piece else 0
+    if piece:
+        piece(0, of, None, None)
+    for k, (y0, x0, now, left) in enumerate(pieces(mask), 1):
+        here = (slice(y0, y0 + side), slice(x0, x0 + side))
+        tile, hidden = picture[here], mask[here]
         got = np.where(now[..., None], fill(tile, hidden), tile)
         # grain: as uneven as the film next to the place, less what the model gave
         ring = grow(hidden, 10) & ~grow(hidden, 2)
@@ -239,9 +287,12 @@ def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progre
         noise -= soft(noise)
         noise /= noise.std()
         picture[here] = np.where(now[..., None], got + noise * np.sqrt(np.maximum(want - have, 0)), tile)
-        left[here] &= ~now
         if progress:
-            progress(total - int(left.sum()), total)
+            progress(total - left, total)
+        if piece:
+            ys, xs = np.flatnonzero(now.any(axis=1)), np.flatnonzero(now.any(axis=0))
+            box = [x0 + int(xs[0]), y0 + int(ys[0]), x0 + int(xs[-1]) + 1, y0 + int(ys[-1]) + 1]
+            piece(k, of, box, picture[box[1]:box[3], box[0]:box[2]])
     return mask
 
 
@@ -270,6 +321,9 @@ def marked_in(entry: dict) -> bool:
     return bool(entry.get("marks") or entry.get("checked") or entry.get("review"))
 
 
+IDLE = {"step": "", "pieces": 0, "of": 0, "boxes": [], "at": 0.0, "piece_s": None}  # of a job that has not said more yet
+
+
 class Marks:
     def __init__(self, scan, earlier: "Marks | None" = None):
         """`scan`: a scan the editor has open and loaded (server.Scan). `earlier`: the Marks of a scan the editor made
@@ -280,19 +334,24 @@ class Marks:
         self.out = self.dir / "dust-marks"
         self.file = self.out / "marks.json"
         self.fill = None  # the fill of the repair; None: the LaMa model (lama())
+        self.remember = None  # whether what the fill gave is kept for the next repair (fills-N.npz); None: for the model only
         self.redone: dict = {}  # frame -> (its geometry, the marks) of the last "Redo from infrared", for the page to fetch
         self.count = len(scan.windows)
         if earlier is not None:
-            self.lock, self.making, self.mending = earlier.lock, earlier.making, earlier.mending
+            self.lock, self.makings, self.mending = earlier.lock, earlier.makings, earlier.mending
+            self.rooms, self.sampling = earlier.rooms, earlier.sampling
             self.job, self.data, self.shared = earlier.job, earlier.data, earlier.shared
             self.shared["latest"] = self
             with self.lock:
                 self.rehome()
             return
-        # held in this order when more than one is: mending, making, lock
-        self.lock, self.making, self.mending = threading.Lock(), threading.RLock(), threading.Lock()
-        self.job = {"what": "repair", "frame": 0, "running": False, "done": 0, "total": 0, "error": None}  # never another dict: shared
-        self.shared = {"latest": self}  # of the folder: the Marks of the scan made last (a scan keeps its own Marks itself, marks_of)
+        # held in this order when more than one is: mending, making(n), lock (the module's docstring says what each is for)
+        self.lock, self.makings, self.mending = threading.Lock(), {}, threading.Lock()
+        self.rooms, self.sampling = threading.BoundedSemaphore(DEVELOPING), threading.Lock()
+        self.job = {"what": "repair", "frame": 0, "running": False, "done": 0, "total": 0, "error": None, **IDLE}  # never another dict: shared
+        # of the folder: the Marks of the scan made last (a scan keeps its own Marks itself, marks_of), the frame the page
+        # asked for last (`want`) and what the pieces of the running repair put in (`crops`: piece -> PNG)
+        self.shared = {"latest": self, "wanted": None, "crops": {}}
         try:
             self.data = json.loads(self.file.read_text())
             if not (isinstance(self.data, dict) and isinstance(self.data.get("frames", {}), dict)
@@ -375,13 +434,37 @@ class Marks:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
-    def words(self, n: int, s: dict | None = None) -> np.ndarray:
+    def making(self, n: int):
+        """The lock of frame n: its files frame-N.* and its infrared marks (the module's docstring)."""
+        return self.makings.setdefault(n, threading.RLock())  # one for the frame whoever asks first: setdefault is one step
+
+    def want(self, n: int):
+        """The page asks for frame n: the frame wanted from now on. Returns the question whether it still is."""
+        self.shared["wanted"] = n
+        return lambda: self.shared["wanted"] == n
+
+    @contextlib.contextmanager
+    def room(self, wanted=None):
+        """A place to develop a frame in: DEVELOPING at a time for the folder. `wanted()`, when given, is asked
+        while waiting and once more with the place in hand: Overtaken as soon as it says no, and nothing is begun."""
+        while not self.rooms.acquire(timeout=0.05):
+            if wanted is not None and not wanted():
+                raise Overtaken("another frame was opened meanwhile")
+        try:
+            if wanted is not None and not wanted():
+                raise Overtaken("another frame was opened meanwhile")
+            yield
+        finally:
+            self.rooms.release()
+
+    def words(self, n: int, s: dict | None = None, wanted=None) -> np.ndarray:
         """The frame as the export has it now, 16 bit, sRGB: kept in frame-N.npy, and developed again when the
-        settings, the cut, the pass or the code are not what it was developed from."""
+        settings, the cut, the pass or the code are not what it was developed from. `wanted`: as in `room`, for a
+        frame only the page waits for; a frame that is kept is given whatever it says."""
         s = self.settings(n) if s is None else s
         key = self.scan.frame_key(n, s)
         path, about = self.out / f"frame-{n}.npy", self.out / f"frame-{n}.json"
-        with self.making:
+        with self.making(n):
             self.out.mkdir(exist_ok=True)
             words = None
             if self.kept_key(n) == key:
@@ -390,9 +473,10 @@ class Marks:
                 except Exception:  # empty, cut short or not a frame at all: developed again
                     words = None
             if words is None:
-                grain = self.scan.grain_level(n, s) if self.scan.needs_grain(s) else None
-                words = self.scan.with_pass(lambda samples, data: develop.developed(
-                    data, self.scan.windows[n - 1], self.scan.dpi, self.scan.mirror, self.scan.gains, self.scan.numbers, n, s, grain))
+                with self.room(wanted):
+                    grain = self.scan.grain_level(n, s) if self.scan.needs_grain(s) else None
+                    words = self.scan.with_pass(lambda samples, data: develop.developed(
+                        data, self.scan.windows[n - 1], self.scan.dpi, self.scan.mirror, self.scan.gains, self.scan.numbers, n, s, grain))
                 about.unlink(missing_ok=True)  # a crash from here on leaves a frame without a key: developed again
                 tmp = path.with_name(path.name + ".tmp")
                 with open(tmp, "wb") as f:
@@ -455,13 +539,21 @@ class Marks:
                 except OSError:
                     pass
 
-    def frame(self, n: int) -> bytes:
-        """The frame for the page, a JPEG: of the frame as it is developed now, never one kept from other settings."""
+    def frame(self, n: int, wanted=None) -> bytes:
+        """The frame for the page, a JPEG: of the frame as it is developed now, never one kept from other settings.
+        One that is kept is read without waiting for anything (the module's docstring says why that is safe).
+        `wanted` as in `words`: Overtaken when the frame was not developed because another one is wanted now."""
         s = self.settings(n)
+        key = self.scan.frame_key(n, s)
         path = self.out / f"frame-{n}.jpg"
-        with self.making:
-            if self.kept_key(n) != self.scan.frame_key(n, s) or not path.exists():
-                words = self.words(n, s)
+        if self.kept_key(n) == key:
+            try:
+                return path.read_bytes()
+            except OSError:  # developed, the picture for the page not made yet
+                pass
+        with self.making(n):
+            if self.kept_key(n) != key or not path.exists():
+                words = self.words(n, s, wanted)
                 tmp = path.with_name(path.name + ".tmp")
                 Image.fromarray(develop.to_8bit(words)).save(tmp, "JPEG", quality=93, subsampling=0)
                 tmp.replace(path)
@@ -607,8 +699,11 @@ class Marks:
         has made of the marks since), no infrared picture, switched off in the settings, or black and white film
         (silver is as dark in infrared as dust; see the module's docstring). A record of another cut that has marks
         goes to "aside" (`fresh`)."""
-        with self.making:
-            if self.infrared_done(n, s) or getattr(self.scan, "bw", False) or not self.has_infrared() or not self.infrared_on():
+        nothing = lambda: self.infrared_done(n, s) or getattr(self.scan, "bw", False) or not self.has_infrared() or not self.infrared_on()  # noqa: E731
+        if nothing():  # asked before the lock: the marks of a frame that is being developed do not wait for it
+            return None
+        with self.making(n):
+            if nothing():
                 return None
             found = self.infrared_found(n, s)
             self.fresh(n, s)
@@ -733,7 +828,9 @@ class Marks:
         with self.lock:
             if self.job["running"]:
                 return False
-            self.job.update({"what": what, "frame": n, "running": True, "done": 0, "total": 0, "error": None})
+            self.job.update({"what": what, "frame": n, "running": True, "done": 0, "total": 0, "error": None, **IDLE, "boxes": [], "at": time.monotonic()})
+            if what == "repair":
+                self.shared["crops"] = {}  # those of the repair before were for the page to show until that repair was there
         threading.Thread(target=self._run, args=(what, n), daemon=True).start()
         return True
 
@@ -741,13 +838,28 @@ class Marks:
         return self.start("repair", n)
 
     def _run(self, what: str, n: int) -> None:
+        import traceback
+        repaired = False
         try:
-            {"repair": self.repair, "infrared": self.infrared_redo}.get(what, self.find)(n)
+            if what == "repair":
+                self.repair(n, samples=False)
+                repaired = True
+            else:
+                {"infrared": self.infrared_redo}.get(what, self.find)(n)
         except Exception as e:  # shown by the page
-            import traceback
             traceback.print_exc()
             self.job["error"] = f"{type(e).__name__}: {e}"
         self.job["running"] = False
+        if repaired:  # the samples of the frame, after the page was told that the repair is there: they take seconds
+            try:
+                with self.sampling:
+                    self.collect(n)
+            except Exception:  # nothing the page shows hangs on them; "samples/export" collects them all again
+                traceback.print_exc()
+
+    def step(self, name: str) -> None:
+        """What the running job is at, for the page."""
+        self.job["step"], self.job["at"] = name, time.monotonic()
 
     # ---- the dust finder ----
     def found_file(self, n: int) -> Path:
@@ -799,13 +911,54 @@ class Marks:
             pass
         return None
 
-    def patch(self, n: int, s: dict, frame, progress=None) -> dict | None:
+    def remembered(self, n: int, fill):
+        """`fill` with a memory, and what keeps that memory: (fill, keep). What the fill gave for a piece is kept
+        in fills-N.npz under a hash of the piece and of what was hidden in it; asked with the very same piece
+        again, the kept values are put into it and the fill is not called. Only the hidden pixels are kept, and
+        only they are ever taken from what a fill gives (repair_picture). `keep()` writes the fills of this
+        repair, and no others: the file does not grow with the repairs."""
+        path = self.out / f"fills-{n}.npz"
+        about = json.dumps([FILLS, REPAIR, SIDE, [MODEL.stat().st_size, MODEL.stat().st_mtime_ns] if self.fill is None else None])
+        old, used = {}, {}
+        try:
+            with np.load(path) as kept:
+                if str(kept["about"]) == about:
+                    old = {k: kept[k] for k in kept.files if k != "about"}
+        except Exception:  # none yet, of another model or version, or damaged: the fill is asked
+            pass
+
+        def with_memory(tile: np.ndarray, hidden: np.ndarray) -> np.ndarray:
+            key = "f" + hashlib.sha1(np.ascontiguousarray(tile).tobytes() + np.packbits(hidden).tobytes()).hexdigest()
+            got = used.get(key, old.get(key))
+            if got is None or got.shape != (int(hidden.sum()), tile.shape[2]):
+                out = fill(tile, hidden)
+                used[key] = np.ascontiguousarray(out[hidden])
+                return out
+            used[key] = got
+            out = tile.astype(got.dtype)
+            out[hidden] = got
+            return out
+
+        def keep() -> None:
+            try:
+                self.out.mkdir(exist_ok=True)
+                tmp = path.with_name(path.name + ".tmp")
+                with open(tmp, "wb") as f:
+                    np.savez(f, about=np.array(about), **used)
+                tmp.replace(path)
+            except OSError:  # no memory then: the next repair asks the fill for every piece
+                pass
+
+        return with_memory, keep
+
+    def patch(self, n: int, s: dict, frame, progress=None, piece=None, step=None) -> dict | None:
         """What the repair replaces in frame n developed with the settings `s`: {"rows", "cols": the places,
         "words": their 16-bit sRGB values, "marks": how many marks, "made": whether it was made just now}; None when
         nothing is marked. Kept in patch-N.npz under a key of the frame, the marks and REPAIR: asked for again, it is
         read back, and neither the model nor `frame` is touched. `frame()` gives the frame developed with `s`, 16 bit,
         sRGB, mirrored and turned; it is called only when the repair has to be made. `progress(done, total)` as in
-        repair_picture. Misfit when the marks are of another cut; NotRepaired when the repair cannot be made."""
+        repair_picture, and so is `piece`. `step(name)` is told what is begun: "model" (it is loaded), "mending".
+        Misfit when the marks are of another cut; NotRepaired when the repair cannot be made."""
         with self.mending:
             self.fit(n, s)
             marks, key = self.patch_key(n, s)
@@ -818,10 +971,15 @@ class Marks:
                         return {"rows": kept["rows"], "cols": kept["cols"], "words": kept["words"], "marks": len(marks), "made": False}
             except Exception:  # missing, cut short or damaged: made again
                 pass
-            fill = self.fill or lama()
+            step and step("model")
+            fill, keep = self.fill or lama(), None
+            if self.fill is None if self.remember is None else self.remember:
+                fill, keep = self.remembered(n, fill)
             picture = frame().astype(np.float32)
             picture /= 65535
-            mask = repair_picture(picture, marks, fill, n, progress)
+            step and step("mending")
+            mask = repair_picture(picture, marks, fill, n, progress, piece)
+            keep and keep()
             rows, cols = np.nonzero(mask)
             words = np.round(np.clip(picture[rows, cols], 0, 1) * 65535).astype("<u2")
             del picture
@@ -842,14 +1000,29 @@ class Marks:
         words[p["rows"], p["cols"]] = develop.reburned(p["words"], space)
         return True
 
-    def repair(self, n: int) -> None:
+    def repair(self, n: int, samples: bool = True) -> None:
         """The Repair of the page: the frame as it is developed now with its patch laid in, as repaired-N.tif and
-        repaired-N.jpg, and the samples of the frame."""
+        repaired-N.jpg, and the samples of the frame (`samples` False: whoever calls keeps them after, `_run`).
+        `job` says what it is at ("step": developing, model, mending, writing) and how far, piece by piece."""
         s = self.settings(n)
+        self.step("developing")
         words = self.words(n, s)
+        began = [0.0]
 
         def progress(done, total):
             self.job["done"], self.job["total"] = done, total
+
+        def piece(k, of, box, part):
+            now = time.monotonic()
+            if not k:
+                began[0] = now
+            else:  # what the piece put in, as the page will see it in the repaired frame: shown there until that one comes
+                out = io.BytesIO()
+                Image.fromarray(develop.to_8bit(np.round(np.clip(part, 0, 1) * 65535).astype("<u2"))).save(out, "PNG", compress_level=1)
+                self.shared["crops"][k] = out.getvalue()
+                self.job["boxes"] = self.job["boxes"] + [box]
+                self.job["piece_s"] = round((now - began[0]) / k, 2)
+            self.job["pieces"], self.job["of"], self.job["at"] = k, of, now
 
         def same() -> None:
             # The editor may have opened the folder again meanwhile, with another cut: this is the repair of the frame
@@ -858,10 +1031,11 @@ class Marks:
             if n > len(now) or [int(v) for v in now[n - 1]] != [int(v) for v in self.scan.windows[n - 1]]:
                 raise NotRepaired(f"frame {self.label(n)} was cut anew while it was repaired: press Repair again")
 
-        p = self.patch(n, s, lambda: words, progress)
+        p = self.patch(n, s, lambda: words, progress, piece, self.step)
         if p is None:
             raise ValueError("nothing is marked in this frame")
         same()
+        self.step("writing")
         words[p["rows"], p["cols"]] = p["words"]
         h, w = words.shape[:2]
         tiff.write(self.out / f"repaired-{n}.tif", w, h, (np.ascontiguousarray(row).tobytes() for row in words),
@@ -873,7 +1047,8 @@ class Marks:
             entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s)}
             entry["review"] = [v for v in entry.get("review", []) if v["verdict"] == "good"]  # what was bad is to be looked at again
             self.save()
-        self.collect(n)
+        if samples:
+            self.collect(n)
 
 
 _open: dict | None = None  # the folder of a scan -> the Marks of the scan the editor made of it last
@@ -911,25 +1086,39 @@ def route(h, method: str, parts: list, scan) -> None:
 
     if method == "GET" and parts == ["info"]:
         frames = m.data["frames"]
+        now = {n: m.settings(n) for n in range(1, m.count + 1)}
         return h.json({"name": m.dir.name, "frames": m.count, "labels": list(scan.labels) or list(range(1, m.count + 1)),
                        "marked": {n: len(f.get("marks", [])) for n, f in frames.items()},
                        "checked": {n: len(f.get("checked", [])) for n, f in frames.items()},
-                       "repaired": [n for n in range(1, m.count + 1) if m.is_repaired(n)],
+                       "repaired": [n for n, s in now.items() if m.is_repaired(n, s)],
+                       # for the page to lay a quick picture out before the frame is developed, and to know a frame it has shown before
+                       "sizes": {n: m.geometry(n, s)["size"] for n, s in now.items()},
+                       "keys": {n: hashlib.sha1(str(scan.frame_key(n, s)).encode()).hexdigest()[:16] for n, s in now.items()},
                        "infrared": m.has_infrared()})
     if method == "GET" and parts == ["repair"]:
-        return h.json(m.job)
+        job = dict(m.job)
+        job["since"] = round(max(0.0, time.monotonic() - job.pop("at")), 2)  # in the step or the piece it is at
+        return h.json(job)
     if method == "GET" and parts == ["samples"]:
         return h.json(samples.counts(m.samples_dir))
     if method == "POST" and parts == ["samples", "export"]:
-        m.collect_all()
-        return h.json(samples.export(m.samples_dir, m.dir.parent / "dust-samples-export.npz"))
+        with m.sampling:  # not beside the samples a repair that has just ended is still keeping (`_run`): one file, written twice at once
+            m.collect_all()
+            return h.json(samples.export(m.samples_dir, m.dir.parent / "dust-samples-export.npz"))
     if len(parts) != 2:
         return h.json({"error": "not found"}, 404)
     what, n = parts[0], number(parts[1].split(".")[0])
     if n is None:
         return h.json({"error": "no such frame"}, 404)
     if method == "GET" and what == "frame":
-        return h.send(m.frame(n), "image/jpeg")
+        try:
+            return h.send(m.frame(n, m.want(n)), "image/jpeg")
+        except Overtaken as e:  # the page has left this frame: nothing was developed for it
+            return h.json({"error": str(e)}, 409)
+    if method == "GET" and what == "piece":  # piece/N.K.png: what piece K of the running repair of frame n put in
+        k = parts[1].split(".")[1] if parts[1].count(".") == 2 else ""
+        body = m.shared["crops"].get(int(k)) if k.isdigit() and m.job["what"] == "repair" and m.job["frame"] == n else None
+        return h.send(body, "image/png") if body else h.json({"error": "no such piece"}, 404)
     if method == "GET" and what == "repaired":
         path = m.out / f"repaired-{n}.jpg"
         return h.send(path.read_bytes(), "image/jpeg") if path.exists() else h.json({"error": "not repaired yet"}, 404)

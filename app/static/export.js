@@ -1,8 +1,8 @@
 // The Export window: which frames go out, in which formats and into which folders. Each format is a "target" with a
 // folder of its own: "next to the scan" (the server's export/<format>/ beside the pass) or a folder the person chose
-// in the dialog of macOS (the file names there begin with the name of the scan). Export writes every ticked target,
-// one after another. The targets are kept with the other choices of the page (prefs.js, key "export"); the frames
-// ticked are kept for the scan open now. The Export button of the Edit window writes the targets for its frame.
+// in the dialog of macOS (the file names there begin with the name of the scan). Export writes every ticked target
+// in one request: the server develops a frame once for all the formats it can. The targets are kept with the other
+// choices of the page (prefs.js, key "export"); the frames ticked are kept for the scan open now. The Export button of the Edit window writes the targets for its frame.
 import { pref, setPref } from "./prefs.js";
 
 const $ = (id) => document.getElementById(id);
@@ -272,24 +272,29 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ---------- the work ----------
-// numbers: the frames (null: every frame). Writes every ticked target in turn; the line under the button and the
-// footer say how it went. While a format is written the server is asked how far it is (GET /api/export): a frame with
-// dust marked in it is repaired first, which takes minutes the first time.
+// numbers: the frames (null: every frame). Writes every ticked target with one request (the server develops a frame
+// once for the formats that share it); the line under the button and the footer say how it went. Meanwhile the server
+// is asked how far it is (GET /api/export): the bar follows the rows of the frame in work, and the time left is said
+// from its first rows on. A frame with dust marked in it is repaired first, which takes minutes the first time.
 let running = false;
 const plural = (n) => (n === 1 ? "" : "s");
 const clock = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
-// The bar under the Export button: which frame of how many, its file, the time gone and left, the dust repair.
+// The bar under the Export button: which frame of how many, its file, the time gone and left, and what is done to the
+// frame now with how far that is (developing by its rows, the dust repair, a file being written).
+const POLL = 300;  // ms between two questions; the answer is a few numbers kept by the server, and holds nothing up
 function progress(text, s) {
-  const dust = s.what === "dust" && s.total ? s.done / s.total : 0;
+  const share = s.total ? s.done / s.total : 0, pct = `${Math.round(100 * share)} %`;
   const of = s.of || 1, at = s.at || 1;
+  const now = s.what === "dust" ? `Repairing dust ${pct}` : s.what === "developing" ? `Developing ${pct}`
+    : s.what === "writing" ? `Writing ${SHORT[s.format] || "the file"}` : s.what === "measuring" ? "Measuring the sharpness" : "";
   const bar = $("ex-progress");
   bar.hidden = false;
-  bar.querySelector("progress").value = Math.min(1, (at - 1 + dust) / of);
+  bar.querySelector("progress").value = Math.min(1, s.part ?? (at - 1) / of);
   bar.querySelector(".what").textContent = text;
   bar.querySelector(".frame").textContent = `frame ${at} of ${of}${s.file ? ` \u00b7 ${s.file}` : ""}`;
   bar.querySelector(".time").textContent = `${clock(s.elapsed || 0)} gone \u00b7 ${s.eta == null ? "estimating\u2026" : `${clock(s.eta)} left`}`;
-  bar.querySelector(".dust").textContent = s.what === "dust" ? `Repairing dust ${Math.round(100 * dust)} %` : "";
-  return `${text}: frame ${at} of ${of}${s.what === "dust" ? `, repairing dust ${Math.round(100 * dust)} %` : ""}\u2026`;
+  bar.querySelector(".dust").textContent = now;
+  return `${text}: frame ${at} of ${of}${now ? `, ${now[0].toLowerCase()}${now.slice(1)}` : ""}\u2026`;
 }
 // What the answers say about the dust marked in the frames: where it was repaired, and where it could not be and why.
 function dustText(done) {
@@ -314,29 +319,28 @@ async function run(numbers) {
   const done = [];
   try {
     await window.optiscanSave?.();
-    for (const [i, t] of list.entries()) {
-      const text = `Exporting ${SHORT[t.format]}${list.length > 1 ? ` (${i + 1} of ${list.length})` : ""}`;
-      const say = (line) => { note(line); $("saved").textContent = line; };
-      say(`${text}…`);
-      let asking = true;
-      const poll = setInterval(async () => {
-        try {
-          const s = await (await fetch("/api/export")).json();
-          if (asking && s.running && s.format === t.format) say(progress(text, s));
-        } catch { /* asked again at the next tick */ }
-      }, 500);
-      let r, out;
+    const text = `Exporting ${list.map((t) => SHORT[t.format]).join(", ")}`;
+    const say = (line) => { note(line); $("saved").textContent = line; };
+    say(`${text}…`);
+    let asking = true, r, out;
+    const poll = setInterval(async () => {
       try {
-        r = await fetch("/api/export", { method: "POST", body: JSON.stringify({ ...(numbers ? { frames: numbers } : {}), ...options(t), ...(t.folder ? { folder: t.folder } : {}) }) });
-        out = await r.json();
-      } finally {
-        asking = false;
-        clearInterval(poll);
-        $("ex-progress").hidden = true;
-      }
-      if (!r.ok) throw new Error(`${SHORT[t.format]}: ${out.error || r.status}`);
-      done.push({ t, out });
+        const s = await (await fetch("/api/export")).json();
+        if (asking && s.running) say(progress(text, s));
+      } catch { /* asked again at the next tick */ }
+    }, POLL);
+    try {
+      const body = { ...(numbers ? { frames: numbers } : {}), targets: list.map((t) => ({ ...options(t), ...(t.folder ? { folder: t.folder } : {}) })) };
+      r = await fetch("/api/export", { method: "POST", body: JSON.stringify(body) });
+      out = await r.json();
+    } finally {
+      asking = false;
+      clearInterval(poll);
+      $("ex-progress").hidden = true;
     }
+    if (!r.ok) throw new Error(out.error || r.status);
+    // one answer for all the targets: the time and the dust are of the whole export, said with the first
+    list.forEach((t, i) => done.push({ t, out: { ...out.results[i], seconds: i ? 0 : out.seconds, ...(i ? {} : { dust: out.dust }) } }));
     const files = done.reduce((n, d) => n + d.out.files.length, 0), seconds = done.reduce((n, d) => n + d.out.seconds, 0);
     const where = done.map((d) => `${SHORT[d.t.format]}: ${d.t.folder ? d.t.folderText || d.t.folder : `export/${SUB[d.t.format]} beside the scan`}`).join("; ");
     const title = done.map((d) => d.out.files.join(", ") + (d.out.note ? `. ${d.out.note}` : "")).join("\n");
@@ -348,7 +352,7 @@ async function run(numbers) {
     $("saved").title = title;
     $("ex-delete").hidden = false;  // an export is done: the temporary project can go
   } catch (e) {
-    note(`Export failed: ${e.message}${done.length ? ` (${done.map((d) => SHORT[d.t.format]).join(", ")} written)` : ""}`);
+    note(`Export failed: ${e.message}`);
     $("saved").textContent = `Export failed: ${e.message}`;
   } finally {
     running = false;

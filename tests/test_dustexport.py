@@ -570,7 +570,7 @@ class Page(unittest.TestCase):
         self.assertIn('fetch("/api/export")', js)  # the state, while the POST is out
         self.assertIn("setInterval", js)
         self.assertIn("clearInterval(poll)", js)
-        self.assertIn("repairing dust", js)
+        self.assertIn("Repairing dust", js)
         self.assertIn("Dust NOT repaired in frame", js)
         self.assertIn("Dust repaired in frame", js)
         said = js[js.index("const dust = dustText(done)"):]

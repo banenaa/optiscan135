@@ -9,7 +9,11 @@ what was seen is what is written, only larger."""
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +24,7 @@ from . import chain, colour, detail, negative
 
 BLOCK = 256   # rows of the picture written at a time
 MARGIN = 48   # rows more on each side of a block: a streak of the sensor drawn from its neighbours looks across them
+WORKERS = min(4, os.cpu_count() or 2)  # threads the blocks of a frame are developed on: beyond 4 nothing was gained (memory traffic), and the page needs a core
 DEVELOPED = 1  # of what `developed` gives: raised by hand where code() cannot read the sources and the picture changed
 _code = None
 
@@ -295,34 +300,100 @@ def pre_box(shape, mirror: bool, rotation: int, box):
     return int(rr.min()), int(rr.max()) + 1, int(cc.min()), int(cc.max()) + 1
 
 
+_pool = None
+_pool_lock = threading.Lock()
+
+
+def in_order(work, items):
+    """work(item) of every item, in the order of the items, made on WORKERS threads that all callers share (numpy
+    lets go of the interpreter in its loops). No more than WORKERS results are under way or waiting to be taken, so
+    the memory is that of a few blocks, and two callers at once take turns. One item, one worker, or a call from
+    one of the threads themselves: made here, one after another."""
+    global _pool
+    items = list(items)
+    if len(items) < 2 or WORKERS < 2 or threading.current_thread().name.startswith("develop-"):
+        for item in items:
+            yield work(item)
+        return
+    with _pool_lock:
+        if _pool is None:
+            _pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="develop-")
+    waiting = deque()
+    try:
+        for item in items:
+            waiting.append(_pool.submit(work, item))
+            if len(waiting) >= WORKERS:
+                yield waiting.popleft().result()
+        while waiting:
+            yield waiting.popleft().result()
+    finally:  # the caller stopped taking, or a block failed: what has not begun is not made, and what has is waited for (it reads the caller's pass)
+        wait([f for f in waiting if not f.cancel()])
+
+
 def render_region(data: np.ndarray, window, dpi: int, gains, numbers: dict, frame_number: int, settings: dict,
-                  region=None, block: int = BLOCK):
+                  region=None, block: int = BLOCK, finish=None):
     """Blocks (first row, last row, float32 picture) of the developed frame, the
     region (r0, r1, c0, c1) of it or all, without the detail controls; rows as
     the sensor has them, not yet mirrored or turned. Streaks of the sensor are
-    taken out from neighbours, MARGIN rows beyond each block."""
+    taken out from neighbours, MARGIN rows beyond each block. The blocks are made on
+    threads (`in_order`) and come in order. `finish(picture)`: done to every block on its
+    thread, and its result is given in place of the picture (the burn of an export)."""
     x0, x1, y0, y1 = window
     across, along = frames.picture_steps(dpi, data.shape[1])
     rows, cols = frame_size(window, dpi, data.shape[1])
     r0, r1, c0, c1 = region or (0, rows, 0, cols)
-    for first in range(r0, r1, block):
+
+    def one(first):
         last = min(r1, first + block)
         lo, hi = max(0, first - MARGIN), min(rows, last + MARGIN)
         picture = negative.window(data, x0 + c0 * along, x0 + c1 * along, y0 + lo * across, y0 + hi * across, dpi, False, gains)
+        picture = picture[first - lo : last - lo]  # only the streaks look across the margin: all after them is per pixel
         v = render_wide(density(picture, numbers, frame_number), numbers, frame_number, settings)
-        yield first, last, v[first - lo : first - lo + last - first]
+        return first, last, finish(v) if finish else v
+
+    yield from in_order(one, range(r0, r1, block))
 
 
-def render_float(data, window, dpi, gains, numbers, frame_number, settings, region=None, grain=None, pitch=None, block=BLOCK) -> np.ndarray:
+def render_float(data, window, dpi, gains, numbers, frame_number, settings, region=None, grain=None, pitch=None, block=BLOCK,
+                 progress=None) -> np.ndarray:
     """The region (or all) of the developed frame as float32 (extended sRGB-encoded, not yet burned) with the detail controls of
     `settings`, before mirror and rotation. With detail on the whole region is rendered
-    first and filtered as one piece: no seams between blocks."""
-    parts = [(first, v) for first, last, v in render_region(data, window, dpi, gains, numbers, frame_number, settings, region, block)]
-    out = np.concatenate([v for _, v in parts]) if len(parts) > 1 else parts[0][1]
+    first and filtered as one piece: no seams between blocks.
+    `progress(rows done, rows in all)`: called here, in order, as the blocks come."""
+    r0, r1 = region[:2] if region else (0, frame_size(window, dpi, data.shape[1])[0])
+    out = None
+    for first, last, v in render_region(data, window, dpi, gains, numbers, frame_number, settings, region, block):
+        if out is None:  # one block is the picture itself; more are put into one array as they come
+            out = v if last - first == r1 - r0 else np.empty((r1 - r0, *v.shape[1:]), dtype=v.dtype)
+        if out is not v:
+            out[first - r0 : last - r0] = v
+        if progress:
+            progress(last - r0, r1 - r0)
+    if out is None:
+        raise ValueError("an empty region")
     s = chain.clean(settings)
     if detail.active(s):
         out = detail.apply(out, s, pitch or pitch_dpi(dpi, data.shape[1]), grain, wide=True)
     return out
+
+
+def burn_rows(v: np.ndarray, space: str | None = None, words: bool = False, block: int = BLOCK, progress=None) -> np.ndarray:
+    """`burn` of a picture (rows, columns, 3), done `block` rows at a time on threads (`in_order`): the burn is per
+    pixel, so the values are those of burn(v, space). `words`: rounded to 16 bits as a file has them.
+    `progress(rows done, rows in all)` as in render_float."""
+    def one(first):
+        b = burn(v[first : first + block], space)
+        return first, np.round(b * 65535).astype("<u2") if words else b
+
+    out = None
+    for first, b in in_order(one, range(0, len(v), block)):
+        if out is None:
+            out = b if len(b) == len(v) else np.empty(v.shape, dtype=b.dtype)
+        if out is not b:
+            out[first : first + len(b)] = b
+        if progress:
+            progress(first + len(b), len(v))
+    return one(0)[1] if out is None else out
 
 
 def reduced(words: np.ndarray, scale: float) -> np.ndarray:
@@ -336,30 +407,58 @@ def reduced(words: np.ndarray, scale: float) -> np.ndarray:
     return np.clip(np.round(small), 0, 65535).astype("<u2")
 
 
-def developed(data, window, dpi, mirror, gains, numbers, frame_number, settings, grain=None, block=BLOCK, space=None) -> np.ndarray:
+def _words(data, window, dpi, gains, numbers, frame_number, settings, block, space, progress=None) -> np.ndarray:
+    """The frame without detail controls as 16-bit words, not yet mirrored or turned: every block burned and
+    rounded on the thread that developed it, so the frame is never held in float."""
+    rows = frame_size(window, dpi, data.shape[1])[0]
+    out = None
+    for first, last, words in render_region(data, window, dpi, gains, numbers, frame_number, settings, None, block,
+                                            lambda v: np.round(burn(v, space) * 65535).astype("<u2")):
+        if out is None:
+            out = np.empty((rows, words.shape[1], 3), dtype="<u2")
+        out[first:last] = words
+        if progress:
+            progress(last, rows)
+    if out is None:
+        raise ValueError("an empty window")
+    return out
+
+
+def developed(data, window, dpi, mirror, gains, numbers, frame_number, settings, grain=None, block=BLOCK, space=None,
+              progress=None) -> np.ndarray:
     """The whole frame at full size as uint16 (H, W, 3), mirrored and turned, as the export writes it.
-    space "prophoto": burned to ProPhoto RGB, else to sRGB, in float, after the detail work."""
-    v = render_float(data, window, dpi, gains, numbers, frame_number, settings, None, grain, None, block)
-    words = np.round(burn(v, space) * 65535).astype("<u2")
-    return np.ascontiguousarray(orient(words, mirror, chain.clean(settings)["rotation"]))
+    space "prophoto": burned to ProPhoto RGB, else to sRGB, in float, after the detail work.
+    `progress(done, in all)`: called here, in order, as the work goes (rows; with detail controls on the frame
+    is gone over twice, to render and to burn, and `in all` is twice its rows)."""
+    s = chain.clean(settings)
+    if detail.active(s):  # filtered as one piece (render_float), then burned in blocks
+        v = render_float(data, window, dpi, gains, numbers, frame_number, settings, None, grain, None, block,
+                         progress and (lambda done, rows: progress(done, 2 * rows)))
+        words = burn_rows(v, space, True, block, progress and (lambda done, rows: progress(rows + done, 2 * rows)))
+        del v
+    else:
+        words = _words(data, window, dpi, gains, numbers, frame_number, settings, block, space, progress)
+    return np.ascontiguousarray(orient(words, mirror, s["rotation"]))
 
 
 def export_frame(data: np.ndarray, window, dpi: int, mirror: bool, gains: np.ndarray | None, numbers: dict,
                  frame_number: int, settings: dict, path, block: int = BLOCK, grain: dict | None = None,
-                 space: str | None = None, touch=None, scale: float = 1.0) -> tuple[int, int]:
+                 space: str | None = None, touch=None, scale: float = 1.0, progress=None) -> tuple[int, int]:
     """Writes the frame at full size as a 16-bit TIFF: the window cut as the
     previews are (`negative.window`, streaks taken out, nothing binned),
     developed with the stored numbers and the settings of the frame, turned by
-    settings["rotation"]. Done a block of rows at a time. Returns (width, height).
+    settings["rotation"]. Done a block of rows at a time, the blocks on threads (`in_order`). Returns (width, height).
     `space`: None, an untagged TIFF of sRGB values (as it always was); "srgb": the same, tagged with
     the sRGB profile; "prophoto": converted to ProPhoto RGB (float, at the very end) and tagged.
     Without Pillow (the profile of sRGB) "srgb" writes untagged.
     `touch(words)`: called with the whole frame, 16 bit, mirrored and turned, just before it is written; it may
     change it in place (the editor's dust repair).
-    `scale` below 1: the frame is written that much smaller (`reduced`), its dpi tag lowered with it."""
+    `scale` below 1: the frame is written that much smaller (`reduced`), its dpi tag lowered with it.
+    `progress(done, in all)`: called from this thread, in order, as blocks are finished, for a bar (rows of the
+    frame; see `developed` for a frame with detail controls). The file is written after the last call."""
     icc = tiff_profile(space)
     if scale < 1 or detail.active(chain.clean(settings)):  # filtered or made smaller as one piece (see render_float)
-        words = developed(data, window, dpi, mirror, gains, numbers, frame_number, settings, grain, block, space)
+        words = developed(data, window, dpi, mirror, gains, numbers, frame_number, settings, grain, block, space, progress)
         if touch:
             touch(words)
         if scale < 1:
@@ -368,22 +467,7 @@ def export_frame(data: np.ndarray, window, dpi: int, mirror: bool, gains: np.nda
         tiff.write(Path(path), width, height, (np.ascontiguousarray(row).tobytes() for row in words),
                    max(1, round(pitch_dpi(dpi, data.shape[1]) * min(1.0, scale))), None, icc)
         return width, height
-    x0, x1, y0, y1 = window
-    across = frames.picture_steps(dpi, data.shape[1])[0]
-    rows = (y1 - y0) // across
-    out = None
-    for first in range(0, rows, block):
-        last = min(rows, first + block)
-        lo, hi = max(0, first - MARGIN), min(rows, last + MARGIN)
-        picture = negative.window(data, x0, x1, y0 + lo * across, y0 + hi * across, dpi, False, gains)
-        v = render_wide(density(picture, numbers, frame_number), numbers, frame_number, settings)
-        v = v[first - lo : first - lo + last - first]
-        words = np.round(burn(v, space) * 65535).astype("<u2")
-        if out is None:
-            out = np.empty((rows, words.shape[1], 3), dtype="<u2")
-        out[first:last] = words
-    if out is None:
-        raise ValueError("an empty window")
+    out = _words(data, window, dpi, gains, numbers, frame_number, settings, block, space, progress)
     if mirror:
         out = out[::-1]
     out = np.rot90(out, -chain.clean(settings)["rotation"] // 90)

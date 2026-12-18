@@ -1,8 +1,12 @@
 // The right half of the cut table: the chosen frame as it is cut now, whole ("Fit") or at full size ("100 %", one
 // pixel of the scan to one of the screen), with a small window that shows and sets the place the full size view shows.
 // The frame is one picture moved about by the page itself, so dragging, the wheel and the small window answer at
-// once: the frame's preview stands stretched until the server's full-size render of the whole frame
-// (/api/frame/N/detail.jpg?fit=…, what an export writes; seconds, once per frame and cut) has come and lies over it.
+// once: the frame's preview stands stretched until the server's full-size render of the part in view
+// (/api/frame/N/detail.jpg?x=…, what an export writes there) has come and lies over it. A frame comes in three steps,
+// each in place of the one before: a small picture at once (0.03 s), the part in view at full size (0.2 s), then the
+// whole preview under it (0.5 s) and a wider sharp part. The picture on the screen stays until the next one is
+// there: after a cut the old one, under the sharp one the soft one. A request nobody waits for any more is given up
+// (AbortController; "for=" lets the server stop rendering it).
 // Its only contacts with the rest of the page: which frame is chosen (the .on box of the strip), the class of #app
 // that says the cut table is shown, and the "optiscan:cut" event cut.js sends when the frames have been cut again.
 import { zoomButtons, percentText, markZoomButtons, loupeSwitch, loupeSpot, LOUPE, MAGS, within, loupeStepper } from "./viewbar.js";
@@ -73,80 +77,145 @@ function zoomBy(factor, x, y) {
   zoomTo(times, x, y);
 }
 
-// The sharp picture: the part of the frame in view (and half as much again around it) rendered at full size by the
-// server, laid over the stretched preview at its own place. Asked for when the view has rested a moment; while the
-// picture is dragged the last one moves with it.
-const SHARP_FROM = 0.4, AROUND = 1.5, MOST = 4096, REST = 120;
-let sharpTimer = 0;
-function sharpen() { clearTimeout(sharpTimer); sharpTimer = setTimeout(askSharp, REST); }
-function askSharp() {
+// The sharp picture: the part of the frame in view rendered at full size by the server, laid over the stretched
+// preview at its own place. Asked for when the view has rested a moment: first exactly what is seen (the quickest
+// render), then, once that is shown, half as much again around it, so that a small move stays covered. While the
+// picture is dragged the last one moves with it. Only the newest request counts: the one before is aborted here and
+// given up by the server.
+const SHARP_FROM = 0.4, AROUND = 1.5, MOST = 4096, REST = 120, WIDER = 300;
+let sharpTimer = 0, sharpAsk = null, sharpBlob = "";
+function sharpen() { clearTimeout(sharpTimer); sharpTimer = setTimeout(() => askSharp(1), REST); }
+// A picture asked of the server as bytes, so that the request can be dropped: (url, signal) -> an object URL.
+const pictureOf = (url, signal) => fetch(url, { signal }).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status)))).then((b) => URL.createObjectURL(b));
+function dropSharp() {  // no sharp picture, and none on its way
+  clearTimeout(sharpTimer); sharpAsk?.abort(); sharpAsk = null;
+  sharp.hidden = true; sharp.removeAttribute("src"); sharpUrl = ""; sharpBox = null; sharpBusy = false;
+  if (sharpBlob) { URL.revokeObjectURL(sharpBlob); sharpBlob = ""; }
+}
+function askSharp(around = 1) {
   const z = scale();
-  if (!frame || z * dpr() < SHARP_FROM) return;  // small on the screen: the preview has all that can be seen
+  if (!frame || softBusy) return;  // nothing of the frame is shown yet: asked when it is (the load of the soft picture)
+  if (z * dpr() < SHARP_FROM) return wantBig();  // small on the screen: the preview has all that can be seen
   const r = view.getBoundingClientRect(), [W, H] = full;
-  const w = Math.min(W, MOST, Math.round((r.width / z) * AROUND)), h = Math.min(H, MOST, Math.round((r.height / z) * AROUND));
+  const w = Math.min(W, MOST, Math.round((r.width / z) * around)), h = Math.min(H, MOST, Math.round((r.height / z) * around));
   const x0 = Math.min(Math.max(Math.round(cx * W - w / 2), 0), W - w), y0 = Math.min(Math.max(Math.round(cy * H - h / 2), 0), H - h);  // as the server places it
-  const url = `/api/frame/${frame}/detail.jpg?x=${cx.toFixed(5)}&y=${cy.toFixed(5)}&w=${w}&h=${h}&t=${stamp}`;
+  const url = `/api/frame/${frame}/detail.jpg?x=${cx.toFixed(5)}&y=${cy.toFixed(5)}&w=${w}&h=${h}&t=${stamp}&for=cut`;
   if (url === sharpUrl) return;
-  if (sharpBox && !sharp.hidden && sharpBox.frame === frame && sharpBox.stamp === stamp) {  // the last one still covers the view: nothing to ask
+  if (sharpBox && !sharp.hidden && sharpBox.frame === frame && sharpBox.stamp === stamp && sharpBox.around >= around) {  // the last one still covers the view: nothing to ask
     const vx0 = cx * W - r.width / z / 2, vy0 = cy * H - r.height / z / 2;
-    if (vx0 >= sharpBox.x0 - 1 && vy0 >= sharpBox.y0 - 1 && vx0 + r.width / z <= sharpBox.x0 + sharpBox.w + 1 && vy0 + r.height / z <= sharpBox.y0 + sharpBox.h + 1) return;
+    if (vx0 >= sharpBox.x0 - 1 && vy0 >= sharpBox.y0 - 1 && vx0 + r.width / z <= sharpBox.x0 + sharpBox.w + 1 && vy0 + r.height / z <= sharpBox.y0 + sharpBox.h + 1) return wantBig();
   }
   sharpUrl = url;
-  sharpBusy = true; busy();
-  const box = { frame, stamp, x0, y0, w, h };
-  const next = new Image();
-  next.onload = () => {
-    if (sharpUrl !== url) return;
-    sharp.src = url; sharpBox = box;
-    Object.assign(sharp.style, { left: `${(x0 / W) * 100}%`, top: `${(y0 / H) * 100}%`, width: `${(w / W) * 100}%`, height: `${(h / H) * 100}%` });
-    sharp.hidden = false;
-    sharpBusy = false; busy(); paintLoupe();
-  };
-  next.onerror = () => { if (sharpUrl === url) { sharpUrl = ""; sharpBusy = false; busy(); } };
-  next.src = url;
+  sharpBusy = around === 1 || !sharpBox; busy();  // the wider one comes behind a sharp picture already shown: no mark for it
+  sharpAsk?.abort();
+  const ask = (sharpAsk = new AbortController()), box = { frame, stamp, x0, y0, w, h, around };
+  pictureOf(url, ask.signal).then((src) => {
+    if (sharpUrl !== url) { URL.revokeObjectURL(src); return; }
+    const next = new Image();  // decoded before it takes the place of the last one: no blank between the two
+    next.onload = () => {
+      if (sharpUrl !== url) { URL.revokeObjectURL(src); return; }
+      const old = sharpBlob;
+      sharp.src = sharpBlob = src; sharpBox = box;
+      Object.assign(sharp.style, { left: `${(x0 / W) * 100}%`, top: `${(y0 / H) * 100}%`, width: `${(w / W) * 100}%`, height: `${(h / H) * 100}%` });
+      sharp.hidden = false;
+      if (old) URL.revokeObjectURL(old);
+      sharpBusy = false; busy(); paintLoupe();
+      wantBig();  // what is looked at is sharp: now the whole preview under it, then the wider sharp part
+      if (around < AROUND && !bigBusy) { clearTimeout(sharpTimer); sharpTimer = setTimeout(() => askSharp(AROUND), WIDER); }  // (behind the preview, when that is still to come: its load asks)
+    };
+    next.src = src;
+  }).catch(() => { if (sharpUrl === url) { sharpUrl = ""; sharpBusy = false; busy(); wantBig(); } });  // aborted, superseded (409) or failed: the soft picture stays
 }
 let sharpBox = null;
+// The soft picture: the frame's whole preview (thumb.jpg?size=2048, 0.5 s the first time), loaded aside and put in
+// when it is whole, so that what is on the screen (the small picture of a frame just chosen, the picture of before
+// of a frame cut again) stays until then. It waits for the sharp part of the view: the two rendered together took
+// twice as long each.
+const SMALL = 480;
+let softWant = "", bigUrl = "", bigBusy = false;
+function wantBig() {
+  const url = softWant;
+  if (!url || bigUrl === url) return;
+  bigUrl = url; bigBusy = true; busy();
+  const img = new Image();
+  img.onload = () => { if (softWant === url) soft.src = url; };  // the server keeps it: asked again, it is there at once
+  img.onerror = () => { if (softWant === url) { bigBusy = softBusy = false; busy(); } };
+  img.src = url;
+}
 // The mark that a picture is on its way: the preview of a frame just chosen or turned, or the sharp picture of the view.
 let softBusy = false, sharpBusy = false;
 function busy() {
-  view.classList.toggle("busy", softBusy || sharpBusy);
-  $("cut-view-note").textContent = softBusy ? "Loading…" : sharpBusy ? "Full size…" : "";
+  view.classList.toggle("busy", softBusy || sharpBusy || bigBusy);
+  $("cut-view-note").textContent = softBusy ? "Loading…" : sharpBusy ? "Full size…" : bigBusy ? "Loading…" : "";
 }
-soft.addEventListener("load", () => { softBusy = false; soft.style.visibility = ""; busy(); });
-soft.addEventListener("error", () => { softBusy = false; busy(); });
+// The soft picture has come: it is shown, a sharp one of the cut before it goes, and the sharp one of this is asked for
+// (not before: the two renders together took twice as long each).
+soft.addEventListener("load", () => {
+  softBusy = false; soft.style.visibility = "";
+  if (soft.getAttribute("src") === softWant) {
+    bigBusy = false;
+    if (sharpBox && sharpBox.stamp !== stamp) { sharp.hidden = true; sharpBox = null; }  // of the cut before; the one of this cut may be on its way
+  }
+  busy(); paintLoupe(); askSharp(sharpBox && !sharp.hidden && sharpBox.stamp === stamp ? AROUND : 1);  // the view is sharp already: the wider part
+});
+soft.addEventListener("error", () => { softBusy = false; busy(); wantBig(); });
 
 function setMode(m) { zoomTo(+m || m); }
 
 async function refresh(anew) {
+  if (anew) stamp = Date.now();  // also while another window is shown: the pictures are other ones when this one comes back
   if (!shown()) return;
   const n = chosen();
-  if (!n) { soft.removeAttribute("src"); sharp.hidden = true; $("cut-view-name").textContent = ""; return; }
-  if (anew) stamp = Date.now();
+  if (!n) { soft.removeAttribute("src"); softWant = bigUrl = ""; bigBusy = false; dropSharp(); frame = 0; $("cut-view-name").textContent = ""; return; }
   let size;
   try {
-    const [scan, settings] = await Promise.all([fetch("/api/scan").then((r) => r.json()), fetch(`/api/frame/${n}/settings`).then((r) => r.json())]);
-    dpi = scan.dpi || 0;
-    const info = scan.frames?.find((f) => f.number === n);
-    if (!scan.ready || !info) { $("cut-view-note").textContent = "Cutting…"; later(1000); return; }
+    const scan = await fetch("/api/scan").then((r) => r.json());
+    dpi = scan.dpi || dpi;
+    // while the frames are cut again the server lists each as soon as it can be shown ("made", the moved one first):
+    // this frame is not waited for longer than it takes, and the picture of before stays on the screen until then
+    const info = (scan.ready ? scan.frames : scan.made)?.find((f) => f.number === n);
+    const settings = info ? await fetch(`/api/frame/${n}/settings`).then((r) => r.json()) : null;  // of a frame that is there: no asking in vain
+    if (!info || settings.error) { view.classList.add("busy"); $("cut-view-note").textContent = scan.error ? "" : "Cutting…"; later(scan.error || !scan.name ? 1500 : 150); return; }
     size = settings.rotation % 180 ? [info.full[1], info.full[0]] : info.full;
   } catch (e) { later(1500); return; }
+  if (n !== chosen()) return later(0);  // another frame was chosen meanwhile
   const url = `/api/frame/${n}/thumb.jpg?size=2048&v=${stamp}`;
   if (n !== frame) { cx = cy = 0.5; }
-  if (n !== frame || soft.getAttribute("src") !== url || size[0] !== full[0] || size[1] !== full[1]) {
-    frame = n; full = size;
-    sharp.hidden = true; sharp.removeAttribute("src"); sharpUrl = ""; sharpBox = null; sharpBusy = false; lbox = null; lWant = ""; lwait = false;
-    soft.style.visibility = "hidden";  // the old picture is not shown stretched to the new shape
-    softBusy = true; busy();
-    soft.src = url;
+  if (n !== frame || softWant !== url || size[0] !== full[0] || size[1] !== full[1]) {
+    // this frame cut again or opened again: its picture of before stays until the new one has come
+    const same = n === frame && size[0] === full[0] && size[1] === full[1] && soft.naturalWidth && soft.style.visibility !== "hidden";
+    frame = n; full = size; softWant = url; bigUrl = ""; bigBusy = false;
+    lAsk?.abort(); lbox = null; lWant = ""; lwait = false;
     $("cut-nav-img").src = `/api/frame/${n}/thumb.jpg?v=${stamp}`;
+    if (same) {  // the sharp part of the view first, laid over the picture of before; the soft one follows (wantBig)
+      clearTimeout(sharpTimer); sharpAsk?.abort(); sharpUrl = ""; softBusy = false;
+      nameIt(); place(); askSharp(1);
+      return;
+    }
+    dropSharp(); soft.style.visibility = "hidden";  // the old picture is not shown stretched to the new shape
+    softBusy = true; busy();
+    soft.src = `/api/frame/${n}/thumb.jpg?size=${SMALL}&v=${stamp}`;  // small and at once; the sharp part and the whole preview take its place
   }
+  nameIt(); place();
+  if (!softBusy) sharpen();
+}
+function nameIt() {
+  const n = frame;
   $("cut-view-name").textContent = `Frame ${window.optiscanLabel?.(n) ?? n} · ${dpi ? `${dpi} dpi · ` : ""}${full[0]} × ${full[1]}`;
   $("cut-view-name").title = `The frame as it is cut: ${full[0]} pixels across and ${full[1]} down${dpi ? `, at ${dpi} dpi` : ""}. This is what the export writes at full size.`;
   nav.style.aspectRatio = `${full[0]} / ${full[1]}`;
-  place();
-  sharpen();
 }
-function later(ms = 150, anew = false) { clearTimeout(timer); timer = setTimeout(() => refresh(anew), ms); }
+// The view is made anew in `ms`. Of several askings the soonest counts (the latest used to: a tab shown waited for
+// the 300 ms of its resize, a page loaded for 800), and one of them `anew` makes it so.
+let due = 0, wantNew = false, turnTimer = 0;  // turnTimer: a turn is asked anew only once main.js has saved it, whatever else makes the view sooner
+function later(ms = 0, anew = false) {
+  wantNew ||= anew;
+  const at = performance.now() + ms;
+  if (timer && at >= due) return;
+  clearTimeout(timer);
+  due = at;
+  timer = setTimeout(() => { timer = 0; const a = wantNew; wantNew = false; refresh(a); }, ms);
+}
 
 for (const b of document.querySelectorAll("#cut-zoom button")) b.onclick = () => zoomTo(+b.dataset.v || b.dataset.v);
 // the small window: click or drag sets the place
@@ -191,29 +260,37 @@ stage.addEventListener("dblclick", (e) => {
 });
 
 // what makes the view anew: another frame chosen, the cut table shown, the frames cut again or turned, the window resized
-document.addEventListener("click", (e) => { if (e.target.closest("#strip-box .win, #filmstrip .card")) later(200); if (e.target.closest("#turns button")) { softBusy = true; sharp.hidden = true; soft.style.visibility = "hidden"; busy(); later(900, true); } });
-new MutationObserver(() => later(100)).observe(app, { attributes: true, attributeFilter: ["class", "style"] });
-window.addEventListener("optiscan:cut", () => later(100, true));
-window.addEventListener("resize", () => { place(); sharpen(); later(300); });
-later(800);
+// (at once: the click and the class are handled by the time a timer of 0 runs; the turn is saved by main.js first)
+document.addEventListener("click", (e) => { if (e.target.closest("#strip-box .win, #filmstrip .card")) later(0); if (e.target.closest("#turns button")) { softBusy = true; dropSharp(); soft.style.visibility = "hidden"; busy(); clearTimeout(turnTimer); turnTimer = setTimeout(() => later(0, true), 900); } });
+new MutationObserver(() => later(0)).observe(app, { attributes: true, attributeFilter: ["class", "style"] });
+window.addEventListener("optiscan:cut", () => later(0, true));
+window.addEventListener("optiscan:opened", () => later(0, true));  // another scan, or this one opened again, in place: the same frame number is another picture
+window.addEventListener("resize", () => { place(); if (!softBusy) sharpen(); later(300); });
+new MutationObserver(() => later(0)).observe($("strip-box"), { childList: true });  // main.js has drawn the frames of the scan: the chosen one is known
+later(0);
 
 // ---------- the loupe ----------
 // Where the sharp picture does not reach, the loupe asks the server for the place under the pointer after a short rest:
 // a square of a few loupe spans, kept as a second picture with its own box, so that small moves stay covered.
 const lglass = new Image();
-let lbox = null, lwait = false, lTimer = 0, lWant = "";
+let lbox = null, lwait = false, lTimer = 0, lWant = "", lAsk = null, lBlob = "";
 function askLoupe(fx, fy, span) {
   const [W, H] = full, side = Math.min(W, H, MOST, Math.max(600, Math.round(span * 4)));
   const x0 = Math.min(Math.max(Math.round(fx - side / 2), 0), W - side), y0 = Math.min(Math.max(Math.round(fy - side / 2), 0), H - side);
-  const url = `/api/frame/${frame}/detail.jpg?x=${((x0 + side / 2) / W).toFixed(5)}&y=${((y0 + side / 2) / H).toFixed(5)}&w=${side}&h=${side}&t=${stamp}`;
+  const url = `/api/frame/${frame}/detail.jpg?x=${((x0 + side / 2) / W).toFixed(5)}&y=${((y0 + side / 2) / H).toFixed(5)}&w=${side}&h=${side}&t=${stamp}&for=loupe`;
   if (url === lWant) return;
   lWant = url; lwait = true;
   clearTimeout(lTimer);
+  lAsk?.abort();  // the place asked for before is no longer under the pointer
   lTimer = setTimeout(() => {
-    const box = { frame, stamp, x0, y0, w: side, h: side }, img = new Image();
-    img.onload = () => { if (lWant !== url) return; lglass.onload = () => { lbox = box; lwait = false; paintLoupe(); }; lglass.src = url; };
-    img.onerror = () => { if (lWant === url) { lwait = false; lWant = ""; paintLoupe(); } };
-    img.src = url;
+    const box = { frame, stamp, x0, y0, w: side, h: side }, ask = (lAsk = new AbortController());
+    pictureOf(url, ask.signal).then((src) => {
+      if (lWant !== url) { URL.revokeObjectURL(src); return; }
+      const old = lBlob;
+      lglass.onload = () => { if (old) URL.revokeObjectURL(old); if (lWant !== url) return; lbox = box; lwait = false; paintLoupe(); };
+      lbox = null;  // the glass changes its picture: the old box is not drawn from the new one
+      lglass.src = lBlob = src;
+    }).catch(() => { if (lWant === url) { lwait = false; lWant = ""; paintLoupe(); } });
   }, 150);
 }
 // The place of the frame under the pointer at full size, or closer by twos until it is about twice as close as the view is.

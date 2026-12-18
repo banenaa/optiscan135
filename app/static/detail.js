@@ -1,16 +1,18 @@
 // The detail preview: the server renders what the export would write (a crop at
 // 100 % or the whole frame fitted) and the page lays it over the working rectangle of the editor.
-// Nothing here is faked in the shader.
+// Nothing here is faked in the shader. The last picture stays on the screen until the next one has come; only the
+// newest request counts: the one before is aborted here and given up by the server ("for=edit"), so the renders of
+// a drag do not queue.
 
 import { clampCentre } from "./ring.js";
 
 const $ = (id) => document.getElementById(id);
-const DELAY = 250;  // ms after the last change
+const DELAY = 60;  // ms after the last change (250 once: every step of a slider was felt that much later)
 
 // h: { state, cur(), geom(), canvas, frameInfo(), changed() }
 export function createDetail(h) {
   const img = $("detail-img"), note = $("detail-note");
-  let timer = 0, serial = 0, objectUrl = "", drag = null;
+  let timer = 0, serial = 0, objectUrl = "", drag = null, asking = null;
   const dpr = () => h.canvas.width / h.canvas.clientWidth;
   const mode = () => (h.state.plain && h.state.dprev !== "off" ? "fit" : h.state.dprev);  // Space: Fit for the duration
   const on = () => h.state.dprev !== "off";
@@ -65,11 +67,14 @@ export function createDetail(h) {
     const [fw, fh] = fullSize(), fit = Math.round(Math.min(pw / fw, ph / fh, 1) * Math.max(fw, fh));
     const c = crop();
     const query = mode() === "fit" ? `fit=${fit}` : `x=${c.cx}&y=${c.cy}&w=${c.w}&h=${c.h}`;
+    asking?.abort();  // the picture asked for before is not waited for any more
+    const ask = (asking = new AbortController());
     try {
-      const r = await fetch(`/api/frame/${n}/detail.jpg?${query}&settings=${encodeURIComponent(JSON.stringify(s))}`);
+      const r = await fetch(`/api/frame/${n}/detail.jpg?${query}&for=edit&settings=${encodeURIComponent(JSON.stringify(s))}`, { signal: ask.signal });
+      if (mine !== serial) return;  // a newer request is on its way (this one came back superseded)
       if (!r.ok) throw new Error((await r.json()).error || r.status);
       const blob = await r.blob();
-      if (mine !== serial) return;  // a newer request is on its way
+      if (mine !== serial) return;
       const old = objectUrl;
       objectUrl = URL.createObjectURL(blob);
       img.onload = () => { img.style.transform = ""; drag = drag && { ...drag, ox: 0, oy: 0 }; if (old) URL.revokeObjectURL(old); };

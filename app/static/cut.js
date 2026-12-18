@@ -191,11 +191,33 @@ function key(e) {
 }
 
 // The boxes are kept as they are changed: each change is sent when the hand lets go, the server cuts the frames again
-// behind (seconds), and the thumbnails and the view on the right follow. A change made meanwhile waits its turn; only
-// the last one is sent. Another count of frames loads the page anew: the row of frames below is made by main.js.
+// behind (seconds), and the thumbnails and the view on the right follow, each frame as soon as the server has made
+// it (the moved one first), the pictures of before staying on the screen until then. A change made meanwhile is sent
+// at once and takes the place of the one being cut (the server gives that one up); only the last one is sent.
+// Another count of frames loads the page anew: the row of frames below is made by main.js.
 let pending = false, sending = false, auto = null;
-const ready = async () => { try { return (await (await fetch("/api/scan")).json()).ready === true; } catch (e) { return false; } };
-const untilReady = async () => { while (!(await ready())) await new Promise((r) => setTimeout(r, 300)); };
+const POLL = 150;  // ms between two looks at the scan being cut (the answer is small)
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const scanNow = async () => { try { return await (await fetch("/api/scan")).json(); } catch (e) { return {}; } };
+// Until the scan is ready (true), or a newer change waits to be sent (false). `each(scan)`: at every look.
+const untilReady = async (each) => {
+  for (;;) {
+    const scan = await scanNow();
+    each?.(scan);
+    if (scan.ready === true) return true;
+    if (pending) return false;
+    await wait(POLL);
+  }
+};
+// A change sent to the server; while it cannot take one yet (503: the scan is only just being opened) asked again.
+const post = async (url, body) => {
+  for (;;) {
+    const res = await fetch(url, { method: "POST", body: JSON.stringify(body) });
+    if (res.status !== 503) return res;
+    await wait(POLL);
+  }
+};
+const STAGES = { "finding the frames": "finding the frames", "streaks of the sensor": "reading the pass", statistics: "measuring the film", "the strip": "nearly done", "measuring the frames": "nearly done" };
 const AUTO_KEY = "optiscan-cut-auto";  // the scan and the windows of the last Auto crop: a cut equal to them was not made by hand
 let scanName = "";
 const autoMark = (windows) => `${scanName}|${JSON.stringify(windows)}`;
@@ -211,17 +233,15 @@ async function send() {
       const job = pending;
       pending = false;
       $("cut-note").textContent = "Cutting the frames…";
-      await untilReady();
-      if (pending) continue;  // changed again while waiting: only the last is sent
       let res, data;
       if (job === true) {
         const order = boxes.map((b, i) => i).sort((a, b) => boxes[a].x0 - boxes[b].x0).map((i) => boxes[i]);
         count ??= document.querySelectorAll("#strip-box .win").length;
-        res = await fetch("/api/cut", { method: "POST", body: JSON.stringify({ windows: order.map((b) => [b.x0, b.x1, b.y0, b.y1]), origin: order.map((b) => b.from) }) });
+        res = await post("/api/cut", { windows: order.map((b) => [b.x0, b.x1, b.y0, b.y1]), origin: order.map((b) => b.from) });
         data = await res.json();
         if (res.ok) { order.forEach((b, i) => (b.from = i + 1)); summary = ""; }
       } else {
-        res = await fetch("/api/cut/auto", { method: "POST", body: JSON.stringify({ trim: job.trim }) });
+        res = await post("/api/cut/auto", { trim: job.trim });
         data = await res.json();
         if (res.ok) {
           auto = data;
@@ -239,12 +259,22 @@ async function send() {
       window.optiscanStale = true;
     }
     if (count === null) return;
-    await untilReady();
-    if (pending) return;
-    if (boxes.length !== count) { location.reload(); return; }
-    const v = Date.now();
-    for (const img of document.querySelectorAll("#filmstrip .card img")) img.src = img.src.replace(/\?v=\d+/, `?v=${v}`);
-    window.dispatchEvent(new Event("optiscan:cut"));  // cutview.js shows the chosen frame as it is cut now
+    const same = boxes.length === count, v = Date.now(), shown = new Set();
+    // cutview.js shows the chosen frame as it is cut now, as soon as the server has made it; so does the row of frames
+    if (same) window.dispatchEvent(new Event("optiscan:cut"));
+    const whole = await untilReady((scan) => {
+      const stage = scan.progress?.stage || "";
+      if (!scan.ready) $("cut-note").textContent = `Cutting the frames… ${STAGES[stage] ?? (stage.startsWith("preview of frame") ? "reading the pass" : "")}`;
+      if (!same || pending) return;
+      for (const f of (scan.ready ? scan.frames : scan.made) || []) {
+        if (shown.has(f.number)) continue;
+        shown.add(f.number);
+        const img = document.querySelector(`#filmstrip .card[data-n="${f.number}"] img`);
+        if (img) img.src = img.src.replace(/\?v=\d+/, `?v=${v}`);
+      }
+    });
+    if (!whole || pending) return;  // changed again meanwhile: that change is sent now (finally)
+    if (!same) { location.reload(); return; }
     $("cut-note").textContent = summary;
   } finally {
     sending = false;
@@ -267,6 +297,7 @@ async function start() {
       [c, scan] = await Promise.all([fetch("/api/cut").then((r) => r.json()), fetch("/api/scan").then((r) => r.json())]);
     } catch { setTimeout(watch, 1000); return; }
     if (c.error || !scan.strip || !scan.ready) { setTimeout(watch, 1000); return; }
+    if ((scan.name || "") !== scanName) { auto = null; edited = false; }  // another scan opened in place: nothing of the last one's Auto crop or hand work
     cut = c; strip = scan.strip; scanName = scan.name || "";
     if (c.custom && scanName && localStorage.getItem(AUTO_KEY) === autoMark(c.windows)) c.custom = false;
     layer = document.createElement("div");
