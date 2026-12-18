@@ -3,6 +3,29 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
+## 0.1.2 (2026-12-18)
+
+None of this version has run on a scanner yet: it was tried on recorded scans and on the model of the scanner only.
+
+- Faster everywhere, with the same pictures. A scan opens frame by frame instead of all at once; Edit shows a frame
+  from a small picture first; in Cut a moved frame is made alone and the others stay; Dust shows a quick picture while
+  the frame is developed; Export develops a frame once for all the formats ticked and its bar moves from the first
+  second. Six frames in four formats: 86 s before, 38 s now.
+- Work is no longer lost: a chain of frames ended by Stop, Eject or a failure keeps the frames already read; frames
+  added to a scan of the same film keep their Cut windows, dust marks and a finished repair; Dust says when marks were
+  not saved; Trim asks before it drops frames set by hand; Reset frame and Copy to all frames are taken back by a
+  second click.
+- Stop during the preview of a strip brings the holder home (it stayed inside).
+- Slide film: the contrast of an exported file is the one on the screen (0.5 to 0.9 gave the same file).
+- Cut waits while an export or a dust repair runs.
+- Holders: Auto, Strip, Panorama or Slides beside Frames in the Scan panel; the frames are found by the picture, so
+  panorama and slide holders take frames of any length. Cut has Split and Merge with next.
+- Frames as linear negatives for other programs (the NegPy backend).
+- OpticFilm 135i: recognised and named in the Scan panel, and its infrared picture marks dust in the Dust window. It
+  still cannot scan with this program.
+- Windows: the application starts when its downloaded libraries are blocked. Menus: Show Scans Folder is in Edit.
+  Hints wait for the pointer to rest a second.
+
 ## 0.1.1 (2026-12-14)
 
 - Experimental builds for Linux (x86_64) and Windows (x64), made on GitHub. They start; nobody has run a scanner
