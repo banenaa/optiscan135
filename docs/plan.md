@@ -114,3 +114,103 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
   install from a clean machine tried; a release with the app attached; issue templates; continuous tests.
 - **What a stranger meets first**: a first start without a scanner, the messages when the scanner or QuickScan
   Plus is in the way, a scanner that is not a 135.
+
+## 5. Trials after the audit of 2026-12-18
+
+The audit of the whole code (`journal/2026-12-18/audit-whole-project.md`) and the fixes for work that was lost were
+made without a scanner: tests on the model scanner and the simulation only. What follows is tried on real negatives,
+on the page, and on other scanners and systems. Each scanner trial needs the author's agreement at the scanner. What
+is seen goes to `journal/<date>/`, facts about the scanner to `docs/protocol.md`.
+
+### 5.1 On the scanner, with real negatives (the 135)
+
+One strip of six frames is enough for all of it; a second film (another stock, some frames dense, some thin) for the
+last two.
+
+- **A chain cut short keeps its whole frames** (`Driver._note_whole`, `scanner.whole_frames`). Six frames at exposure
+  2, Stop while frame 3 is read. Done when: the message names frames 1 and 2 as kept and 3 to 6 as not scanned, the
+  scan opens with two frames that look as frames of a finished chain do, the holder is where a Stop left it before
+  the fix (inside, at home) and the next Scan runs from there. Then the same with:
+  - Eject in place of Stop (the holder comes out first, the frames are put together after it);
+  - OptiScan on (a frame counts only when every pass of it is in: Stop in the second pass of frame 2 keeps frame 1
+    alone);
+  - the strip without idle moves, there and back (passes of one frame lie apart in the chain);
+  - Ultra 7200;
+  - Stop in the very first frame (nothing is kept, everything as before the fix).
+  Written down each time: the time from Stop to the scan on the screen, and whether the message was seen before the
+  page opened the scan (it flashes by in the simulation).
+- **A failure in a chain** keeps the frames too: the `no data after 1 s` case, if it shows itself; not provoked.
+- **Closing the app during a chain**: the holder comes out as before and nothing is put together (by design: the join
+  takes longer than the closing waits). Done when: the holder is out, no process is left after a minute, and the
+  folder of the run is noted (it stays on the disk and is in no list: audit entry `app/scanner.py:1665`).
+- **Frames added to a scan of the same film keep the work** (`carry_settings`, `carry_repair`, `Marks.adopt`). Scan
+  frames 1 to 3; in Cut move a window by hand; in Edit correct them; in Dust mark frames 1 and 2 and repair frame 2.
+  Then scan frame 4 of the same film. Done when, in the new scan: the hand-set window is the one that was set, the
+  Edit settings fit it, the marks of frames 1 and 2 are there, and frame 2 shows as repaired at once, Check opening
+  the repair without the model running. **The open question**: whether a kept frame is developed to the very same
+  picture after frames are added (the streaks of the sensor are measured on the pass); if frame 2 comes up "not
+  repaired yet", the cause is written down (which part of `Scan.frame_key` differs) and the rule is thought over.
+  Then: frame 2 scanned again (its marks and repair are dropped, the others stay), and a frame added after one was
+  removed on the Cut table (windows fall back to the planned ones: known limit).
+- **A scan from the home sensor with the holder left in the strip** (never run; audit entry
+  `optiscan/framescan.py:406`, not confirmed): `from_where` from home sends the passes 230 lines early, a correction
+  measured only for a strip after its preview. Done when: a frame scanned this way lies where the preview says, or
+  the offset is measured and written to `docs/protocol.md`.
+- **Dust on real film**: a frame painted heavily (hundreds of strokes) keeps every mark after the page is opened
+  again; a Repair that runs while the next frame is scanned, or while the scan is cut anew, loses no mark made
+  meanwhile, and a frame cut anew during its Repair says so and writes nothing.
+- **A second film**: all of the above once more on another stock, so that nothing rests on the one strip every stored
+  scan holds.
+
+### 5.2 Usability, on the page and in the built app
+
+Walked through by the author on a real strip, start to export; each point is "as expected", or what was in the way.
+
+- **What the audit walk found in the simulation**, looked at on the scanner: the frame table empty for seconds after
+  the preview with nothing saying that the frames are being found; a scanned frame keeps its tick, so Scan would
+  scan it again; the first move announced as `On to the next frame`; sharpness shown for a 300 dpi preview; `Repair
+  this frame` lit with nothing marked; the errors in the console at every start (503) and during a frame (404,
+  addresses not found out yet). For each: fix, or leave with the reason.
+- **Cut**: changing Trim after frames were set by hand asks first and puts the choice back on No; after a plain Auto
+  crop it does not ask. `Find again` and `Auto crop` still replace hand-set frames without asking: decide whether
+  they should.
+- **Edit**: `Reset frame` and `Copy to all frames` are taken back by a second click on the same button, until
+  anything else is changed or another frame is chosen. Is the lit edge under the icon enough to see that the next
+  click takes the step back? A double click must not look like "nothing happened".
+- **Dust**: opens on the frame chosen in Edit, on a scan whose film numbers are not 1, 2, 3 (frames 2, 3 and 5
+  scanned). The "NOT saved" message, with the server stopped for a moment: seen, and the marks sent with the next
+  stroke; the marks are still lost if another frame is opened first (open: block the change, or send before it).
+- **In the built Mac app** (pywebview): the question of Trim is the first `window.confirm` of the page and was never
+  shown there. Done when it appears and both answers work. Closing the window during a pass: no question, the
+  process lives on without a window (audit entry `packaging/optiscan_app.py:155`): decide what the person is told.
+- **The page at 1440x780 and 1280x760** with the longer stop message ("... Frames 1 and 2 kept, 3 not scanned."):
+  nothing scrolls, nothing is cut off.
+
+### 5.3 Other scanners and systems
+
+- **The 135i** (the owner with the Intel Mac, trial builds, as item 3): the fixes of this section touch nothing that
+  is sent to a scanner, so they ride along with trial T5 (the strip, and a stop in a pass): a stop keeps the frames
+  read whole on that unit too. The carrying of marks and repairs is tried on a scan with `infrared.raw`: marks put
+  in from the infrared picture stay with their frame when a frame is added.
+- **Another unit of the 135**, when an owner offers one: the whole of 5.1 is not asked of a stranger; one chain of
+  three frames with a Stop in the second, and the archive of the run.
+- **Windows and Linux builds** (never run with a scanner): the Windows build cannot connect at all, the check for
+  QuickScan Plus calls `ps` (audit entry `optiscan/driver.py:94`); to fix before anyone is asked to try. Then, on
+  each system: Connect, Preview, one frame, a Stop, Eject; `carry_repair` on a disk where links are refused (it
+  copies instead) and with the scans folder on another disk.
+- **The OpticFilm 8300i** (branch `opticfilm-8300i-data`): nothing here until an owner's data arrives.
+
+### 5.4 Not fixed, to weigh before the trials
+
+Audit entries of medium weight that the trials above may run into; each is either fixed first or its trial is made
+knowing of it.
+
+- A full disk in the middle of a pass ends as an emergency stop with the holder inside and reads as "USB error"
+  (`optiscan/driver.py:450`, `app/scanner.py:863`); free space is not looked at before a pass. Not provoked on the
+  scanner: fixed and tried on the model first.
+- `negative.window` fails on a window closer to the end of the pass than the shift of the colours
+  (`optiscan/picture/negative.py:125`): the last frame of a long strip, a panorama.
+- A slide shows and exports differently below contrast 0.9 (`optiscan/picture/chain.py:109`).
+- The cache of a scan is not written whole or not at all (`app/server.py:632`): an app killed while it opens a scan.
+- `scan --plan --per-channel` on the command line joins the rows of backward passes the wrong way
+  (`optiscan/__main__.py:477`).

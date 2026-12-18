@@ -524,9 +524,9 @@ class Damaged(Bed):
     def test_a_record_that_is_not_a_record_of_marks_is_kept_aside_and_the_export_goes_on(self):
         plain = self.picture("tiff")
         for text in ("[]", '{"frames": []}', '{"frames": {"1": 5}}', "7"):
-            dust._open = None
             self.marks.file.parent.mkdir(exist_ok=True)
             self.marks.file.write_text(text)
+            dust._open = None  # the editor started anew: a record it holds is not read again when the scan is opened again
             self.scan = self.open()
             self.assertEqual(self.marks.data, {"frames": {}})
             self.assertEqual((self.marks.out / "marks.json.bak").read_text(), text)

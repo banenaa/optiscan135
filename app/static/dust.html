@@ -194,9 +194,14 @@ function near(m, x, y, d) { const p = m.points;
 let history = [];
 function change(m, k, v) { history.push([marks, checked, review]); if (history.length > 200) history.shift();
   marks = m; if (k) checked = k; if (v) review = v; save(); draw(); }
+let unsaved = '';  // what the page says while the marks on it are not the marks the editor keeps
 async function save() { saving++; draw(); const n = frame, m = marks.length, k = checked.length;  // of this frame: another may be open when the answer comes
-  await fetch(API + 'marks/' + n, { method: 'PUT', body: JSON.stringify({ marks, checked, review }) });
-  saving--; info.marked[n] = m; info.checked[n] = k; cards(); draw(); }
+  const r = await fetch(API + 'marks/' + n, { method: 'PUT', body: JSON.stringify({ marks, checked, review }) }).catch(() => null);  // null: no answer at all
+  saving--; const ok = !!r && r.ok, said = unsaved;
+  if (ok) { info.marked[n] = m; info.checked[n] = k; cards(); }  // a card counts the marks that are kept
+  if (n == frame) { unsaved = ok ? '' : `The marks of this frame are NOT saved (${r ? 'the editor answered ' + r.status : 'the editor did not answer'}). They are sent again with the next change.`;
+    if (unsaved || note == said) note = unsaved; }
+  draw(); }
 function undo() { if (history.length) { [marks, checked, review] = history.pop(); save(); draw(); } }
 
 const lab = (n) => info?.labels?.[n - 1] ?? n;  // the number on the film of frame n of the scan
@@ -209,7 +214,7 @@ async function load(src) { const img = new Image(); img.src = src; await img.dec
 // An opening that another has overtaken changes nothing: every await of open() is followed by `turn != opening`. Without
 // it the marks of one frame could arrive under another and be saved there by the next stroke (the first opening of a
 // frame with an infrared picture takes seconds on the server).
-async function open(n) { const turn = ++opening; frame = n; picture = repaired = repairedInfo = null; marks = []; checked = []; review = []; history = []; mode = 'whole'; app.className = 'v-' + mode; ti = 0; note = ''; finding = false;
+async function open(n) { const turn = ++opening; frame = n; picture = repaired = repairedInfo = null; marks = []; checked = []; review = []; history = []; mode = 'whole'; app.className = 'v-' + mode; ti = 0; note = ''; unsaved = ''; finding = false;
   cards(); show();
   const img = await load(API + 'frame/' + n + '.jpg'); if (turn != opening) return;
   finding = !!info.infrared; draw();  // the marks of a frame of a 135i scan are found in its infrared picture when they are first asked for

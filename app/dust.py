@@ -271,18 +271,28 @@ def marked_in(entry: dict) -> bool:
 
 
 class Marks:
-    def __init__(self, scan):
-        """`scan`: a scan the editor has open and loaded (server.Scan)."""
+    def __init__(self, scan, earlier: "Marks | None" = None):
+        """`scan`: a scan the editor has open and loaded (server.Scan). `earlier`: the Marks of a scan the editor made
+        of the same folder before (marks_of): the record, the locks and the job are theirs, one for the folder, so
+        what a repair that still runs on the earlier scan saves is the record the page works on."""
         self.scan = scan
         self.dir = scan.dir
         self.out = self.dir / "dust-marks"
         self.file = self.out / "marks.json"
-        # held in this order when more than one is: mending, making, lock
-        self.lock, self.making, self.mending = threading.Lock(), threading.RLock(), threading.Lock()
-        self.job = {"what": "repair", "frame": 0, "running": False, "done": 0, "total": 0, "error": None}
         self.fill = None  # the fill of the repair; None: the LaMa model (lama())
         self.redone: dict = {}  # frame -> (its geometry, the marks) of the last "Redo from infrared", for the page to fetch
         self.count = len(scan.windows)
+        if earlier is not None:
+            self.lock, self.making, self.mending = earlier.lock, earlier.making, earlier.mending
+            self.job, self.data, self.shared = earlier.job, earlier.data, earlier.shared
+            self.shared["latest"] = self
+            with self.lock:
+                self.rehome()
+            return
+        # held in this order when more than one is: mending, making, lock
+        self.lock, self.making, self.mending = threading.Lock(), threading.RLock(), threading.Lock()
+        self.job = {"what": "repair", "frame": 0, "running": False, "done": 0, "total": 0, "error": None}  # never another dict: shared
+        self.shared = {"latest": self}  # of the folder: the Marks of the scan made last (a scan keeps its own Marks itself, marks_of)
         try:
             self.data = json.loads(self.file.read_text())
             if not (isinstance(self.data, dict) and isinstance(self.data.get("frames", {}), dict)
@@ -390,11 +400,60 @@ class Marks:
                 tmp.replace(path)
                 (self.out / f"frame-{n}.jpg").unlink(missing_ok=True)
                 scanner.write_atomic(about, json.dumps({"key": key}))
+                self.adopt(n, key, words)
         try:
             self.fit(n, s)
         except Misfit:  # the picture is shown all the same; the page says that the marks are of another cut
             pass
         return words
+
+    def adopt(self, n: int, key: str, words: np.ndarray) -> None:
+        """The repair carried from an earlier scan of the film (scanner.carry_repair, carried-* files) becomes the
+        repair of frame n, just developed as `words` under `key`: only when the frame it was made of is the very same
+        picture, value for value, and the marks are the ones it was made of. Then its patch is kept under the key of
+        this frame, and the pictures of the Check view with the record of the repair too. Otherwise nothing is taken
+        and Repair makes it again. The carried files are removed either way: this is tried once."""
+        c = self.out
+        files = [c / f"carried-{n}.npy", c / f"carried-{n}.json", c / f"carried-patch-{n}.npz", c / f"carried-repaired-{n}.jpg", c / f"carried-repaired-{n}.tif"]
+        if not files[0].exists():
+            return
+        was = None
+        try:
+            old = json.loads(files[1].read_text())["key"]
+            was = np.load(files[0], mmap_mode="r")
+            same = was.shape == words.shape and was.dtype == words.dtype and np.array_equal(was, words)
+            was = None  # the file is let go before it is removed
+            if not same:
+                return
+            with self.lock:
+                marks = [[m["r"], [list(p) for p in m["points"]]] for m in self.entry(n).get("marks", [])]
+            sign = lambda frame: hashlib.sha1(json.dumps([REPAIR, frame, marks]).encode()).hexdigest()
+            with np.load(files[2]) as kept:
+                if str(kept["key"]) != sign(old):
+                    return  # a patch of other marks
+                patch = {k: kept[k] for k in ("rows", "cols", "words")}
+            path = c / f"patch-{n}.npz"
+            tmp = path.with_name(path.name + ".tmp")
+            with open(tmp, "wb") as f:
+                np.savez(f, key=np.array(sign(key)), **patch)
+            tmp.replace(path)
+            with self.lock:
+                done = self.entry(n).get("repaired")
+                if isinstance(done, dict) and done.get("frame") == old and files[3].exists():
+                    files[3].replace(c / f"repaired-{n}.jpg")
+                    if files[4].exists():
+                        files[4].replace(c / f"repaired-{n}.tif")
+                    done["frame"] = key
+                    self.save()
+        except Exception:
+            pass  # damaged or half carried: Repair makes the repair again
+        finally:
+            was = None
+            for file in files:
+                try:
+                    file.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def frame(self, n: int) -> bytes:
         """The frame for the page, a JPEG: of the frame as it is developed now, never one kept from other settings."""
@@ -674,7 +733,7 @@ class Marks:
         with self.lock:
             if self.job["running"]:
                 return False
-            self.job = {"what": what, "frame": n, "running": True, "done": 0, "total": 0, "error": None}
+            self.job.update({"what": what, "frame": n, "running": True, "done": 0, "total": 0, "error": None})
         threading.Thread(target=self._run, args=(what, n), daemon=True).start()
         return True
 
@@ -792,15 +851,24 @@ class Marks:
         def progress(done, total):
             self.job["done"], self.job["total"] = done, total
 
+        def same() -> None:
+            # The editor may have opened the folder again meanwhile, with another cut: this is the repair of the frame
+            # as it was, and record n may be that of another frame now.
+            now = self.shared["latest"].scan.windows
+            if n > len(now) or [int(v) for v in now[n - 1]] != [int(v) for v in self.scan.windows[n - 1]]:
+                raise NotRepaired(f"frame {self.label(n)} was cut anew while it was repaired: press Repair again")
+
         p = self.patch(n, s, lambda: words, progress)
         if p is None:
             raise ValueError("nothing is marked in this frame")
+        same()
         words[p["rows"], p["cols"]] = p["words"]
         h, w = words.shape[:2]
         tiff.write(self.out / f"repaired-{n}.tif", w, h, (np.ascontiguousarray(row).tobytes() for row in words),
                    develop.pitch_dpi(self.scan.dpi, self.scan.width), None, develop.tiff_profile("srgb"))
         Image.fromarray(develop.to_8bit(words)).save(self.out / f"repaired-{n}.jpg", quality=93, subsampling=0)
         with self.lock:
+            same()
             entry = self.data["frames"].setdefault(str(n), {})
             entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s)}
             entry["review"] = [v for v in entry.get("review", []) if v["verdict"] == "good"]  # what was bad is to be looked at again
@@ -808,16 +876,27 @@ class Marks:
         self.collect(n)
 
 
-_open: tuple | None = None  # (the editor's scan, its Marks)
+_open: dict | None = None  # the folder of a scan -> the Marks of the scan the editor made of it last
 _open_lock = threading.Lock()
 
 
 def marks_of(scan) -> Marks:
+    """The marks of the editor's scan. The editor makes its scan anew (opened again, cut anew, another film, a
+    calibration) while a repair or an export may still run on the one before: the Marks of all the scans of one folder
+    share one record (Marks.__init__), and a scan keeps the Marks it had. The record of another folder is let go, and
+    read from its file the next time, unless something still runs on it."""
     global _open
     with _open_lock:
-        if _open is None or _open[0] is not scan:
-            _open = (scan, Marks(scan))
-        return _open[1]
+        if _open is None:
+            _open = {}
+        key = Path(scan.dir).resolve()
+        last = _open.get(key)
+        m = getattr(scan, "dust_marks", None)  # kept on the scan, and let go with it: a table of them here would hold every scan made
+        if last is None or m is None or m.shared is not last.shared:
+            m = scan.dust_marks = Marks(scan, last)
+        _open = {k: v for k, v in _open.items() if v.job["running"] or v.mending.locked()}
+        _open[key] = m.shared["latest"]
+        return m
 
 
 def route(h, method: str, parts: list, scan) -> None:

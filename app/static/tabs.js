@@ -39,8 +39,8 @@ function show(tab) {
     // The page develops the frame from the saved corrections: one not sent yet, or still on its way, is waited for.
     Promise.resolve(window.optiscanSave?.()).catch(() => {}).then(() => {
       if (now !== "dust") return;  // another window was chosen meanwhile: nothing is developed for a hidden page
-      const on = document.querySelector("#filmstrip .card.on span");
-      dust.src = `dust.html?${Date.now()}#frame=${on ? parseInt(on.textContent, 10) || 1 : 1}`;
+      const on = document.querySelector("#filmstrip .card.on");  // its data-n is the number of the frame in the scan; the text is the number on the film
+      dust.src = `dust.html?${Date.now()}#frame=${on ? parseInt(on.dataset.n, 10) || 1 : 1}`;
       dust.onload = () => dust.contentWindow.focus();
     });
   } else {

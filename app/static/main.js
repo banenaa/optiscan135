@@ -265,6 +265,7 @@ function loadFrame(n) {
 async function show(n) {
   n = Math.min(state.scan.frames.length, Math.max(1, n));
   state.frame = n;
+  undo = null;
   $("message").textContent = textures.get(n)?.tex ? "" : "Loading frame…";
   updateUi();
   window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
@@ -277,7 +278,18 @@ async function show(n) {
 }
 
 // ---------- settings, saved by themselves ----------
+// One step back for Reset frame and Copy to all frames: the settings of every frame as they were. Any other change, or
+// another frame, ends it.
+let undo = null;
+function undoLast() {
+  const { before } = undo;
+  for (const n of Object.keys(before).map(Number)) if (JSON.stringify(before[n]) !== JSON.stringify(state.settings[n])) { state.settings[n] = before[n]; dirty.add(n); }
+  changed(true);  // saves them and draws the frame the same way as any edit
+  undo = null;
+  updateUi();
+}
 function changed(flush = false) {
+  undo = null;
   state.settings[state.frame] = clean(cur());
   dirty.add(state.frame);
   $("saved").textContent = "Saving…";
@@ -327,6 +339,12 @@ function refreshThumb(n) {
 // ---------- controls ----------
 function updateUi() {
   const s = cur();
+  for (const [id, kind, off, now, tip] of [["reset", "reset", "Reset frame", "Undo reset", ["Reset every correction of this frame", "Put back the corrections this frame had before the reset"]], ["copy", "copy", "Copy to all frames", "Undo copy", ["Copy the corrections of this frame to all frames", "Put back the corrections every frame had before the copy"]]]) {
+    const on = undo?.kind === kind;
+    $(id).setAttribute("aria-label", on ? now : off);  // the button shows an icon only: its name is read from here and the title
+    $(id).title = tip[on ? 1 : 0];
+    $(id).style.boxShadow = on ? "inset 0 -2px 0 var(--accent)" : "";  // lit while the next click takes the step back
+  }
   $("frame-title").textContent = `Frame ${label(state.frame)}`;
   for (const k of ["brightness", "contrast", "saturation", ...DETAIL]) {
     $(k).value = s[k];
@@ -386,14 +404,25 @@ function buildControls() {
   $("cells").onclick = () => { state.cells = !state.cells; state.hover = -1; updateUi(); requestRedraw(); };
   $("rot-left").onclick = () => { cur().rotation = (cur().rotation + 270) % 360; changed(true); };
   $("rot-right").onclick = () => { cur().rotation = (cur().rotation + 90) % 360; changed(true); };
-  $("reset").onclick = () => { state.settings[state.frame] = clean({ patch: cur().patch }); changed(true); };
+  $("reset").onclick = () => {
+    if (undo?.kind === "reset") { undoLast(); return; }
+    const before = structuredClone(state.settings);
+    state.settings[state.frame] = clean({ patch: cur().patch });
+    changed(true);
+    undo = { kind: "reset", before, frame: state.frame };
+    updateUi();
+  };
   $("copy").onclick = () => {
+    if (undo?.kind === "copy") { undoLast(); return; }
+    const before = structuredClone(state.settings);
     for (let n = 1; n <= state.scan.frames.length; n++) {
       if (n === state.frame) continue;
       state.settings[n] = clean({ ...cur(), patch: state.settings[n].patch, rotation: state.settings[n].rotation });
       dirty.add(n);
     }
     changed(true);
+    undo = { kind: "copy", before, frame: state.frame };
+    updateUi();
   };
   buildCanvasInput();
   buildKeys();
@@ -661,6 +690,7 @@ async function start() {
 // the Scan window shows (scanner.js, "optiscan:opened"): the pass stays on the screen and the new scan takes its
 // place, where loading the whole page anew made everything vanish and come back.
 async function openScan() {
+  undo = null;  // what was kept belongs to the scan that was open
   let scan = await json("/api/scan");
   if (scan.error === "no scan") { $("message").textContent = "No scan is open. Scan, or open one from the list."; return; }
   while (!scan.ready) {

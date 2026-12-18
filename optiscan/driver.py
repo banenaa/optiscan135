@@ -84,6 +84,30 @@ class VendorAppRunning(Exception):
     pass
 
 
+def develop_whole(out: Path) -> list:
+    """After a run of frames cut short (Driver._note_whole): frame-N.raw of every pass of passes.json's "whole" that
+    has only its frame-N-sensor.raw yet (sensor speed 1), as Driver._develop_frames makes them, the sensor file removed
+    once averaged. Returns "whole" (the passes from 1 read to their last line), [] when `out` holds no such record.
+    Nothing is sent to the scanner."""
+    out = Path(out)
+    try:
+        about = json.loads((out / "passes.json").read_text())
+        passes, whole = about["passes"], [int(n) for n in about["whole"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    average = bool(about.get("averaged", True))
+    for n in whole:
+        source, path, p = out / f"frame-{n}-sensor.raw", out / f"frame-{n}.raw", passes[n - 1]
+        if about.get("sensor_speed") != 1 or path.exists() or not source.exists():
+            continue
+        from .picture import wide  # numpy is needed only here
+        wide.develop(out, report=lambda text: None, sensor=source.name, out=path.name, exposure=p["exposure"], average=average,
+                     reverse=bool(p.get("reverse")), dpi=p.get("dpi"))
+        if average:
+            source.unlink()
+    return whole
+
+
 class Busy(Exception):
     """Another call of this Driver is running."""
 
@@ -549,10 +573,16 @@ class Driver:
 
             run.frame_sink = sink
             self._emit("scan", "begin", total=total)
+            more = {"sensor_speed": 1, "averaged": average} if wide else {}
             try:
                 r = run.run()
             except Aborted as e:
                 stopped = e
+            except Exception:  # a USB error, a full disk: the passes read whole before it are told of all the same
+                for f in files:
+                    f.close()
+                self._note_whole(out, run, passes, captured, line_bytes, {"dpi": dpi, **more})
+                raise
             finally:
                 for f in files:
                     f.close()
@@ -561,12 +591,12 @@ class Driver:
             after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
             lines, of_lines = got // line_bytes, total // line_bytes
             if stopped is not None:
+                self._note_whole(out, run, passes, captured, line_bytes, {"dpi": dpi, **more})
                 self._emit("scan", "stopped")
                 raise Stopped(str(stopped), run.status, after, isinstance(stopped, Cancelled), captured[0], lines, of_lines,
                               home=isinstance(stopped, Cancelled) and getattr(run, "home", False)) from stopped
             if stay and run.open:
                 self._strip = (run, out)  # the holder waits where the last pass stopped
-            more = {"sensor_speed": 1, "averaged": average} if wide else {}
             (out / "passes.json").write_text(json.dumps({"dpi": dpi, "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
                                                          "table_level": list(scan_seq.FLAT[1]), **more}, indent=1) + "\n")
             if wide:
@@ -730,7 +760,12 @@ class Driver:
             paths = [out / f"frame-{n}.raw" for n in range(1, len(passes) + 1)]
             captured = [out / f"frame-{n}-sensor.raw" for n in range(1, len(passes) + 1)]
             of_lines = sum(p["lines"] for p in passes)
-            r, lines = self._strip_part(out, run, lambda: run.more(passes), captured, of_lines, len(run.passes))
+            try:
+                r, lines = self._strip_part(out, run, lambda: run.more(passes), captured, of_lines, len(run.passes))
+            except Exception:  # stopped, or failed: the passes read whole before it are told of (the files are closed)
+                self._note_whole(out, run, passes, captured, widescan.LINE_BYTES,
+                                 {"dpi": max(p.get("dpi", 3600) for p in passes), "sensor_speed": 1, "averaged": average, "from_far_end": True})
+                raise
             if not run.open:
                 self._strip = None
             (out / "passes.json").write_text(json.dumps({"dpi": max(p.get("dpi", 3600) for p in passes), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
@@ -762,6 +797,23 @@ class Driver:
             return {"passes": r["passes"], "after": self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))}
         finally:
             self._lock.release()
+
+    def _note_whole(self, out: Path, run, passes: list, captured: list, line_bytes: int, about: dict) -> None:
+        """A run of frames cut short (stopped, cancelled or failed): passes.json in `out` all the same, with "whole",
+        the passes (from 1) whose every line is in its file, and "stopped"; at sensor speed 1 sensor.json and the
+        still lines too, so that develop_whole can make frame-N.raw of them. The application keeps the frames all of
+        whose passes are whole (app/scanner.py). Nothing is sent to the scanner, and nothing is raised: what stopped
+        the run is what the caller hears of."""
+        try:
+            whole = [n for n, (p, path) in enumerate(zip(passes, captured), 1) if path.stat().st_size == p["lines"] * line_bytes]
+            for name, data in {**run.lines, **run.blocks}.items():
+                (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
+            if about.get("sensor_speed") == 1:
+                (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
+            (out / "passes.json").write_text(json.dumps({**about, "passes": passes, "whole": whole, "stopped": True,
+                                                         "table_level": list(scan_seq.FLAT[1])}, indent=1) + "\n")
+        except Exception:
+            pass  # stopped before the calibration was over, or the disk is gone: nothing is kept, as before
 
     def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
         """frame-N.raw of every frame-N-sensor.raw of a scan frame by frame at sensor speed 1 (optiscan/picture/wide.py),

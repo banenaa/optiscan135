@@ -14,6 +14,7 @@ import contextlib
 import io
 import itertools
 import json
+import os
 import queue
 import shutil
 import sys
@@ -27,7 +28,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import framefind, frames, framescan, load as load_seq, meter, models, scan as scan_seq, session  # noqa: E402
-from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning  # noqa: E402
+from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
 from optiscan.usbio import ScannerNotFound  # noqa: E402
 from optiscan.picture import defects, fill, wide  # noqa: E402  (numpy, like the rest of the station)
 
@@ -982,6 +983,7 @@ class Station:
             busy = self._busy
         if busy is not None:
             if busy == "scan":
+                self._closing = True  # a chain cut short by closing ends at once: its whole frames are not put together
                 self.cancel()
             if not idle(seconds):
                 return
@@ -1563,6 +1565,35 @@ class Station:
         waits = self._strip_open()  # the holder stays where the last pass stopped (or nothing was sent) and waits there
         if waits:
             self._strip_since = time.monotonic()
+        # A chain cut short (Stop, Eject, a failure) after _problem has dealt with the holder: the frames all of whose
+        # passes were read whole are put together as if only they had been asked for, the others are dropped
+        # (whole_frames). `short`: what the page was told of the stop, and the film numbers kept and not scanned.
+        short = None
+        # Not while the program closes (settle): the join takes longer than settle waits, and the holder would stay inside.
+        if result is None and not preview and not getattr(self, "_closing", False):
+            with self._lock:
+                told, lines_in = (self._message, self._error), None
+                if self._raw is not None and self._raw["out"] == out:
+                    lines_in = self._raw["got"]
+                    self._raw["got"] = [0] * len(passes)  # the files of the passes are renumbered: no crop reads them now
+            try:
+                less = whole_frames(out, passes, chosen)
+                if less is None and lines_in is not None:  # nothing kept, no file touched: the crops read on as after any stop
+                    with self._lock:
+                        if self._raw is not None and self._raw["out"] == out:
+                            self._raw["got"] = lines_in
+            except Exception as e:
+                less = None
+                with self._lock:
+                    self._log.append(f"{time.strftime('%H:%M:%S')} The frames read whole were not kept: {type(e).__name__}: {e}")
+            if less is not None:
+                asked = [f["number"] for f in chosen]
+                passes, chosen = less
+                short = (told, [f["number"] for f in chosen], [n for n in asked if n not in {f["number"] for f in chosen}])
+                with self._lock:
+                    if self._raw is not None and self._raw["out"] == out:
+                        self._raw["passes"], self._raw["got"] = passes, [0] * len(passes)
+                result = {}
         if result is not None:
             self._say("Putting the frames together...")
             self._stage("joining", "Putting the frames together")
@@ -1618,6 +1649,9 @@ class Station:
                     except (OSError, ValueError):
                         before = {}
                     was = {f.get("number"): f for f in before.get("frames", []) if isinstance(f, dict)}
+                    if not preview:  # a frame that stays lies where the person cut it in the Cut tab, not where the plan had it
+                        cut = cut_windows(base, before)
+                        was = {n: {**f, **({"window": cut[n]} if n in cut else {})} for n, f in was.items()}
                     numbers = {f["number"] for f in chosen}
                     # a preview has every frame of the holder; a scan the frames scanned now or before
                     there = every if preview else [f for f in every if f["number"] in numbers or f["number"] in was]
@@ -1649,7 +1683,8 @@ class Station:
                     with self._lock:
                         self._scanned[out_dpi] = sorted(f["number"] for f in said)
                 if kept is not None and not preview:  # the settings of the frames scanned before follow them to the new folder
-                    carry_settings(base, out, [f.get("number") for f in before.get("frames", []) if isinstance(f, dict)], [f["number"] for f in said])
+                    carry_settings(base, out, [f.get("number") for f in before.get("frames", []) if isinstance(f, dict)], [f["number"] for f in said],
+                                   numbers)
                 with self._lock:
                     if self._raw is not None and self._raw["out"] == out:
                         self._raw["joined"] = True  # the frame files are gone: the lines are in pass.raw
@@ -1664,7 +1699,15 @@ class Station:
                 self._pass["end"] = time.monotonic()
                 if result is None:
                     self._pass = None
-            if result is not None:
+            if short is not None and result is not None:  # what the stop said stays, with what became of the frames
+                (message, error), kept_numbers, lost = short
+                more_text = f"{frames_text(kept_numbers)} kept" + (f", {frames_text(lost, False)} not scanned." if lost else ".")
+                self._last_scan = str(out)
+                self._message = f"{message} {more_text}"
+                self._log.append(f"{time.strftime('%H:%M:%S')} {more_text}")
+                if error is not None:
+                    self._error = {**error, "text": f"{error['text']} {more_text}"}
+            elif result is not None:
                 self._last_scan = str(out)
                 self._message = ("Scan done: half resolution (1800 dpi), " + ("added to the earlier half resolution scan of this film."
                                  if kept is not None else "a new half resolution scan of the strip.")) if half else "Scan done." if not ultra else (
@@ -2098,11 +2141,112 @@ def copy(src: Path, dst: Path) -> None:
     shutil.copyfile(src, dst)
 
 
-def carry_settings(base: Path, out: Path, was: list, now: list) -> None:
+def frames_text(numbers: list, capital: bool = True) -> str:
+    """The film numbers of frames as the page says them: "Frames 1-4", "Frame 3", "5 and 6" (`capital` False: the
+    numbers alone, after frames were named already); three and more in a row as a range."""
+    runs = []
+    for n in sorted(numbers):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    said = [str(a) if a == b else f"{a}-{b}" if b - a > 1 else f"{a}|{b}" for a, b in runs]
+    said = [part for text in said for part in text.split("|")]
+    text = said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+    if not capital:
+        return text
+    return ("Frame " if len(numbers) == 1 else "Frames ") + text
+
+
+def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
+    """After a chain of frames cut short (Stop, Eject, a failure; the driver's record of it in passes.json of `out`,
+    Driver._note_whole): the frames every pass of which was read to its last line (each exposure, each OptiScan pass,
+    forward and backward, wherever in the chain it lies), as a chain of their own. Returns (passes, chosen) of these
+    frames alone, the passes numbered anew with their files (frame-N.raw, developed first where only the sensor's
+    lines are there) and passes.json, as if only they had been asked for; the files of the other passes (the frame
+    that was being read, crossings) are removed. None, and nothing touched, when no frame is whole or `out` holds no
+    record of a run cut short. Nothing is sent to the scanner."""
+    try:
+        about = json.loads((out / "passes.json").read_text())
+        whole = {int(n) for n in about["whole"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(about.get("passes"), list) or len(about["passes"]) != len(passes):
+        return None
+    of = {}  # frame -> its passes (from 1)
+    for n, p in enumerate(passes, 1):
+        if not p.get("crossing") and p.get("pass_of_frame", 0) >= 0:
+            of.setdefault(p["frame"], []).append(n)
+    frames_kept = [f for f in range(1, len(chosen) + 1) if of.get(f) and all(n in whole for n in of[f])]
+    if not frames_kept:
+        return None
+    place = {f: i for i, f in enumerate(frames_kept, 1)}
+    keep = [n for f in frames_kept for n in of[f]]
+    keep.sort()
+    files = lambda n: [out / f"frame-{n}.raw", out / f"frame-{n}.json", out / f"frame-{n}-sensor.raw"]  # noqa: E731
+    for n in range(1, len(passes) + 1):
+        if n not in keep:
+            for path in files(n):
+                path.unlink(missing_ok=True)
+    develop_whole(out)  # frame-N.raw of the passes kept (the sensor files of the others are gone)
+    if not all((out / f"frame-{n}.raw").exists() for n in keep):
+        raise OSError("a pass read whole has no frame file")
+    for new, n in enumerate(keep, 1):  # down to the numbers free now, the lowest first
+        if new != n:
+            for src, dst in zip(files(n), files(new)):
+                if src.exists():
+                    src.replace(dst)
+    less = [{**passes[n - 1], "frame": place[passes[n - 1]["frame"]]} for n in keep]
+    about.pop("whole", None)
+    write_atomic(out / "passes.json", json.dumps({**about, "passes": less}, indent=1) + "\n")
+    return less, [chosen[f - 1] for f in frames_kept]
+
+
+def cut_windows(base: Path, before: dict) -> dict:
+    """{film number: window} of the frames of the scan in `base` as the person cut them in the Cut tab (cut.json there,
+    which the scan's own join wrote first and the Cut tab writes over; `before`: its scan.json). Empty when cut.json
+    is missing or has another count of frames than the scan (a frame was taken out or put in on the Cut table: which
+    window is whose is not known here)."""
+    numbers = [f.get("number") for f in before.get("frames", []) if isinstance(f, dict)]
+    try:
+        windows = json.loads((base / CUT_FILE).read_text())["windows"]
+        if len(windows) != len(numbers) or not all(len(w) == 4 for w in windows):
+            return {}
+        return {n: [int(v) for v in w] for n, w in zip(numbers, windows)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def carry_settings(base: Path, out: Path, was: list, now: list, again=()) -> None:
     """edit.json and turns.json of the scan in `base` into `out`: the settings are kept by the place of a frame in the
     scan, which moves when a frame is added, so each goes to where its frame (film number) lies now. The frame
-    scanned again keeps its settings too."""
+    scanned again keeps its settings too.
+
+    The dust marked in the Dust tab (dust-marks/marks.json, app/dust.py) follows the same way, of the frames that
+    stay only: a frame scanned again (`again`, film numbers) has other pixels and starts without marks, and the
+    records put aside of an earlier cut stay behind (all of them are still in `base`). A repair that was made goes
+    along as carried-* files (carry_repair): the Dust page takes it for the frame of the new scan when that frame is
+    developed to the very same picture (dust.Marks.adopt), else Repair makes it again from the marks."""
     place = {n: i for i, n in enumerate(now, 1)}
+    try:  # where the frames scanned again lie now: a record of such a window is theirs whatever its number says
+        cut = json.loads((out / CUT_FILE).read_text())["windows"]  # (the numbers of marks.json are those of the Cut table)
+        anew = {tuple(int(v) for v in cut[place[n] - 1]) for n in again if n in place}
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        anew = set()
+    try:
+        doc = json.loads((base / "dust-marks" / "marks.json").read_text())
+        moved = {int(i): place[was[int(i) - 1]] for i, e in doc["frames"].items()
+                 if 0 < int(i) <= len(was) and was[int(i) - 1] in place and was[int(i) - 1] not in again and isinstance(e, dict)
+                 and not (isinstance(e.get("window"), list) and tuple(e["window"]) in anew)}
+        marks = {str(m): doc["frames"][str(i)] for i, m in moved.items()}
+        if marks:
+            (out / "dust-marks").mkdir(exist_ok=True)
+            write_atomic(out / "dust-marks" / "marks.json", json.dumps({"frames": marks}))
+            for i, m in moved.items():
+                if marks[str(m)].get("repaired"):
+                    carry_repair(base / "dust-marks", out / "dust-marks", i, m)
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        pass
     for file, key in (("edit.json", "frames"), ("turns.json", None)):
         try:
             doc = json.loads((base / file).read_text())
@@ -2112,6 +2256,26 @@ def carry_settings(base: Path, out: Path, was: list, now: list) -> None:
             continue
         if moved:
             write_atomic(out / file, json.dumps({key: moved} if key else moved, indent=1))
+
+
+def carry_repair(src: Path, dst: Path, i: int, m: int) -> None:
+    """The repair of frame `i` of an earlier scan beside the marks of frame `m` of the new one, as carried-* files: the
+    frame it was made of with its key, the patch, and the pictures of the Check view. Links where the folders are on
+    one disk (a developed frame is about 100 MB), copies otherwise. Only when the frame, its key and the patch are
+    all there; dust.Marks.adopt decides whether they are still true and removes them."""
+    names = {f"frame-{i}.npy": f"carried-{m}.npy", f"frame-{i}.json": f"carried-{m}.json", f"patch-{i}.npz": f"carried-patch-{m}.npz",
+             f"repaired-{i}.jpg": f"carried-repaired-{m}.jpg", f"repaired-{i}.tif": f"carried-repaired-{m}.tif"}
+    if not all((src / name).exists() for name in list(names)[:3]):
+        return
+    for name, to in names.items():
+        try:
+            (dst / to).unlink(missing_ok=True)
+            try:
+                os.link(src / name, dst / to)
+            except OSError:
+                shutil.copy2(src / name, dst / to)
+        except OSError:
+            pass  # without one of them nothing is adopted, and Repair makes the repair again
 
 
 def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = framescan.PREVIEW_DPI, width: int = frames.WIDTH,
@@ -2328,7 +2492,7 @@ class SimulatedDriver:
             if wide or dpi == 7200:
                 chunk = max(2, chunk // size // 2 * 2) * size  # whole lines; at 7200 pairs of them
             total = sum(p["lines"] for p in passes) * size * rows
-            got, cancelled, paths = 0, False, []
+            got, cancelled, paths, whole = 0, False, [], []
             self._emit("scan", "begin", total=total)
             cancelled = self._cancel.wait(self.pause)  # the calibration, as the driver does it before the first pass
             with open(self.whole_raw if dpi >= 3600 or not self.preview_raw else self.preview_raw, "rb") as src:
@@ -2368,6 +2532,8 @@ class SimulatedDriver:
                                 on_data(number, data)
                             self._emit("scan", "data", got=got, total=total)
                             cancelled = self._cancel.wait(self.seconds * len(data) * rows / total)
+                    if not left:
+                        whole.append(number + 1)
                     if cancelled:
                         break
                 if not cancelled:  # the chip's return after the last pass
@@ -2376,7 +2542,9 @@ class SimulatedDriver:
             if wide and average:  # as the driver: the sensor files are removed once they are averaged
                 for sensor in out.glob("frame-*-sensor.raw"):
                     sensor.unlink()
-            (out / "passes.json").write_text(json.dumps({"dpi": dpi, "passes": passes, **({"sensor_speed": 1, "averaged": average} if wide else {})}))
+            (out / "passes.json").write_text(json.dumps({"dpi": dpi, "passes": passes, **({"sensor_speed": 1, "averaged": average} if wide else {}),
+                                                         # as Driver._note_whole: the passes read to their last line before the stop
+                                                         **({"whole": whole, "stopped": True} if cancelled else {})}))
             self.state = "scanned"
             if cancelled:
                 self._emit("scan", "stopped")

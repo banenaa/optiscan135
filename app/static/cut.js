@@ -196,6 +196,9 @@ function key(e) {
 let pending = false, sending = false, auto = null;
 const ready = async () => { try { return (await (await fetch("/api/scan")).json()).ready === true; } catch (e) { return false; } };
 const untilReady = async () => { while (!(await ready())) await new Promise((r) => setTimeout(r, 300)); };
+const AUTO_KEY = "optiscan-cut-auto";  // the scan and the windows of the last Auto crop: a cut equal to them was not made by hand
+let scanName = "";
+const autoMark = (windows) => `${scanName}|${JSON.stringify(windows)}`;
 let edited = false;  // the boxes were changed by hand since the table opened: no longer what the program found
 function commit() { pending = true; edited = true; send(); }
 async function send() {
@@ -222,6 +225,9 @@ async function send() {
         data = await res.json();
         if (res.ok) {
           auto = data;
+          // the frames are as Auto crop left them, unless a change by hand waits to be sent; the server calls every kept
+          // cut the person's, so the page remembers which windows Auto crop made
+          if (!pending) { edited = false; if (cut) { cut.custom = false; localStorage.setItem(AUTO_KEY, autoMark(data.windows)); } }
           count ??= document.querySelectorAll("#strip-box .win").length;
           if (!pending) setBoxes(data.windows);
           const moved = data.found.map((f, i) => [i + 1, Math.max(f[0], f[1])]).filter(([, most]) => most > 30).map(([n]) => window.optiscanLabel?.(n) ?? n);
@@ -261,7 +267,8 @@ async function start() {
       [c, scan] = await Promise.all([fetch("/api/cut").then((r) => r.json()), fetch("/api/scan").then((r) => r.json())]);
     } catch { setTimeout(watch, 1000); return; }
     if (c.error || !scan.strip || !scan.ready) { setTimeout(watch, 1000); return; }
-    cut = c; strip = scan.strip;
+    cut = c; strip = scan.strip; scanName = scan.name || "";
+    if (c.custom && scanName && localStorage.getItem(AUTO_KEY) === autoMark(c.windows)) c.custom = false;
     layer = document.createElement("div");
     layer.id = "cut-layer";
     layer.addEventListener("pointerdown", down);
@@ -298,7 +305,10 @@ watch();
 const trimmedWindow = ([x0, x1, y0, y1], trim) => { const dx = Math.round(((x1 - x0) * trim) / 100), dy = Math.round(((y1 - y0) * trim) / 100); return [x0 + dx, x1 - dx, y0 + dy, y1 - dy]; };
 $("cut-auto").onclick = () => { pending = { trim: +$("cut-trim").value }; send(); };
 $("cut-trim").value = localStorage.getItem("optiscan-cut-trim") || "0";  // the person's choice is the default from then on
+let trimBefore = $("cut-trim").value;
 $("cut-trim").onchange = () => {  // the boxes move at once; the frames are cut again behind
+  if ((edited || cut?.custom) && !confirm("Auto crop will cut the frames again and drop the frames you set by hand. Go on?")) { $("cut-trim").value = trimBefore; return; }
+  trimBefore = $("cut-trim").value;
   localStorage.setItem("optiscan-cut-trim", $("cut-trim").value);
   const trim = +$("cut-trim").value;
   if (auto && layer) setBoxes(auto.windows_untrimmed.map((w) => trimmedWindow(w, trim)));

@@ -100,6 +100,7 @@ def export_options(source: dict) -> dict:
 
 
 BODY_LIMIT = 1 << 20  # largest JSON body a request may carry
+MARKS_LIMIT = 32 << 20  # and the one with the dust marks of a frame (PUT /api/dust/marks/N): every point of every stroke
 
 
 def qint(query: dict, key: str, default: int | None, lo: int, hi: int) -> int:
@@ -1482,9 +1483,10 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
             raise ValueError("bad Content-Length") from None
-        if length < 0 or length > BODY_LIMIT:
+        limit = MARKS_LIMIT if self.command == "PUT" and urlparse(self.path).path.startswith("/api/dust/marks/") else BODY_LIMIT
+        if length < 0 or length > limit:
             self.close_connection = True  # the body is not read: the connection cannot be reused
-            raise BodyTooLarge(f"the body must be 0 to {BODY_LIMIT} bytes")
+            raise BodyTooLarge(f"the body must be 0 to {limit} bytes")
         obj = json.loads(self.rfile.read(length) or b"{}")
         if not isinstance(obj, dict):
             raise ValueError("the body must be a JSON object")
