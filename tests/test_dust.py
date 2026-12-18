@@ -281,5 +281,206 @@ class AutoMarks(unittest.TestCase):
             self.assertFalse(marks.start("find", 1))
 
 
+class InfraredMarks(unittest.TestCase):
+    """Dust from the infrared picture of a 135i scan: put in as marks once, when the frame is first asked for."""
+
+    WINDOW = (40, 340, 100, 300)  # lines 40..340, pixels 100..300: a frame of 300 x 200
+    SPECK, HAIR = (150, 180), (220, 130)  # (line, pixel) of a speck, and of the first pixel of a hair of 60 lines
+
+    class Scan(MarksFile.Scan):
+        def __init__(self, folder, mirror=False, rotation=0):
+            super().__init__(folder)
+            self.windows, self.mirror, self.rotation = [InfraredMarks.WINDOW], mirror, rotation
+
+        def settings(self, n):
+            return {"rotation": self.rotation}
+
+        def with_pass(self, work):
+            return work(None, np.memmap(self.dir / "pass.raw", "<u2", "r").reshape(-1, self.width, 3))
+
+    class Reply:
+        def json(self, body, status=200):
+            self.got = (status, body)
+
+    def folder(self, t, infrared=True, prefs=None):
+        """<t>/scan with a pass of 400 lines of even film, and its infrared picture with a speck and a hair."""
+        scan = Path(t) / "scan"
+        scan.mkdir()
+        rng = np.random.default_rng(3)
+        (rng.normal(20000, 200, (400 + 24, 5184, 3))).astype("<u2").tofile(scan / "pass.raw")
+        if infrared:
+            ir = rng.normal(50000, 400, (400 + 24, 5184))
+            (y, x), (hy, hx) = self.SPECK, self.HAIR
+            ir[y - 2:y + 3, x - 2:x + 3] *= 0.4
+            ir[hy:hy + 60, hx:hx + 2] *= 0.4
+            ir.astype("<u2").tofile(scan / "infrared.raw")
+        if prefs is not None:
+            (Path(t) / "editor.json").write_text(json.dumps(prefs))
+        return scan
+
+    def test_places_become_marks_of_the_frame_as_it_is_turned(self):
+        shapes = [{"points": [[10.0, 20.0]], "r": 5.04, "pixels": 9}, {"points": [[30.0, 50.0], [30.0, 80.0]], "r": 4.0, "pixels": 60}]
+        dot, stroke = dust.infrared_marks(shapes, self.WINDOW, 3600, 5184, False, 0)
+        self.assertEqual(dot, {"kind": "dust", "r": 5.0, "points": [[20.5, 10.5]], "ir": True})  # x along the film, y across
+        self.assertEqual(stroke, {"kind": "scratch", "r": 4.0, "points": [[50.5, 30.5], [80.5, 30.5]], "ir": True})
+        mirrored = dust.infrared_marks(shapes, self.WINDOW, 3600, 5184, True, 0)[0]
+        self.assertEqual(mirrored["points"], [[20.5, 189.5]])
+        turned = dust.infrared_marks(shapes, self.WINDOW, 3600, 5184, False, 90)[0]
+        self.assertEqual(turned["points"], [[189.5, 20.5]])
+
+    def test_the_marks_are_there_when_the_frame_is_first_asked_for_and_never_put_in_again(self):
+        with tempfile.TemporaryDirectory() as t:
+            marks = dust.Marks(self.Scan(self.folder(t)))
+            self.assertTrue(marks.has_infrared())
+            first = marks.kept(1)
+            self.assertEqual(first["infrared"], len(first["marks"]))
+            kinds = sorted(m["kind"] for m in first["marks"])
+            self.assertEqual(kinds, ["dust", "scratch"])
+            self.assertTrue(all(m["ir"] for m in first["marks"]))
+            speck = next(m for m in first["marks"] if m["kind"] == "dust")
+            self.assertAlmostEqual(speck["points"][0][0], self.SPECK[0] - 40 + 0.5, delta=1)
+            self.assertAlmostEqual(speck["points"][0][1], self.SPECK[1] - 100 + 0.5, delta=1)
+            hair = next(m for m in first["marks"] if m["kind"] == "scratch")
+            self.assertGreater(max(p[0] for p in hair["points"]) - min(p[0] for p in hair["points"]), 50)
+            # the person rubs the hair out and adds a mark; the page keeps what is left
+            marks.put(1, {"marks": [speck, {"kind": "dust", "r": 4, "points": [[5, 5]]}]})
+            self.assertEqual(marks.entry(1)["marks"][0]["ir"], True)
+            with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked again")):
+                again = dust.Marks(self.Scan(marks.dir)).kept(1)  # the window opened another day
+            self.assertNotIn("infrared", again)
+            self.assertEqual([m["kind"] for m in again["marks"]], ["dust", "dust"])
+            self.assertNotIn("ir", again["marks"][1])
+
+    def test_a_frame_cut_anew_with_nothing_left_in_its_record_gets_the_marks_of_the_new_cut_once(self):
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t))
+            marks = dust.Marks(scan)
+            self.assertEqual(len(marks.kept(1)["marks"]), 2)
+            marks.put(1, {"marks": []})  # the person rubbed everything out
+            self.assertEqual(marks.kept(1)["marks"], [])  # the same cut: they stay out
+            scan.windows = [(60, 360, 100, 300)]  # cut anew, 20 lines on
+            again = marks.kept(1)
+            self.assertEqual((again["infrared"], len(again["marks"])), (2, 2))
+            self.assertNotIn("misfit", again)
+            speck = next(m for m in again["marks"] if m["kind"] == "dust")
+            self.assertAlmostEqual(speck["points"][0][0], self.SPECK[0] - 60 + 0.5, delta=1)  # where it is in the new cut
+            self.assertEqual(marks.entry(1)["infrared"], {"places": 2, "window": [60, 360, 100, 300]})
+            with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked again")):
+                self.assertNotIn("infrared", marks.kept(1))
+                self.assertNotIn("infrared", dust.Marks(scan).kept(1))
+
+    def test_a_record_from_before_the_window_was_named_is_of_its_own_window(self):
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t))
+            marks = dust.Marks(scan)
+            marks.kept(1)
+            marks.put(1, {"marks": []})
+            marks.entry(1)["infrared"] = {"places": 2}  # as it was written before 2026-12-18
+            with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked again")):
+                self.assertNotIn("infrared", marks.kept(1))
+            scan.windows = [(60, 360, 100, 300)]
+            self.assertEqual(marks.kept(1)["infrared"], 2)
+
+    def test_a_frame_cut_anew_with_marks_starts_over_with_the_infrared_marks_and_the_old_record_waits_aside(self):
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t))
+            marks = dust.Marks(scan)
+            first = marks.kept(1)
+            speck = next(m for m in first["marks"] if m["kind"] == "dust")
+            hand = {"kind": "dust", "r": 4.0, "points": [[5.0, 5.0]]}
+            marks.put(1, {"marks": [speck, hand]})  # the hair rubbed out, a mark made by hand
+            scan.windows = [(60, 360, 100, 300)]
+            again = marks.kept(1)
+            self.assertIn("cut anew", again["misfit"])
+            self.assertEqual(again["infrared"], 2)
+            self.assertEqual(sorted(m["kind"] for m in again["marks"]), ["dust", "scratch"])  # of the new cut, the hair too
+            self.assertTrue(all(m.get("ir") for m in again["marks"]))  # the hand mark is a place of the old cut
+            aside = marks.data["aside"]
+            self.assertEqual((len(aside), aside[0]["window"], aside[0]["marks"]), (1, [40, 340, 100, 300], [speck, hand]))
+            with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked again")):
+                once = marks.kept(1)
+                self.assertEqual((len(once["marks"]), "misfit" in once, "infrared" in once), (2, False, False))
+                scan.windows = [self.WINDOW]  # cut back: the old record returns as the person left it
+                back = dust.Marks(scan).kept(1)
+            self.assertEqual(back["marks"], [speck, hand])
+            self.assertNotIn("infrared", back)
+
+    def test_a_frame_cut_anew_without_infrared_starts_over_as_before(self):
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t, prefs={"infrared": False}))
+            marks = dust.Marks(scan)
+            marks.put(1, {"marks": [{"kind": "dust", "r": 4.0, "points": [[5.0, 5.0]]}]})
+            scan.windows = [(60, 360, 100, 300)]
+            again = marks.kept(1)
+            self.assertEqual((again["marks"], "infrared" in again), ([], False))
+            self.assertIn("cut anew", again["misfit"])
+            self.assertEqual(len(marks.entry(1)["marks"]), 1)  # the record stays until something new is kept
+            self.assertNotIn("aside", marks.data)
+
+    def test_black_and_white_film_gets_no_infrared_marks_by_itself(self):
+        # silver is dark in infrared like dust (docs/plan.md, 2026-12-18); chromogenic film cannot be told from it
+        # yet, so for it the marks come on request
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t))
+            scan.bw, scan.ready = True, True
+            marks = dust.marks_of(scan)
+            with mock.patch.object(dust.Marks, "infrared_found", side_effect=AssertionError("looked")):
+                got = marks.kept(1)
+            self.assertEqual((got["marks"], got.get("infrared_bw"), "infrared" in got), ([], True, False))
+            self.assertFalse(marks.out.exists())
+            marks.infrared_redo(1)  # "Redo from infrared", asked for by the person
+            reply = self.Reply()
+            dust.route(reply, "GET", ["infrared", "1"], scan)
+            self.assertEqual((reply.got[0], len(reply.got[1]["marks"])), (200, 2))
+            scan.bw = False  # said to be colour film after all: put in at the next opening
+            got = marks.kept(1)
+            self.assertEqual((len(got["marks"]), got["infrared"], "infrared_bw" in got), (2, 2, False))
+
+    def test_switched_off_in_the_settings_nothing_is_put_in(self):
+        with tempfile.TemporaryDirectory() as t:
+            marks = dust.Marks(self.Scan(self.folder(t, prefs={"infrared": False})))
+            self.assertEqual(marks.kept(1)["marks"], [])
+            self.assertNotIn("infrared", marks.entry(1))
+            (Path(t) / "editor.json").write_text("{}")  # switched on again: put in at the next opening
+            self.assertEqual(len(marks.kept(1)["marks"]), 2)
+
+    def test_a_scan_without_an_infrared_picture_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t, infrared=False))
+            scan.ready = True
+            marks = dust.marks_of(scan)
+            self.assertFalse(marks.has_infrared())
+            with mock.patch.object(dust.infrared, "window_mask", side_effect=AssertionError("asked")):
+                self.assertEqual(marks.kept(1)["marks"], [])
+            self.assertFalse(marks.out.exists())
+            for method in ("POST", "GET"):
+                reply = self.Reply()
+                dust.route(reply, method, ["infrared", "1"], scan)
+                self.assertEqual(reply.got[0], 404)
+            (scan.dir / "infrared.raw").write_bytes(b"12")  # not of the size of the pass
+            self.assertFalse(marks.has_infrared())
+
+    def test_redo_gives_the_marks_to_the_page_and_keeps_nothing(self):
+        with tempfile.TemporaryDirectory() as t:
+            scan = self.Scan(self.folder(t, prefs={"infrared": False}))
+            scan.ready = True
+            marks = dust.marks_of(scan)
+            reply = self.Reply()
+            dust.route(reply, "GET", ["infrared", "1"], scan)
+            self.assertEqual(reply.got[0], 404)  # nothing was looked for yet
+            marks.infrared_redo(1)
+            dust.route(reply, "GET", ["infrared", "1"], scan)
+            self.assertEqual((reply.got[0], len(reply.got[1]["marks"])), (200, 2))
+            self.assertEqual(marks.entry(1), {})
+            scan.rotation = 90  # turned since: those marks are of another frame
+            dust.route(reply, "GET", ["infrared", "1"], scan)
+            self.assertEqual(reply.got[0], 404)
+
+    def test_infrared_marks_give_no_samples(self):
+        self.assertTrue(dust.machine({"ir": True}))
+        self.assertTrue(dust.machine({"auto": True}))
+        self.assertFalse(dust.machine({"kind": "dust"}))
+
+
 if __name__ == "__main__":
     unittest.main()

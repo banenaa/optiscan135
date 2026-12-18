@@ -3319,7 +3319,242 @@ the vendor's strip at 3600 on the 135 (`usb-20261207-005531-full-strip-3600`). *
   135 of the author: 2f, 25, 2b).
 - The buttons send the bytes of the 135: 44 eject, 20, 40 and 04 the three film buttons, 08 a holder put in.
 
-Not recorded: infrared, 7200, the panorama holder.
+Not recorded: infrared, 7200, the panorama holder. They are in the recordings of the next section.
+
+### Recordings of a 135i with VueScan (read 2026-12-18)
+
+From a second owner (issue 5), made with the scanner tester 0.4.1 and 0.4.3: VueScan 9.8.60 on Windows, recorded with
+USBPcap, USB version 0702. 33 recordings in two sittings, no USB error. The first sitting (21:15-22:46) left infrared on
+by mistake for its later steps; the second (23:03-23:25) is clean and is the one read here unless a recording is named.
+The archive is in `local/owners/135i-alfonscarpio`, not in the repository. Read by agents and each claim checked again
+by another; the infrared lines also by hand. **[trace]**
+
+**Infrared** (`usb-20261217-230855-infrared` against `-230706-plain`, both 3600, one frame):
+
+- **Infrared is read in the same pass as colour: whole lines alternate**, the infrared line first in each pair. This is
+  the vendor's Toggle mode of "How the 135i scans infrared". There is no pass of its own; the preview at 600 is in the
+  same mode. The white lamp stays on (reg 0x03 = 30) and no GPIO is written.
+- The holder moves at half the speed: the scan table is cut at 14000 ticks against 7000, STEPNO/FASTNO (0xa5, 0xab) 03
+  against 06, `LPERIOD` 14000 in both. A pair of lines is one line of 3600; 10626 lines (5126 plain), 39.6 s (19.3 s).
+- Registers of the pass that differ from the plain one: 0x0c 00 -> 01 (`CCDLMT`), 0x19 00 -> 08 (`CNT0_EN`), 0x32 95 ->
+  bd (bit 5), 0xd1 0a -> 1a; the rest follows from the doubled lines and the window (LINCNT, MAXWD 0x29-0x2a, 0x2b,
+  0x5e, the buffer addresses 0xe1-0xf7). The same in both: 0x03, 0x15 = 90, 0x23-0x24 = 00 0f, 0x90-0x92 = 00 2a f8,
+  0x0b = 8c. So `TGW` stays 00 0f, not 00 01 as the vendor's file says for Toggle.
+- Bit 5 of reg 0x32: VueScan writes bf shortly before every infrared pass, but in the first sitting passes started with
+  0x32 = 8d or 95 (written back from a read) still gave infrared lines (`-212946`). 0x0c and 0x19 are always set
+  together. Which of the three switches the light is not settled. After the pass VueScan writes 0x19 = 00 and 0x15 = 80.
+- Calibration: one gain and offset search, aimed at the colour lines; 256 dark lines (lamp off, 0x19 = 00, 0x32 = 9d)
+  and 256 white ones, 128 pairs each; two shading tables of 63192 bytes (5266 entries of 12 bytes) uploaded to two
+  addresses (plain: one of 41640). No second calibration with its own gain search, as `CScanApi::StartScan` has for
+  `IRMASK`: that is the separate infrared pass, which VueScan never used.
+- The data: 16 bits, three channels, 5184 pixels (the whole line; plain is cropped to the frame, 3416). 10560 lines
+  arrived of the 10626 asked (plain: all); why not is not known. The infrared line reads about 52700 in all three
+  channels over the film whatever the picture (its correlation with the colour picture 0.18), 1300-2600 over the
+  holder, with dips at dust; the chip's shading makes the three channels equal. Across, the infrared picture lies on
+  the colour one within 0.05 %: no scaling of the kind `ReadIRScalingInfo` suggests is needed at least here.
+- The colour lines of the infrared pass are about 1.13 times brighter than the plain pass at the same place; the
+  cause is not known.
+
+**Resolutions** (all with clock 0x0b = 8c, `LPERIOD` 14000, reg 0xa0 = 09; bytes = pixels x 6 x lines):
+
+| Pass | DPISET | Pixels (from STRPIXEL) | Table cut-off | Sensor |
+|---|---|---|---|---|
+| preview 600 | 200 | 640 | 1166 | `Speed2`, 0x32 = 8d |
+| 1200 | 400 | 1138 | 2333 | `Speed2`, 95 |
+| 1800 | 600 | 1714 | 3500 | `Speed2`, 95 |
+| 2400 | 1200 (3600 across) | 3428 | 4666 | `Speed2`, 95 |
+| 3600 | 1200 | 3416 | 7000 | `Speed2`, 95 |
+| 7200 | 1200 | 6830 | 14000 | `Speed1`, 15 |
+
+- **7200 is the 135's sensor speed 1**: 0x32 bit 7 clear and 0x18, 0x52-0x57, 0x5a-0x5b, 0x70-0x73 exactly as
+  `session.SPEED1`, twice the pixels across (a whole line 10512 = 2 x 5256), the two rows 4 lines of 7200 apart
+  (computed from the picture), and the motor at half speed with `LPERIOD` unchanged. Our 135 does 7200 with one row
+  and `LPERIOD` doubled. The whole-holder 7200 of the first sitting (`-215647-top`) also set 0x1d = 01 and ran 7.47 ms
+  a line; what 0x1d does is not known. That recording lost 628 MB of image data in the capture (1245 reads logged
+  with their 256-byte tail only), so USBPcap can drop data at this rate.
+- VueScan's 2400 reads 3600 across and 2400 along; its scans are cropped to the frame across and along; its whole
+  holder passes leave out the vendor's discarded lines (36025 lines at 3600 against QuickScan's 36219).
+
+**Start, holder, panorama, buttons:**
+
+- The load (6690 forward, 71490 back with MTRREV), the eject (3090 with BACKSCAN), the 0x101 trails and the button
+  bytes (20, 40, 04, 44, 08) are those of QuickScan on the 135 and the first 135i. Buttons also show as cleared bits
+  of reg 0x31 (idle f7).
+- The start writes the register table once, without the pauses of the Mac driver, also into a chip already set up
+  (PWRBIT set); no motor bit showed after it (what the motor sounded like is not known). It reads the flash and, after
+  every image pass, writes a two-byte counter in it with wValue 0x8b (one bit cleared a pass, the next word when a
+  word is used up). Our driver still never sends 0x8b.
+- Before each pass VueScan calibrates at home, makes one forward move (table 55285..751, about 4990 half steps a
+  second) and runs the pass with reg 0x02 = 30 and FEEDL 1, so the chip takes the holder home. It never moves back to
+  a frame. A cancel ends the pass as a normal end does (0x8d, 01 = 22), and the chip brings the holder home.
+- The panorama (a standard holder with its bars cut, two pictures at 1200): only wider windows inside the same range
+  of about 10 in; no pass goes farther than the strip of six frames.
+- Once a load failed (`-230338-open`): the home sensor did not clear on the first move and VueScan pushed the holder
+  out by 3090 steps instead of the second move, as the Mac driver's rule has it.
+
+Not settled: which of 0x0c, 0x19 and 0x32 bit 5 switches the infrared light; which shading table is for which line;
+what the flash counter counts; the vendor's separate infrared pass and its scaling factors.
+
+### The system clock (read 2026-12-18)
+
+Read by an agent in the vendor's driver (Ghidra, both versions), the recordings and SANE's headers for the GL124 and
+GL846; no datasheet of the GL126 was found. Its notes: `local/notes/clock/clock.md`. Nothing was sent to a scanner.
+**[mac]** **[trace]** **[sane]**
+
+- Reg 0x0b bits 7-5 are `CLKSET`: 24, 30, 40, 48, 60 MHz = 0-4, from the 12 MHz crystal by a PLL; bit 3 `ENBDRAM`,
+  bits 2-0 the memory size. 4c = 40 MHz (the 135's scan), 6c = 48 MHz (start, idle, moves), 8c = 60 MHz (the
+  135i's scan). The driver always sends the clock as three writes: reg 0x0b and the two requests 0x8c at index 0x10
+  (system clock) and 0x13 (AHB clock), 0a-0e for 24-60 MHz. What `optiscan/session.py` calls `_end_access(0x0D)` and
+  `_end_access(0x0C)` is this switch, to 48 and back to 40 MHz, not the end of a buffer access.
+- A pixel is 16 clock cycles in scan mode (reg 0x06 = f8); `LPERIOD`, the motor tick and the pulses of the sensor and
+  the converter are counted in pixels or cycles. The vendor rescales nothing for the clock but the motor tables
+  (built in steps per second and divided by the tick). So a faster clock is the same scan played faster with less
+  light in a line: the 135i is faster only because its line of 14000 ticks lasts 3.73 ms instead of 5.6 ms. Its
+  white target is lower too (`LINEGAIN` 0xd600 against 0x14000); corrected for that it gets about 1.15-1.25 times
+  the light of the 135 in a millisecond (one unit of each, the same lamp board) and about 0.8 times in a line.
+- For quality the clock gives nothing that `LPERIOD` does not: the dark noise (28 counts) comes from before the
+  amplifier, the AD9826 adds about 3 LSB and runs at half its rated rate at 40 MHz. The longest line has no clock
+  limit; the shortest is about 10400-10500 pixel times at sensor speed 1 (4.2 ms at 40 MHz, 2.8 ms at 60 MHz), and
+  no `LPERIOD` below 14000 was ever sent. The vendor's 14000 is a choice of exposure, not a minimum.
+- The 135 can very probably run at 60 MHz (same chip, converter and tables) with motor tables at the 266 ns tick:
+  a strip in about 135 s at 0.82 of today's signal to noise. That is speed only, and the motor tables are in ticks,
+  so the 135's own tables at 60 MHz would drive the moves 1.5 times too fast. Not tried; not planned.
+
+### The 135i recordings worked through (2026-12-18)
+
+The questions the recordings of both owners could still answer, read by an agent with scripts (kept with its full
+notes in `local/notes/135i-stageA/`, not in the repository) and checked against every pass on record. **[trace]** **[mac]**
+
+- **Line buffers**: regs 0xe0-0xf7 and 0xd0-0xd2 do not follow the window. They are a memory layout fixed per
+  program and mode by the number S of 0x2000-byte banks for shading (vendor `CScan::SDRAMPreSetting`): banks 0-9
+  motor tables, shading from bank 10 (0x10014000), then six line buffers; `first = 40 + 4 S`,
+  `seg = (16384 - first) // 6`, pair k = `first + k seg`, 0xf8 = 05. S: 135 Mac driver 8; 135i Mac driver 32;
+  VueScan plain 16; VueScan Toggle 32 with 0xd1 = 1a (the second table at bank 26, 0x10034000). Fits 539 of 539
+  scan starts in 32 recordings.
+- **MAXWD and BUFSEL** are the only two that follow the width: `MAXWD = 4 seg - 1 + pixels // 2` when the scan
+  being prepared is above 2400 across, else `pixels // 4` (the 135's "pixels / 2 + 10871" is the first case);
+  BUFSEL is the vendor's `SetBUFSEL` with FWDSTEP 0 (84 of 84 passes with the motor).
+- **Motor tables**: every scan table is `motor_tables.curve_table(266, fast=False, curve=(30, 2500, 180),
+  slowest_period=P)`, the tick the integer 266 ns (16000 / 60 cut); the fast tables 58823..800 and 55285..751 are
+  the same curve with `back_ratio=50` and twice the tick (500, 532). The 55285..751 table is the Mac driver's too.
+  Fast moves top out at 5000 half steps a second (the 135: 4800).
+- **Toggle shading**: both tables of 63192 bytes are rebuilt exactly by `optiscan/shading.py` as it is, from the
+  even lines (infrared) with targets 0xf000 x 3 into the first table (reg 0xd0) and the odd lines (colour) with
+  0x16000 x 3 into the second (0xd1); the other assignment fails. Three calibrations checked. White lines before
+  gain: infrared 49649, 35596, 41955, colour 50359, 51519, 50800 (R, G, B) at the same front-end gains.
+- **Channel rows**: one order in every mode and both programs, plain and Toggle: R lies 24 x dpi / 7200 lines
+  after G, B as many before (2, 4, 6, 8, 12 at 600-3600; 24.5 at 7200; in Toggle in pairs): the 135's
+  `frames.SHIFT`. Reg 0x32 bit 3 has nothing to do with it.
+- **End of a Toggle pass**: VueScan reads whole requests without polling until it has about LINCNT - 80 lines
+  (27 of 29 passes; two read one request more), then sends 0x8d while the chip is still scanning (0x101 = a5);
+  plain passes read exactly LINCNT. Rule for ours: LINCNT = 2 x pairs + 80, read 2 x pairs lines, then 0x8d and the
+  closing writes (0x03 30 then 20, 0x01 = 22, 0x15 = 80, 0x02 = 30, 0x19 = 00; never the 0x8b), no wait for SCANFSH.
+- **What switches the infrared**: 0x0c = 01 with 0x19 = 08 (and 0xd1 = 1a) predicts alternating lines in 33 of 33
+  passes that can be judged; the value written to 0x32 does not. The chip drives reg 0x32 bit 5 itself when
+  `CNT0_EN` (0x19 bit 3) is set: with it clear the read bit equals the written one in 6831 of 6831 reads, with it
+  set the bit reads 0 or 1 whatever was written. So bit 5 (`IRMASK`) is the light, as in the Mac driver's separate
+  infrared pass; `CNT0_EN` is the line counter that flips it; `CCDLMT` = 1 makes a cycle of two lines and picks
+  the shading table per line. The first line after the scan starts is always infrared.
+- **Why Toggle is twice as slow**: an infrared line and a colour line each take one whole `LPERIOD` (14000 ticks,
+  3.733 ms); nothing is set per line type. A pair is two periods and the motor covers one line of 3600 in it.
+
+Not on record: whether the white lamp is dark during an infrared line (0x03 stays 30; the colour lines of a Toggle
+pass are 1.13 times brighter than a plain pass, which hints that the lights overlap); a separate infrared pass
+(bit 5 held, `CNT0_EN` clear, lamp off), known from the Mac driver only; whether the chip gives the last 80 lines.
+
+### Infrared lines of a 135i read for dust (2026-12-18)
+
+The infrared pass of the section above (`-230855-infrared`) cut into its two pictures and given to
+`optiscan/picture/infrared.py`, until then tried on made-up data only. The reads of 497664 bytes (16 lines of 5184
+pixels, 3 channels, 16 bits) are the image; the even lines are infrared, the odd ones colour, 5280 pairs. The script
+and the pictures are in `local/owners/135i-alfonscarpio/ir/`. **[trace]**
+
+- **The chip does not put the three channel rows on one line**, in this mode or the plain one; VueScan does it in the
+  program. Measured on film detail, R[y + d] lying on G[y]: the infrared pass, colour and infrared lines alike, red
+  +12 and blue -12 lines (pairs), as the 135's `frames.SHIFT` (24, 12, 0); the plain pass at 3600 the same (first
+  written here as red -25, blue +25: the reads of that recording's preview at 600 had been taken in with the pass,
+  which turned the channels round; corrected the same day, see "The 135i recordings worked through").
+  Averaged without the shift, every speck of the infrared picture is three specks 12 lines apart, and the colour
+  picture has coloured edges along.
+- With the rows shifted the infrared lies on the colour within a pair along. First written here as 3 pairs (a
+  correlation of line differences over the whole frame); the 700 specks matched one by one in "The stored infrared
+  pass and the marks of the Dust window" give 0.5 to 0.9 pairs, and that is what the editor uses.
+- Clear film reads about 53400 (95th percentile), the holder about 900. Column levels taken over the whole pass
+  made the holder's own columns "clear" and marked its noise as dust: 1.0 million of the 1.15 million sure pixels
+  were holder. Now `film_area` (infrared above half the clear level, 15 pixels of border left out) is all that is
+  looked at.
+- Grain and noise of the infrared over film, after dividing by the mean of 31 x 31 pixels: 0.8 % (robust sigma).
+  0.07 % of the film's pixels are below 0.95, 0.01 % below 0.9. The thresholds of the made-up data (sure 0.75, maybe
+  0.92) found the one large speck and missed the hairs and small specks that the infrared picture shows plainly.
+  With sure 0.93 and maybe 0.97: 765 places on the frame, the hair and the specks marked where the infrared picture
+  has them, checked by eye on a crop of 1400 x 1400 pixels. Small faint specks stay unmarked.
+- Not done: the repair from this mask judged on the frame; other frames and films; the order of the channel rows in
+  the passes at other resolutions and at 7200.
+
+#### The stored infrared pass and the marks of the Dust window (written 2026-12-18)
+
+No scanner was asked; the one frame of the section above is all the real data. **[trace]**
+
+- **The format.** A scan of a 135i keeps `infrared.raw` beside `pass.raw`: uint16 little-endian, one value per pixel,
+  the lines and the width of `pass.raw` (5184 by the author's decision of 2026-12-18). `pass.raw` holds the colour
+  lines as the chip sent them, the three rows not on one line, exactly as a pass of the 135 (`frames.shift` puts them
+  there when a frame is cut). `infrared.raw` has that done: line y is the mean of the three infrared channels at the
+  place where the colour picture has line y, the line the frame windows count in (blue's stored line). So a window
+  cuts the same film out of both files and the colour path does not know that the file is there.
+  `infrared.toggle_split` and `write_toggle` (optiscan/picture/infrared.py) make both files from the lines of a Toggle
+  pass, a block at a time; this is what the driver of the 135i has to call when it has one. No driver calls it yet.
+- **How far the infrared rows lie after the colour rows** was measured again for this, on 700 specks of 12 to 400
+  pixels, each cut out of the infrared and looked for in the colour row of the same channel: 0.5 (red), 0.7 (green),
+  0.9 (blue) pairs later, the same along the frame; `TOGGLE_LATE = 1`. The "3 pairs" of the section above did not
+  hold: with 3 the specks of the colour picture lay 2 lines after their infrared ones, with 1 on them. `infrared.aligned`
+  is no witness here: on this frame it gave (1, 3), (-2, -2) or (-5, -3) for the same data depending on the piece it
+  was given (its score has no clear top along a hair), so the Dust window does not ask it. The rows among themselves:
+  red 12.05 to 12.17 after green, blue 12.03 to 12.26 before, in infrared and colour alike.
+- **Across**, the colour speck lies 1.5 pixels to one side of its infrared one in the pixels below about 2900 and 1.5
+  to the other side above about 3100, a step and not a slope; the cause is not known (two infrared lights at the two
+  ends would do it for dust that lies above the film). Nothing corrects it: every mark is 3 pixels wider than the
+  place.
+- **Marks.** `infrared.window_mask` reads one frame window with 64 pixels around it (2.6 s for a frame at 3600) and
+  `infrared.shapes` turns each defect into what a brush would paint: a compact one into a point with the radius that
+  covers it, a long one into a line of points along it with half its width, a hair that folds back cut in two until
+  the pieces are lines. On the frame: 722 places, 26 of them lines, no pixel of the mask left uncovered. The editor
+  (app/dust.py) makes a Dust dot of a point and a Scratch stroke of a line, `"ir": true` on each, in the pixels of
+  the exported frame; a checked Area is not made, since it would say that a person looked at everything inside.
+  They are put into the record of a frame once, the first time the Dust window asks for it, and are marks like the
+  hand ones from then on; "Redo from infrared" finds them anew in the place of the infrared marks that are left.
+- **After the code review of 2026-12-18** (the numbers above are of the code before it):
+  - The mask is worked in bands of lines from the mapped files (`infrared.mask_in_bands`): the film's level, the
+    clear level of each column and the fit of the colours are found first from a few lines of the whole window, the
+    rest reaches a known number of lines (50 for the film area, 168 for the local level) that are read with each
+    band, and defects are joined across bands as runs of the whole picture. With the plain local mean the mask of the
+    frame is the old one to the pixel. Memory that Python holds at the most: 250 MB for the frame at 3600 (before:
+    980 MB, 2.3 GB of the process), 350 MB for a made-up window of 9900 x 10300 (a frame at 7200 and full width);
+    time 2.5 s at 3600 as before, 19 s for the made-up 7200 window (the whole picture at once took 10 s and 5 GB:
+    the bands read 336 lines of their neighbours each).
+  - A defect wider than the box of 31 pixels was found only along its rim: the mean of the box took its middle for
+    clean film (a strip of 60 x 200 pixels at 30 % had a fifth of its pixels in the mask), and one that let under
+    half the light through and filled a box of 101 pixels was taken for the holder. Now the local level is the mean
+    of the pixels that are not plainly dark (below 0.9 of the largest 8 x 8 mean within 100 pixels), from a box of
+    127 pixels where the box of 31 has under a tenth of them, and a dark place with film all round it is film
+    (`_local_level`, `film_area`). Such a strip and a disc of 80 pixels are marked whole. Left as it was: the middle
+    of a defect wider than about 120 pixels, and a dark place that reaches the border of the window. On the frame:
+    742 places instead of 751 (754 marks instead of 764), mask 158226 pixels instead of 143161; no place lost, none
+    new, every added pixel on the rim of a place that was there (the mean no longer rises beside a defect), 91 % of
+    them within 2 pixels.
+  - The marks are put in once for every cut of the frame: `"infrared": {"places", "window"}` in its record names the
+    window. The same window: nothing is looked for again, what the person rubbed out stays out. Cut anew: found for
+    the new cut at the next opening; a record that still has marks goes to "aside" whole, as the marks of any frame
+    cut anew do, and returns as it was when the frame is cut back.
+  - Black and white film (the scan's film is "bw") gets no marks by itself: silver is as dark in infrared as dust.
+    Chromogenic film is clear in infrared but the editor cannot tell it from silver film yet; for it "Redo from
+    infrared" puts the marks in on request.
+- **Settings** (General, shown only with a 135i connected or a scan with `infrared.raw` open; `editor.json`):
+  `infrared` (on unless false) and `infrared_mode`, "toggle" (lines alternate in one pass, the only way recorded) or
+  "separate" (a pass of its own on the way back, never tried). `scanner.infrared_choice(scans, model)` in
+  app/scanner.py is where a scan of a 135i has to read them; nothing reads the mode yet. Off, the Dust window puts
+  no marks in by itself.
+- The stand-in scan `local/scans/135i-ir-20261217` (not in the repository) is that frame cut with `write_toggle`.
+- Not done: the repair from these marks judged by eye; a second frame; other resolutions (the lag is of 3600 only).
 
 ## Cold start, step by step
 

@@ -14,7 +14,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import scanner  # noqa: E402
-from optiscan import driver, frames, framescan, session  # noqa: E402
+from optiscan import driver, frames, framescan, models, session  # noqa: E402
 
 LINES = 400
 OPTS = {"dpi": 300, "exposure": 1, "mirror": False}
@@ -217,6 +217,25 @@ class Order(Base):
         self.assertEqual(fake.calls, ["connect", "close", "connect"])
         self.assertIsNone(fake.io)
         self.assertEqual((s["connected"], s["error"]), (True, None))
+
+    def test_a_model_that_is_only_read_says_so_and_stays_connected_with_its_name(self):
+        """An OpticFilm 135i answers `status` and nothing is written to it (optiscan/models.py): the page keeps the
+        connection and the name of the scanner (its label hangs on "model" of the snapshot alone), and says why."""
+        class ReadOnly(scanner.SimulatedDriver):
+            MODEL = models.OF135I.name
+
+            def start(self):
+                raise driver.Refused(models.NOT_WRITABLE % models.OF135I.name, "model")
+
+            load_or_start = prepare = start
+
+        station = scanner.Station(lambda report: ReadOnly(self.dir / "stored.raw", report, 0.5, 0.05), self.scans)
+        self.assertIsNone(station.snapshot()["model"])  # no scanner answered yet: no label
+        station.connect(); s = wait(station)
+        self.assertEqual((s["connected"], s["model"], s["error"]), (True, "OpticFilm 135i", None))
+        station.start(); s = wait(station)
+        self.assertEqual(s["error"], {"kind": "refused", "text": "Reading only: scanning with this model is not supported yet."})
+        self.assertEqual((s["connected"], s["model"]), (True, "OpticFilm 135i"))
 
     def test_buttons_on_the_scanner_are_heard_only_with_a_holder_loaded(self):
         station = self.simulated()

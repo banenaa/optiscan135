@@ -1,52 +1,202 @@
-"""Dust and scratches from an infrared pass beside the visible one: transmission, alignment, mask, places.
+"""Dust and scratches from an infrared pass beside the visible one: the stored format, transmission, alignment, mask, places.
 
-Needs numpy. Nothing here talks to the scanner. Written against synthetic data only
-(tests/test_infrared.py): no real infrared pass exists yet, so every number below is a
-guess to be re-measured.
+Needs numpy. Nothing here talks to the scanner. Written against synthetic data
+(tests/test_infrared.py); the film area, the local level and the thresholds were then set on the
+first real infrared lines, one frame of a 135i at 3600 recorded with VueScan (docs/protocol.md,
+"Infrared lines of a 135i read for dust"). Grain there is 0.8 % of the clear level.
 
 Colour film dyes are nearly transparent in infrared, dust and scratches are not, so
-the infrared pass (`<scan>/infrared.raw`: uint16, one linear value per pixel, the lines
-and width of pass.raw) is a picture of the defects alone. Coordinates: y = line, x =
+the infrared pass is a picture of the defects alone. Coordinates: y = line, x =
 pixel across, as in the pass. Pictures are float arrays; `rgb` is lines x width x 3.
+
+The stored format, `<scan>/infrared.raw` beside `pass.raw` (OpticFilm 135i only): uint16
+little-endian, ONE value per pixel, as many lines as pass.raw and its width. pass.raw keeps the
+colour lines as the chip sent them, its three sensor rows not on one line (frames.shift puts
+them there when a picture is cut). infrared.raw has that done already: line y is the mean of
+the three infrared channels at the place where the colour picture has its line y, that is the
+line the frame windows count in (the stored line of blue; green is stored `shift[1]` lines
+later, red `shift[0]`). So a frame window (first line, line after, first pixel, pixel after)
+cuts the same piece of film out of both files, and nothing in the colour path changes.
+`toggle_split` and `write_toggle` make the two files from the lines of a Toggle pass (infrared
+and colour lines in turn); `stored` opens infrared.raw; `window_mask` and `shapes` are what the
+editor's Dust window asks for a frame (app/dust.py). `window_mask` works the frame in bands of
+lines from the mapped files (`mask_in_bands`): the same mask as film_area, transmission and
+dust_mask give for the whole picture at once, in a few hundred megabytes whatever the frame.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
+FILE = "infrared.raw"
+SHIFT = (24, 12, 0)  # frames.SHIFT (not imported: this module needs numpy only; tests/test_infrared.py holds them equal)
+# Pairs of lines the infrared rows lie after the colour rows of the same channel in a Toggle pass at 3600: 0.5 to 0.9
+# measured on 700 specks of one frame (docs/protocol.md, "The stored infrared pass"), so the nearest whole line.
+TOGGLE_LATE = 1
 FLOOR = 1.0  # linear counts added before a logarithm, so black does not give minus infinity
 
 
-def clear_level(ir, q=90.0, smooth=1):
+# Lines of film the levels of one line reach: a band is worked with this much of its neighbours on either side.
+AREA_REACH = 50    # film_area: half a box of 101 lines
+LEVEL_REACH = 168  # _local_level: 12 cells of 8 lines to either side, then half a box of 127 (whole cells, so 168)
+
+
+def film_area(ir, level=0.5, edge=15):
+    """True where the pass sees film: infrared above `level` of the clear film (the 95th percentile
+    of the pass), with `edge` pixels of the film's border left out. The holder reads about 2 % of
+    the clear level on the 135i and would otherwise be one large defect. Dust holes inside the film
+    stay in: a box of 101 pixels decides what is film, and what is not film but has film all round
+    it (a defect wider than the box that lets under `level` through) is film too. Only a dark place
+    that reaches the border of the picture is taken for the holder."""
+    ir = np.asarray(ir, np.float32)
+    return _film_edge(_fill_holes(_film(ir > _film_cut(ir, level))), edge)
+
+
+def _film_cut(ir, level=0.5):
+    """The infrared level above which a pixel is film (film_area). Reads at most ~4000 lines of `ir`."""
+    step = max(1, ir.shape[0] // 2000)
+    return level * np.percentile(np.asarray(ir[::step], np.float32), 95)
+
+
+def _film(above):
+    return _box(_box(above, 101, 0), 101, 1) > 0.5
+
+
+def _fill_holes(film):
+    """`film` (bool) with its holes made film, in place: the places that are not film and do not reach the border."""
+    h, w = film.shape
+    ys, x0, x1, lab = _runs(_Not(film))
+    if len(ys):
+        open_ = np.zeros(lab.max() + 1, bool)
+        open_[lab[(ys == 0) | (ys == h - 1) | (x0 == 0) | (x1 == w)]] = True
+        hole = ~open_[lab]
+        if hole.any():
+            first = np.searchsorted(ys, np.arange(0, h + 256, 256))
+            for i, a in enumerate(range(0, h, 256)):
+                r = slice(first[i], first[i + 1])
+                film[a:a + 256] |= _paint(film[a:a + 256].shape, ys[r] - a, x0[r], x1[r], hole[r])
+    return film
+
+
+class _Not:
+    """A boolean picture seen the other way round, for _runs, without a copy of it."""
+    def __init__(self, picture):
+        self.picture, self.shape = picture, picture.shape
+
+    def __getitem__(self, rows):
+        return ~self.picture[rows]
+
+
+def _film_edge(film, edge=15):
+    n = 2 * edge + 1
+    return _box(_box(film, n, 0), n, 1) > 0.999
+
+
+def clear_level(ir, q=90.0, smooth=1, area=None):
     """Infrared level of clean film, one value per column (width,): the `q` percentile of every
     column over the lines, in a box of `smooth` columns. Per column because the light is uneven
     across and the sensor pixels differ; along the strip it is taken as constant (a drift along the
-    strip would need blocks of lines). Lines are subsampled to at most ~2000 for speed."""
-    ir = np.asarray(ir)
+    strip would need blocks of lines). Lines are subsampled to at most ~2000 for speed. With
+    `area` (film_area) only film is counted; a column without film takes the level of the film."""
     step = max(1, ir.shape[0] // 2000)
-    level = np.percentile(ir[::step].astype(np.float32), q, axis=0)
+    level = _clear(np.asarray(ir[::step]), None if area is None else np.asarray(area[::step]), q)
     return _box(level, smooth, 0) if smooth > 1 else level
 
 
-def transmission(ir, rgb=None, clear=None, iterations=5, sigmas=3.0):
-    """Infrared divided by the clean level: 1.0 is clean film, below it light is held back.
+def _clear(sample, inside, q=90.0, columns=512):
+    """clear_level of the lines `sample` (`inside`: which of their pixels are film), `columns` columns at a time."""
+    width = sample.shape[1]
+    if inside is None:
+        return np.concatenate([np.percentile(sample[:, a:a + columns].astype(np.float32), q, axis=0)
+                               for a in range(0, width, columns)]).astype(np.float32)
+    if not inside.any():
+        return np.full(width, np.float32(np.percentile(sample.astype(np.float32), q)))
+    # the level of the film as a whole, for the columns without film: the percentile of the film pixels, taken in
+    # pieces so that no second copy of the sample is made (boolean indexing keeps the order of the whole)
+    film = np.concatenate([sample[a:a + 256][inside[a:a + 256]].astype(np.float32) for a in range(0, len(sample), 256)])
+    level = np.full(width, np.float32(np.percentile(film, q)))
+    del film
+    for a in range(0, width, columns):
+        part, on = sample[:, a:a + columns].astype(np.float32), inside[:, a:a + columns]
+        cols = on.any(axis=0)
+        if cols.any():
+            level[a:a + columns][cols] = np.nanpercentile(np.where(on, part, np.nan)[:, cols], q, axis=0)
+    return level
+
+
+def transmission(ir, rgb=None, clear=None, iterations=5, sigmas=3.0, area=None, local=31, wide=127):
+    """Infrared divided by the clean level: 1.0 is clean film, below it light is held back. float32.
+
+    With `area` (film_area) everything outside the film is 1. With `local` the result is divided
+    by its own level over a box of `local` pixels (`_local_level`), so slow changes (the light
+    falling off towards the film's border, a fingerprint) are not taken for dust; 0 leaves it out.
+    `wide`: the larger box that gives the level inside a defect wider than `local`; 0 takes the
+    plain mean of the `local` box, which leaves the middle of such a defect at 1.
 
     With `rgb`, what is left of the picture in infrared (cyan dye takes a little near infrared) is
     removed: log infrared is fitted linearly on the logs of the three colours (and a constant), and
     the fit taken out, so the clean film stays at 1. Dust is dark in all four channels and would be
     learned as picture, so the fit is repeated on the pixels that fit the last round, within
     `sigmas` robust sigmas, and starts without the pixels below 0.9. Pixels are subsampled to
-    ~100000 for the fit."""
+    ~100000 for the fit.
+
+    The whole picture at once: `mask_in_bands` gives the same mask from mapped files in little memory."""
     ir = np.asarray(ir, np.float32)
-    t = ir / np.maximum(clear_level(ir) if clear is None else clear, 1e-6)
-    if rgb is None:
-        return t
-    y = np.log(np.maximum(t, 1e-4))
-    stride = max(1, int(np.sqrt(y.size / 1e5)))
-    ys = y[::stride, ::stride].ravel()
-    xs = np.log(np.maximum(np.asarray(rgb)[::stride, ::stride].reshape(-1, 3), FLOOR))
+    inside = None if area is None else np.asarray(area)
+    clear = clear_level(ir, area=inside) if clear is None else clear
+    coef = None
+    if rgb is not None:
+        rgb = np.asarray(rgb)
+        stride = _fit_stride(ir.shape)
+        coef = _picture_fit(_ratio(ir[::stride, ::stride], clear[::stride] if np.ndim(clear) else clear,
+                                   None if inside is None else inside[::stride, ::stride]),
+                            rgb[::stride, ::stride].reshape(-1, 3),
+                            None if inside is None else inside[::stride, ::stride], iterations, sigmas)
+    return _transmission(ir, clear, inside, None if rgb is None else [rgb[..., c] for c in range(3)], coef, local, wide)
+
+
+def _ratio(ir, clear, inside):
+    t = np.asarray(ir, np.float32) / np.maximum(clear, np.float32(1e-6))
+    if inside is not None:
+        t[~inside] = 1.0
+    return t
+
+
+def _transmission(ir, clear, inside, channels, coef, local, wide):
+    """`transmission` of a piece of the picture, with the levels of the whole given: `clear` per column, `inside`
+    the film area of the piece, `channels` its three colours and `coef` their fit (_picture_fit), or None."""
+    t = _ratio(ir, clear, inside)
+    if coef is not None:
+        np.maximum(t, np.float32(1e-4), out=t)
+        np.log(t, out=t)
+        for c in range(3):
+            part = np.maximum(np.asarray(channels[c], np.float32), np.float32(FLOOR))
+            np.log(part, out=part)
+            part *= np.float32(coef[c])
+            t -= part
+        t -= np.float32(coef[3])
+        np.exp(t, out=t)
+    if local:
+        t /= np.maximum(_local_level(t, inside, local, wide), np.float32(1e-6))
+    if inside is not None:
+        t[~inside] = 1.0
+    return t
+
+
+def _fit_stride(shape) -> int:
+    return max(1, int(np.sqrt(shape[0] * shape[1] / 1e5)))
+
+
+def _picture_fit(t, rgb, inside, iterations=5, sigmas=3.0):
+    """The fit of log `t` (some pixels of the picture, any shape) on the logs of their colours `rgb` (pixels x 3)
+    and a constant: four coefficients."""
+    ys = np.log(np.maximum(t, np.float32(1e-4))).ravel()
+    xs = np.log(np.maximum(np.asarray(rgb, np.float32).reshape(-1, 3), FLOOR))
     xs = np.column_stack([xs, np.ones(len(xs))])
-    keep = ys > np.log(0.9)
+    on_film = np.ones(len(ys), bool) if inside is None else np.asarray(inside).ravel()
+    keep = (ys > np.log(0.9)) & on_film
     coef = np.zeros(4)
     for _ in range(iterations):
         if keep.sum() < 50:
@@ -54,9 +204,107 @@ def transmission(ir, rgb=None, clear=None, iterations=5, sigmas=3.0):
         coef = np.linalg.lstsq(xs[keep], ys[keep], rcond=None)[0]
         res = ys - xs @ coef
         sigma = 1.4826 * np.median(np.abs(res[keep] - np.median(res[keep]))) + 1e-6
-        keep = np.abs(res) < sigmas * sigma
-    fit = np.log(np.maximum(np.asarray(rgb, np.float32), FLOOR)) @ coef[:3].astype(np.float32) + coef[3]
-    return np.exp(y - fit)
+        keep = (np.abs(res) < sigmas * sigma) & on_film
+    return coef
+
+
+CELL, CELLS, DARK = 8, 12, 0.9  # _local_level: the side of a cell in pixels, how many cells it looks to either side, what is plainly dark
+
+
+def _local_level(t, inside, n=31, wide=127):
+    """The level of clean film around every pixel of `t`, for `transmission` to divide by.
+
+    The plain mean of a box of `n` pixels (what `wide` = 0 gives) takes a defect for film: one wider than the box
+    comes back to 1 in its middle and only its rim is found. So what is plainly dark is left out of the mean: a
+    pixel below DARK of the clean level near it, that level being the largest mean of a cell of CELL x CELL film
+    pixels within CELLS cells (dust only ever darkens). Where less than a tenth of the box is left, the same mean
+    over a box of `wide` pixels is taken; where that has under a fiftieth left too (a defect wider than about
+    `wide`, or no film near), the plain mean, as before. Pixels outside the film (`inside` False, set to 1 by the
+    caller) count as clean. A piece of a picture gives the values of the whole when it starts on a line that is a
+    multiple of CELL in the whole and has LEVEL_REACH lines of it to either side of the lines that are used."""
+    if not wide:
+        return _box(_box(t, n, 0), n, 1)
+    h, w = t.shape
+    rows, cols = np.arange(0, h, CELL), np.arange(0, w, CELL)
+    film = np.ones(t.shape, np.float32) if inside is None else inside.astype(np.float32)
+    total = np.add.reduceat(np.add.reduceat(t * film, rows, 0, dtype=np.float64), cols, 1)
+    count = np.add.reduceat(np.add.reduceat(film, rows, 0, dtype=np.float64), cols, 1)
+    cell = np.where(count >= CELL * CELL / 2, total / np.maximum(count, 1), 0).astype(np.float32)
+    near = _dilate(cell, CELLS)
+    clean = t >= np.float32(DARK) * np.repeat(np.repeat(near, CELL, 0)[:h], CELL, 1)[:, :w]
+    if inside is not None:
+        clean |= ~inside
+    del film, total, count, cell, near
+    if clean.all():
+        return _box(_box(t, n, 0), n, 1)
+    kept = np.where(clean, t, np.float32(0))
+    share = _box(_box(clean, n, 0), n, 1)
+    level = _box(_box(kept, n, 0), n, 1)
+    poor = share < 0.1
+    np.divide(level, share, out=level, where=~poor)
+    if poor.any():  # rare: the larger box and the plain mean are worked only around these pixels
+        ys, xs = np.nonzero(poor.any(axis=1))[0], np.nonzero(poor.any(axis=0))[0]
+        reach = wide // 2 + 1
+        box = (slice(max(0, ys[0] - reach), ys[-1] + 1 + reach), slice(max(0, xs[0] - reach), xs[-1] + 1 + reach))
+        poor = poor[box]
+        share = _box(_box(clean[box], wide, 0), wide, 1)
+        some = poor & (share >= 0.02)
+        level[box][some] = (_box(_box(kept[box], wide, 0), wide, 1)[some] / share[some])
+        none = poor & ~some
+        if none.any():
+            level[box][none] = _box(_box(t[box], n, 0), n, 1)[none]
+    return level
+
+
+def mask_in_bands(ir, channels=None, sure=0.93, maybe=0.97, grow=1, local=31, wide=127, band=None):
+    """dust_mask(transmission(ir, rgb, area=film_area(ir))) of a large picture in little memory: `ir` (lines x
+    width) and `channels` (the three colours of the same lines and pixels, each lines x width; None: no colour)
+    may be views of mapped files, and are read `band` lines at a time (None: about six million pixels with the
+    neighbours a band needs). Everything a band takes from beyond its own lines is either a level of the whole
+    picture, found first from a few lines (the film's level, the clear level of each column, the fit of the
+    colours), or reaches a known number of lines (AREA_REACH, LEVEL_REACH), which are read with the band. The
+    defects, and the holes of the film area, are joined across the bands: they are worked as runs of the whole picture. The mask
+    is that of the whole picture worked at once, to the last bit of a mean (tests/test_infrared.py)."""
+    h, w = ir.shape
+    if band is None:
+        band = 6_000_000 // max(w, 1) - 2 * LEVEL_REACH
+    band = max(CELL, band // CELL * CELL)
+    # the film area, kept as a bit per pixel
+    cut, edge = _film_cut(ir), 15
+    film = np.zeros((h, w), bool)
+    lines = band + 2 * (LEVEL_REACH - AREA_REACH)  # as many lines read at a time as for the transmission
+    for a in range(0, h, lines):
+        r0, r1 = max(0, a - AREA_REACH), min(h, a + lines + AREA_REACH)
+        film[a:a + lines] = _film(np.asarray(ir[r0:r1], np.float32) > cut)[a - r0:a - r0 + lines]
+    _fill_holes(film)
+    area = np.zeros((h, (w + 7) // 8), np.uint8)
+    for a in range(0, h, lines):
+        r0, r1 = max(0, a - edge), min(h, a + lines + edge)
+        area[a:a + lines] = np.packbits(_film_edge(film[r0:r1], edge)[a - r0:a - r0 + lines], axis=1)
+    del film
+
+    def inside(rows):
+        return np.unpackbits(area[rows], axis=1, count=w).astype(bool)
+
+    # the levels of the whole picture
+    step = max(1, h // 2000)
+    clear = _clear(np.asarray(ir[::step]), inside(slice(None, None, step)))
+    coef = None
+    if channels is not None:
+        stride = _fit_stride((h, w))
+        on = inside(slice(None, None, stride))[:, ::stride]
+        rgb = np.stack([np.asarray(c[::stride, ::stride]) for c in channels], axis=-1).reshape(-1, 3)
+        coef = _picture_fit(_ratio(ir[::stride, ::stride], clear[::stride], on), rgb, on)
+        del rgb, on
+    # the transmission, band by band, kept only as 0 clean, 1 maybe, 2 sure
+    level = np.zeros((h, w), np.uint8)
+    for a in range(0, h, band):
+        r0, r1 = max(0, a - LEVEL_REACH), min(h, a + band + LEVEL_REACH)
+        t = _transmission(ir[r0:r1], clear, inside(slice(r0, r1)),
+                          None if channels is None else [c[r0:r1] for c in channels], coef, local, wide)[a - r0:a - r0 + band]
+        level[a:a + band] = (t < maybe).view(np.uint8) + (t < sure).view(np.uint8)
+    del area
+    return _dilate_rows(_hysteresis(level), grow)
 
 
 def aligned(ir, rgb, reach=(12, 3), block=400):
@@ -110,23 +358,37 @@ def aligned(ir, rgb, reach=(12, 3), block=400):
     return out, shifts
 
 
-def dust_mask(t, sure=0.75, maybe=0.92, grow=1):
+def dust_mask(t, sure=0.93, maybe=0.97, grow=1):
     """uint8 mask of defects in the transmission `t`: 255 where `t` < `sure`, 128 where it is below
     `maybe` and connected (8 neighbours) to a sure place, 0 elsewhere; grown by `grow` pixels. A lone
-    place below `maybe` is grain or picture left over, and is not taken."""
-    soft = np.asarray(t) < maybe
-    hard = np.asarray(t) < sure
-    ys, x0, x1, lab = _runs(soft)
-    mask = np.zeros(soft.shape, np.uint8)
-    if len(ys):
-        width = soft.shape[1] + 1
-        sy, sx = np.nonzero(hard)
-        run = np.searchsorted(ys * width + x0, sy * width + sx, side="right") - 1
-        good = np.zeros(lab.max() + 1, bool)
+    place below `maybe` is grain or picture left over, and is not taken. The levels are those of
+    the real 135i frame: grain 0.8 %, so `maybe` is about 4 and `sure` about 9 of its sigmas."""
+    t = np.asarray(t)
+    level = (t < maybe).astype(np.uint8)
+    level[t < sure] = 2
+    return _dilate_rows(_hysteresis(level), grow)
+
+
+def _hysteresis(level, block=256):
+    """`level` (uint8: 0 clean, 1 maybe, 2 sure) made into the mask in place: 255 sure, 128 a maybe that is
+    connected to a sure place, 0 the rest. Works on the runs of the picture, `block` lines at a time."""
+    ys, x0, x1, lab = _runs(level)
+    if not len(ys):
+        return level
+    width = level.shape[1] + 1
+    good = np.zeros(lab.max() + 1, bool)
+    for a in range(0, level.shape[0], block):
+        sy, sx = np.nonzero(level[a:a + block] == 2)
+        run = np.searchsorted(ys * width + x0, (sy + a) * width + sx, side="right") - 1
         good[lab[run]] = True
-        mask = _paint(soft.shape, ys, x0, x1, good[lab]).astype(np.uint8) * 128
-    mask[hard] = 255
-    return _dilate(mask, grow)
+    use = good[lab]
+    first = np.searchsorted(ys, np.arange(0, level.shape[0] + block, block))
+    for i, a in enumerate(range(0, level.shape[0], block)):
+        part = level[a:a + block]
+        r = slice(first[i], first[i + 1])
+        painted = _paint(part.shape, ys[r] - a, x0[r], x1[r], use[r])
+        part[:] = np.where(part == 2, 255, painted.view(np.uint8) * np.uint8(128))
+    return level
 
 
 def places(mask, min_pixels=3):
@@ -145,13 +407,147 @@ def places(mask, min_pixels=3):
             for i in range(len(count)) if count[i] >= min_pixels]
 
 
+# ---- the stored infrared pass ----
+def toggle_split(lines, shift=SHIFT, late=TOGGLE_LATE, first=0, count=None):
+    """The lines of a Toggle pass of a 135i (lines x width x 3, uint16: an infrared line, then the colour line of the
+    same place, and so on) as the two stored pictures: (colour, infrared). `colour` is the colour lines as they came
+    (pairs x width x 3, what pass.raw holds); `infrared` (pairs x width, uint16) is one value per pixel on the lines of
+    the picture, see the module's docstring: infrared[y] = mean over the channels c of the infrared line
+    y + shift[c] + late. `shift` is frames.shift(dpi) of the pass, `late` the pairs the infrared rows lag behind the
+    colour ones. Past the end of the pass the last infrared line is held. An odd line at the end is dropped.
+    `first`, `count`: only these pairs (for a pass too large for memory; write_toggle goes through it so)."""
+    pairs = lines.shape[0] // 2
+    count = pairs - first if count is None else min(count, pairs - first)
+    colour = np.asarray(lines[2 * first + 1:2 * (first + count):2])
+    total = np.zeros((count, lines.shape[1]), np.uint32)
+    for c, s in enumerate(shift):
+        at = np.minimum(np.arange(first, first + count) + s + late, pairs - 1)
+        total += np.asarray(lines[2 * at[0]:2 * at[-1] + 1:2, :, c])[at - at[0]] if count else 0
+    return colour, ((total + len(shift) // 2) // len(shift)).astype("<u2")
+
+
+def write_toggle(lines, folder, shift=SHIFT, late=TOGGLE_LATE, block=1024) -> int:
+    """Writes pass.raw and infrared.raw of a Toggle pass into the scan folder `folder`, `block` pairs at a time
+    (`lines` may be a memory map of what the scanner sent). Returns the number of lines of each. pass.json and
+    scan.json are the caller's."""
+    folder = Path(folder)
+    pairs = lines.shape[0] // 2
+    with open(folder / "pass.raw", "wb") as colour_file, open(folder / FILE, "wb") as infrared_file:
+        for first in range(0, pairs, block):
+            colour, infra = toggle_split(lines, shift, late, first, block)
+            colour_file.write(np.ascontiguousarray(colour, "<u2").tobytes())
+            infrared_file.write(infra.tobytes())
+    return pairs
+
+
+def stored(folder, width: int, lines: int):
+    """infrared.raw of the scan folder as a read-only map (lines x width), or None when the scan has none or it is not
+    of the size of its pass (cut short, or of another pass)."""
+    path = Path(folder) / FILE
+    try:
+        if lines <= 0 or path.stat().st_size != lines * width * 2:
+            return None
+        return np.memmap(path, "<u2", "r").reshape(lines, width)
+    except (OSError, ValueError):
+        return None
+
+
+def window_mask(data, ir, window, shift=SHIFT, margin=64, band=None):
+    """The dust mask (dust_mask) of one frame window of a stored scan: `data` the pass (lines x width x 3), `ir` its
+    infrared.raw (lines x width), `window` = (first line, line after, first pixel, pixel after) as the frames are
+    cut. Only the window and `margin` lines and pixels around it are read (the local levels need film around a place).
+    The infrared is taken as stored, on the lines of the picture: `aligned` is not asked, on the real frame its
+    search wandered by several pixels along a hair. `data` and `ir` may be mapped files: they are read a band of
+    lines at a time (mask_in_bands; `band` as there), so a frame of any size takes little memory. Returns the mask
+    of the window (lines x pixels)."""
+    l0, l1, p0, p1 = (int(v) for v in window)
+    size = (max(0, l1 - l0), max(0, p1 - p0))
+    la, lb = max(0, l0 - margin), min(data.shape[0] - max(shift), ir.shape[0], l1 + margin)
+    pa, pb = max(0, p0 - margin), min(data.shape[1], p1 + margin)
+    if lb - la < 8 or pb - pa < 8 or not size[0] * size[1]:
+        return np.zeros(size, np.uint8)
+    mask = mask_in_bands(ir[la:lb, pa:pb], [data[la + s:lb + s, pa:pb, c] for c, s in enumerate(shift)], band=band)
+    part = mask[l0 - la:l1 - la, p0 - pa:p1 - pa]
+    if part.shape == size:
+        return part  # a view: no second mask
+    out = np.zeros(size, np.uint8)  # a window that runs past the end of the pass
+    out[:part.shape[0], :part.shape[1]] = part
+    return out
+
+
+def shapes(mask, min_pixels=3, pad=3.0):
+    """The defects of `mask` as what a brush would paint over them: [{"points": [[x, y], ...], "r", "pixels"}], x =
+    pixel, y = line (centres of pixels at whole numbers, as `places`). A compact defect is one point and the radius
+    that covers it; a long one (a hair, a scratch) is a line of points along it with half its width as `r`; a hair
+    that folds back on itself is cut in two until the pieces are lines (at most three times). `pad` pixels are added
+    to every radius: on the real frame the visible shadow of a speck lay up to 1.5 pixels beside its infrared one."""
+    ys, x0, x1, lab = _runs(np.asarray(mask) > 0)
+    if not len(ys):
+        return []
+    n = x1 - x0
+    run = np.repeat(np.arange(len(ys)), n)
+    px = np.arange(int(n.sum())) - np.repeat(np.cumsum(n) - n, n) + x0[run]
+    py, pl = ys[run], lab[run]
+    order = np.argsort(pl, kind="stable")
+    px, py = px[order].astype(np.float64), py[order].astype(np.float64)
+    ends = np.cumsum(np.bincount(pl))
+    out = []
+    for a, b in zip(np.concatenate([[0], ends[:-1]]), ends):
+        if b - a >= min_pixels:
+            _brush(px[a:b], py[a:b], pad, 3, out)
+    return out
+
+
+def _brush(x, y, pad, depth, out):
+    cx, cy = x.mean(), y.mean()
+    far = float(np.hypot(x - cx, y - cy).max()) + 0.5
+    if far <= max(3.0, 1.8 * np.sqrt(len(x) / np.pi)):
+        out.append({"points": [[float(cx), float(cy)]], "r": far + pad, "pixels": int(len(x))})
+        return
+    dx, dy = x - cx, y - cy
+    angle = 0.5 * np.arctan2(2 * (dx * dy).mean(), (dx * dx).mean() - (dy * dy).mean())  # the long axis
+    ux, uy = np.cos(angle), np.sin(angle)
+    t, s = dx * ux + dy * uy, dy * ux - dx * uy
+    cell = ((t - t.min()) / 6.0).astype(int)
+    count = np.bincount(cell)
+    have = count > 0
+    mt, ms = np.bincount(cell, t)[have] / count[have], np.bincount(cell, s)[have] / count[have]
+    middle = np.zeros(len(count))
+    middle[have] = ms
+    half = float(np.abs(s - middle[cell]).max()) + 0.5
+    if half > max(3.0, 0.2 * (t.max() - t.min())) and depth and len(x) >= 16:
+        low = t <= np.median(t)
+        if 0 < low.sum() < len(x):
+            _brush(x[low], y[low], pad, depth - 1, out)
+            _brush(x[~low], y[~low], pad, depth - 1, out)
+            return
+    mt = np.concatenate([[t.min()], mt, [t.max()]])
+    ms = np.concatenate([ms[:1], ms, ms[-1:]])
+    out.append({"points": [[float(cx + a * ux - b * uy), float(cy + a * uy + b * ux)] for a, b in zip(mt, ms)],
+                "r": half + pad, "pixels": int(len(x))})
+
+
 def _box(a, n, axis):
-    """Mean over a box of n samples along `axis`, edges held."""
-    a = np.moveaxis(np.asarray(a, np.float32), axis, 0)
-    pad = np.concatenate([np.repeat(a[:1], n // 2, 0), a, np.repeat(a[-1:], n - 1 - n // 2, 0)])
-    cs = np.cumsum(pad, axis=0, dtype=np.float64)
-    cs = np.concatenate([np.zeros_like(cs[:1]), cs])
-    return np.moveaxis(((cs[n:] - cs[:-n]) / n).astype(np.float32), 0, axis)
+    """Mean over a box of n samples along `axis`, edges held. float32 from sums in float64."""
+    a = np.asarray(a, np.float32)
+    size = a.shape[axis]
+
+    def at(first, after):
+        return (slice(None),) * axis + (slice(first, after),)
+
+    shape = list(a.shape)
+    shape[axis] += n
+    cs = np.empty(shape, np.float64)
+    cs[at(0, 1)] = 0
+    cs[at(1, 1 + n // 2)] = a[at(0, 1)]
+    cs[at(1 + n // 2, 1 + n // 2 + size)] = a
+    cs[at(1 + n // 2 + size, None)] = a[at(size - 1, None)]
+    np.cumsum(cs, axis=axis, out=cs)
+    out = np.empty(a.shape, np.float32)
+    upper, lower = cs[at(n, None)], cs[at(None, -n)]
+    for y in range(0, a.shape[0], 64):  # in pieces: no second picture in float64
+        out[y:y + 64] = (upper[y:y + 64] - lower[y:y + 64]) / n
+    return out
 
 
 def _dark(a, n=15):
@@ -173,12 +569,28 @@ def _dilate(a, n):
     return a
 
 
-def _runs(m):
-    """Horizontal runs of True in `m` with component numbers (8 neighbours): rows, first x, x after
-    the last, label. Runs are listed row by row, so there are few of them for a sparse mask."""
-    d = np.diff(np.pad(m, ((0, 0), (1, 1))).astype(np.int8), axis=1)
-    ys, x0 = np.nonzero(d == 1)
-    x1 = np.nonzero(d == -1)[1]
+def _dilate_rows(a, n, block=512):
+    """_dilate of `a` in place, `block` lines at a time: no copy of the whole picture. Returns `a`."""
+    before = a[:0].copy()  # the lines above the block as they were
+    for y in range(0, a.shape[0] if n else 0, block):
+        lines, k = np.concatenate([before, a[y:y + block + n]]), len(before)
+        before = lines[max(0, k + block - n):k + block].copy()
+        a[y:y + block] = _dilate(lines, n)[k:k + block]
+    return a
+
+
+def _runs(m, block=256):
+    """Horizontal runs of True (or of anything but 0) in `m` with component numbers (8 neighbours): rows, first x,
+    x after the last, label. Runs are listed row by row, so there are few of them for a sparse mask. The picture
+    is read `block` lines at a time."""
+    ys, x0, x1 = [], [], []
+    for a in range(0, m.shape[0], block):
+        d = np.diff(np.pad(np.asarray(m[a:a + block]) != 0, ((0, 0), (1, 1))).view(np.int8), axis=1)
+        y, x = np.nonzero(d == 1)
+        ys.append(y + a)
+        x0.append(x)
+        x1.append(np.nonzero(d == -1)[1])
+    ys, x0, x1 = (np.concatenate(v) if v else np.zeros(0, np.intp) for v in (ys, x0, x1))
     parent = np.arange(len(ys))
 
     def find(i):
@@ -205,4 +617,4 @@ def _paint(shape, ys, x0, x1, use):
     diff = np.zeros((shape[0], shape[1] + 1), np.int8)
     diff[ys[use], x0[use]] += 1
     diff[ys[use], x1[use]] -= 1
-    return np.cumsum(diff, axis=1)[:, :-1] > 0
+    return np.cumsum(diff, axis=1, dtype=np.int8)[:, :-1] > 0

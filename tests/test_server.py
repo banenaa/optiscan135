@@ -104,6 +104,34 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.ask("PUT", "/api/prefs", body=json.dumps({"a": 1}).encode())[0], 200)
         self.assertEqual(json.loads(self.ask("GET", "/api/prefs")[1]), {"a": 1})
 
+    def test_infrared_is_a_setting_of_the_135i_only(self):
+        """"Infrared capture" and how it is taken: on and "toggle" by default for an OpticFilm 135i, never offered for
+        a 135; kept with the other choices (editor.json) and read by scanner.infrared_choice."""
+        import scanner
+        scans = Path(self.tmp.name)
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle"})
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135"), {"offered": False, "capture": False, "mode": "toggle"})
+        self.assertFalse(scanner.infrared_choice(scans, "")["offered"])  # no scanner connected
+        self.assertFalse(json.loads(self.ask("GET", "/api/infrared")[1])["offered"])  # no scanner, no scan open
+        self.ask("PUT", "/api/prefs", body=json.dumps({"infrared": False, "infrared_mode": "separate"}).encode())
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": False, "mode": "separate"})
+        self.assertEqual(scanner.infrared_choice(scans), {"offered": True, "capture": False, "mode": "separate"})  # a stored scan with infrared
+        self.ask("PUT", "/api/prefs", body=json.dumps({"infrared": True, "infrared_mode": "sideways"}).encode())
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle"})
+        self.assertEqual(server.infrared_offer("OpticFilm 135", None)["offered"], False)
+        self.assertEqual(server.infrared_offer("OpticFilm 135i", None)["offered"], True)
+
+    def test_a_scan_with_an_infrared_picture_offers_the_setting_without_a_scanner(self):
+        from types import SimpleNamespace
+        folder = Path(self.tmp.name) / "scan"
+        folder.mkdir()
+        (folder / "pass.raw").write_bytes(bytes(4 * 8 * 6))
+        scan = SimpleNamespace(dir=folder, width=8, pass_lines=lambda: 4)
+        self.assertFalse(server.infrared_offer(None, scan)["offered"])
+        (folder / "infrared.raw").write_bytes(bytes(4 * 8 * 2))
+        self.assertTrue(server.infrared_offer(None, scan)["offered"])
+        self.assertTrue(server.infrared_offer("OpticFilm 135", scan)["offered"])  # a 135 connected, a 135i scan open
+
 
 if __name__ == "__main__":
     unittest.main()

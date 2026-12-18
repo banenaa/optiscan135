@@ -5,7 +5,8 @@
 //
 // In the strip: drag a box by its body to move it (along and across the pass), drag its top or bottom edge to resize it
 // along the pass and its left or right edge to resize it across; a small x or the Delete key removes the selected box;
-// dragging on an empty part adds a box (along the pass as dragged, across as the other boxes have it).
+// dragging on an empty part adds a box (along the pass as dragged, across as the other boxes have it). Split cuts the
+// selected box in two at its middle along the pass, Merge with next joins it with the next box along the pass.
 import { clamp } from "./ring.js";
 const $ = (id) => document.getElementById(id);
 const HIT = 9;  // px either side of a box edge that grab it
@@ -50,12 +51,44 @@ function draw() {
     }
     layer.append(el);
   });
-  $("cut-count").textContent = boxes.length ? `${boxes.length} frame${boxes.length === 1 ? "" : "s"} in this pass` : "No frames yet: drag over the film to make one";
+  // what the program found (the server's found_windows: "Strip holder · 6 frames"), while the boxes are its own
+  const found = cut.found && !cut.custom && !edited ? cut.found.label : "";
+  $("cut-count").textContent = !boxes.length ? "No frames yet: drag over the film to make one" : found || `${boxes.length} frame${boxes.length === 1 ? "" : "s"} in this pass`;
+  $("cut-count").title = found && cut.found.notes?.length ? cut.found.notes.join("; ") : "";
   const b = boxes[selected];  // lines along the pass, sensor pixels across
   $("cut-chosen").textContent = b ? `Frame ${number[selected]}: ${b.x1 - b.x0} × ${b.y1 - b.y0} pixels` : "None: click a box in the pass";
   $("cut-remove").disabled = !b;
+  $("cut-split").disabled = !b || b.x1 - b.x0 < 2 * minAlong();
+  $("cut-merge").disabled = !b || next(selected) < 0;
   if (bad.size) $("cut-note").textContent = "Red boxes overlap another or are too small: not cut yet.";
   else if ($("cut-note").textContent.startsWith("Red boxes")) $("cut-note").textContent = "";
+}
+
+// the box that follows box i along the pass (-1: none)
+function next(i) {
+  const after = boxes.map((b, j) => j).filter((j) => boxes[j].x0 > boxes[i].x0).sort((a, b) => boxes[a].x0 - boxes[b].x0);
+  return after.length ? after[0] : -1;
+}
+// Box i in two at its middle along the pass: the first half keeps its frame's settings, the second is a new frame.
+function split(i) {
+  const b = boxes[i], middle = Math.round((b.x0 + b.x1) / 2);
+  if (b.x1 - b.x0 < 2 * minAlong()) return;
+  boxes.splice(i + 1, 0, { ...b, x0: middle, from: null });
+  b.x1 = middle;
+  selected = i;
+  draw();
+  commit();
+}
+// Box i and the next along the pass into one box over both (and what lies between): it keeps box i's settings.
+function merge(i) {
+  const j = next(i);
+  if (j < 0) return;
+  const a = boxes[i], o = boxes[j];
+  Object.assign(a, { x0: Math.min(a.x0, o.x0), x1: Math.max(a.x1, o.x1), y0: Math.min(a.y0, o.y0), y1: Math.max(a.y1, o.y1) });
+  boxes.splice(j, 1);
+  selected = boxes.indexOf(a);
+  draw();
+  commit();
 }
 
 function remove(i) {
@@ -163,7 +196,8 @@ function key(e) {
 let pending = false, sending = false, auto = null;
 const ready = async () => { try { return (await (await fetch("/api/scan")).json()).ready === true; } catch (e) { return false; } };
 const untilReady = async () => { while (!(await ready())) await new Promise((r) => setTimeout(r, 300)); };
-function commit() { pending = true; send(); }
+let edited = false;  // the boxes were changed by hand since the table opened: no longer what the program found
+function commit() { pending = true; edited = true; send(); }
 async function send() {
   if (sending) return;
   sending = true;
@@ -272,6 +306,8 @@ $("cut-trim").onchange = () => {  // the boxes move at once; the frames are cut 
   send();
 };
 $("cut-remove").onclick = () => { if (selected >= 0) remove(selected); };
+$("cut-split").onclick = () => { if (selected >= 0) split(selected); };
+$("cut-merge").onclick = () => { if (selected >= 0) merge(selected); };
 $("cut-reset").onclick = async () => {
   await fetch("/api/cut/reset", { method: "POST", body: "{}" });
   location.reload();

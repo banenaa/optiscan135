@@ -191,7 +191,13 @@ function framesNote() {
   warn.hidden = !again.length;
   warn.textContent = !again.length ? "" : again.length > 1 ? `Frames ${again.join(", ")} are scanned: they will be replaced` : `Frame ${again[0]} is scanned: it will be replaced`;
   warn.title = "Frames of this strip that were scanned before and are chosen again: the new scan replaces only these, the other frames stay";
-  $("sc-frames-note").textContent = bad ? "Exposure: 1 to 8" : n ? `${n} frame${n > 1 ? "s" : ""}, ~${Math.ceil(seconds / 60)} min` : "None chosen";
+  // the holder and the frames the preview found (app/scanner.py, plan "holder"), short: "Strip holder · 4 of 6 frames, ~30 min"
+  const found = plan.holder, name = !found ? "" : found.fallback ? "Holder unknown" : found.label.split(" · ")[0];
+  const unit = found?.fallback ? "window" : "frame", total = plan.frames.length;
+  $("sc-frames-note").textContent = bad ? "Exposure: 1 to 8"
+    : !found ? (n ? `${n} frame${n > 1 ? "s" : ""}, ~${Math.ceil(seconds / 60)} min` : "None chosen")
+    : `${name} · ` + (n ? `${n} of ${total} ${unit}${total > 1 ? "s" : ""}, ~${Math.ceil(seconds / 60)} min` : `none of ${total} chosen`);
+  $("sc-frames-note").title = found ? [found.label, ...(found.notes || [])].join(". ") + ". The holder can be named beside Frames" : "";
   $("sc-frames-go").disabled = stopper() === "sc-frames-go" ? false : bad || !n || !!snap?.busy;
 }
 // What the person chose for the frames of a preview stays through the reloads of the page (a scan reloads it).
@@ -225,6 +231,7 @@ function emptyTable() {
     + `<input type="number" class="exp" disabled placeholder="–"><label class="os"><input type="checkbox" class="colours" disabled data-none="1"></label><span class="time">–</span><button class="one" disabled>&#9654;</button></div>`).join("");
   $("sc-frames").querySelector("h3").textContent = "Frames";
   $("sc-frames-note").textContent = "Preview finds the frames";
+  $("sc-frames-note").title = "";
   $("sc-replace").hidden = true;
   for (const id of ["sc-frames-go", "sc-frames-best", "sc-frames-colours"]) $(id).disabled = true;
 }
@@ -262,6 +269,19 @@ async function loadPlan() {
 }
 emptyTable();
 loadPlan();
+// The holder in the scanner (editor.json "holder", read by scanner.holder_choice on the server). A change finds the frames
+// of the preview anew at once, and the open scan is cut anew with it (POST /api/cut/holder) unless its frames were set by
+// hand in Cut: those stay as they are.
+const holderPick = $("sc-holder");
+holderPick.value = ["strip", "panorama", "slides"].includes(pref("holder")) ? pref("holder") : "auto";
+holderPick.onchange = async () => {
+  await setPref("holder", holderPick.value);
+  if (!snap?.busy) loadPlan();
+  try {
+    const r = await (await fetch("/api/cut/holder", { method: "POST", body: "{}" })).json();
+    if (r.recut) window.dispatchEvent(new Event("optiscan:opened"));  // main.js loads the scan cut anew into the page
+  } catch (e) { /* no scan open: nothing to cut */ }
+};
 $("sc-frames-best").onclick = () => { frameRows().forEach((r, i) => { r.querySelector(".exp").value = plan.frames[i].advised; r.querySelector(".on").checked = true; }); framesNote(); keepPicks(); };
 $("sc-frames-colours").onclick = () => {
   const boxes = frameRows().map((r) => r.querySelector(".colours")).filter((b) => !b.disabled), all = boxes.every((b) => b.checked);
@@ -341,7 +361,8 @@ function apply(s) {
   if (before && s.loads !== before.loads) loadPlan();  // a holder loaded again: the frames of the open preview may be of other film
   const busy = s.busy;
   const status = $("sc-status");
-  const shown = JSON.stringify([s.connected, s.holder]);
+  const model = s.model || "";  // the server tells it whenever a scanner answered, a refused 135i too (Station.snapshot)
+  const shown = JSON.stringify([s.connected, s.holder, model]);
   const redraw = shown !== status.dataset.shown;  // every half second the same answer: leave the page alone
   status.dataset.shown = shown;
   if (redraw) status.replaceChildren();
@@ -353,6 +374,13 @@ function apply(s) {
     row.textContent = label;
     row.title = `${label}: ${text}`;
     if (redraw) status.append(row);
+  }
+  if (redraw && model) {  // which scanner answers: the name the scanner gave on the USB (the 135i is only read)
+    const m = document.createElement("div");
+    m.className = "model";
+    m.textContent = model.replace(/^OpticFilm /, "").replace(/ \(.*$/, "");  // short: "135", "135i"; the whole name in the title
+    m.title = `The scanner connected: ${model}`;
+    status.append(m);
   }
   // the one line of what went on (or wrong) shares a place of fixed height with the activity of a job (#sc-slot), so
   // nothing below moves when either comes or goes

@@ -218,5 +218,14 @@ class FromTheVendorFiles(unittest.TestCase):
         self.assertEqual({r: got.regs[r] for r in speed1}, speed1)
 
 
+class Infrared(unittest.TestCase):
+    def test_only_the_135i_has_infrared(self):
+        self.assertFalse(models.OF135.infrared)
+        self.assertTrue(models.OF135I.infrared)
+        self.assertTrue(models.has_infrared("OpticFilm 135i"))
+        self.assertFalse(models.has_infrared("OpticFilm 135"))
+        self.assertFalse(models.has_infrared(None))
+
+
 if __name__ == "__main__":
     unittest.main()

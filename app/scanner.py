@@ -26,12 +26,44 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from optiscan import frames, framescan, load as load_seq, meter, scan as scan_seq, session  # noqa: E402
+from optiscan import framefind, frames, framescan, load as load_seq, meter, models, scan as scan_seq, session  # noqa: E402
 from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning  # noqa: E402
 from optiscan.usbio import ScannerNotFound  # noqa: E402
 from optiscan.picture import defects, fill, wide  # noqa: E402  (numpy, like the rest of the station)
 
 SCANS = ROOT / "local" / "scans"
+PREFS_FILE = "editor.json"  # in the scans folder: the person's choices in the page (server.Handler.prefs)
+INFRARED_MODES = ("toggle", "separate")  # how a 135i takes infrared: lines in turn in one pass (the vendor's Toggle), or a pass of its own on the way back
+
+
+def infrared_choice(scans: Path, model: str | None = None) -> dict:
+    """The person's choice for infrared, from the settings (editor.json of the scans folder `scans`):
+    {"offered": whether `model` (its name as `status` gives it) has infrared at all,
+     "capture": whether an infrared picture is taken and used ("infrared"; on when not said),
+     "mode": "toggle" or "separate" ("infrared_mode"; "toggle" when not said, the only one recorded on a 135i)}.
+    For a model without infrared (the OpticFilm 135) capture is always off. With `model` None only the choice is
+    told: for a stored scan that has an infrared picture already (app/dust.py).
+    This is what a scan of a 135i has to ask before it plans its passes; no pass reads it yet (there is none)."""
+    try:
+        kept = json.loads((Path(scans) / PREFS_FILE).read_text())
+    except (OSError, ValueError):
+        kept = {}
+    kept = kept if isinstance(kept, dict) else {}
+    offered = model is None or models.has_infrared(model)
+    mode = kept.get("infrared_mode")
+    return {"offered": offered, "capture": offered and kept.get("infrared") is not False, "mode": mode if mode in INFRARED_MODES else INFRARED_MODES[0]}
+def holder_choice(scans: Path) -> str:
+    """The holder the person named in the settings (editor.json "holder" of the scans folder `scans`), one of
+    framefind.CHOICES: "auto" (found in the preview: optiscan/framefind.py) unless it says "strip", "panorama" or
+    "slides". The frames of the plan and of the cut are found with it."""
+    try:
+        kept = json.loads((Path(scans) / PREFS_FILE).read_text())
+    except (OSError, ValueError):
+        kept = {}
+    choice = kept.get("holder") if isinstance(kept, dict) else None
+    return choice if choice in framefind.CHOICES else "auto"
+
+
 CALIBRATION_FILE = "scanner-calibration.json"  # in SCANS: what the last calibration found; a new one replaces it
 CALIBRATION_DIR = "calibration"  # in SCANS: the passes of the calibration (no pass.raw directly in it, so no scan list shows them)
 STRIP_PIXELS = 43          # every 43rd pixel of the sensor, as app/server.py's strip
@@ -78,13 +110,15 @@ FILM_COLUMNS = np.array([j for j in range(STRIP_WIDTH)
                          if frames.ACROSS[0] + 120 <= j * STRIP_PIXELS <= frames.ACROSS[1] - 120])
 
 
-def film_rows(dpi: int, first_row: int, count: int, k: int) -> np.ndarray:
+def film_rows(dpi: int, first_row: int, count: int, k: int, found=None) -> np.ndarray:
     """Which of `count` rows of the strip, from row number `first_row` (a row is every k-th line), lie inside a
-    window of the holder as it sits in the recordings (frames._windows; the real edges are found later), a
-    meter.INSET share of each end left out. The colour shift is ignored: a rough number."""
+    frame: of `found` (first line, line after the last, in lines of a pass at 3600 dpi: the frames the preview found,
+    Station.plan) when given, else a window of the holder as it sits in the recordings (frames._windows; the real
+    edges are found later), a meter.INSET share of each end left out. The colour shift is ignored: a rough number."""
     line = (first_row + np.arange(count)) * k
     inside = np.zeros(count, dtype=bool)
-    for a, b in frames._windows(dpi):
+    spans = [(a * dpi // frames.DPI, b * dpi // frames.DPI) for a, b in found] if found else frames._windows(dpi)
+    for a, b in spans:
         inset = int((b - a) * 0.04)
         inside |= (line >= a + inset) & (line < b - inset)
     return inside
@@ -454,7 +488,11 @@ class Station:
             if holder is False:
                 return {"error": "Frames are measured on a preview: press Preview first."}
             if kept and (self.scans / kept[1]["name"] / "pass.raw").exists():
-                return {**kept[1], "kept": True}
+                if kept[0][2] == holder_choice(self.scans):
+                    return {**kept[1], "kept": True}
+                found = self.plan(self.scans / kept[1]["name"])  # the holder was named anew in the settings
+                if "frames" in found:
+                    return {**found, "kept": True}
             if raw.exists() and not loaded_here:
                 try:
                     older = [d for d in sorted(self.scans.glob("*"), reverse=True)
@@ -468,13 +506,19 @@ class Station:
                     if "frames" in found:
                         return {**found, "kept": True}
             return {"error": "Frames are measured on a preview: press Preview first."}
-        key = (str(folder), raw.stat().st_mtime_ns)
+        holder = holder_choice(self.scans)
+        key = (str(folder), raw.stat().st_mtime_ns, holder)
         with self._lock:
             if self._plan and self._plan[0] == key:
                 return self._plan[1]
         data = np.fromfile(raw, dtype="<u2")
-        result = meter.measure(frames.words(memoryview(data).cast("B")), white_line=folder / meter.WHITE_LINE)
-        out = {"name": folder.name, "frames": [
+        result = meter.measure(frames.words(memoryview(data).cast("B")), white_line=folder / meter.WHITE_LINE, holder=holder)
+        found = result.get("found") or {}
+        # what the preview found (optiscan/framefind.py): the holder and the frames, for the page to say; a frame longer
+        # than a window of the strip holder is planned as one pass over its lines (never run on a scanner, 2026-12-18)
+        out = {"name": folder.name, "holder": {
+            "label": framefind.describe(found, len(result["frames"])), "holder": found.get("holder"), "chosen": holder,
+            "fallback": bool(found.get("fallback")), "holes": found.get("holes"), "notes": found.get("notes", [])}, "frames": [
             {"number": n, "first_line": f["pass"]["first_line"], "lines": f["pass"]["lines"],
              "window": [f["lines"][0] * PLAN_SCALE, f["lines"][1] * PLAN_SCALE, *f["pixels"]],
              # where the frame lies in a pass at 3600 dpi, which comes fewer lines late than the preview (meter.to_3600): its cut there
@@ -487,6 +531,11 @@ class Station:
         with self._lock:
             self._plan = (key, out)
         return out
+
+    def _found_spans(self) -> list | None:
+        """The frames of the preview measured last, (first line, line after the last) of a pass at 3600 dpi, for
+        film_rows; None before a preview. Called with the lock held."""
+        return [tuple(f["cut"][:2]) for f in self._plan[1]["frames"]] if self._plan else None
 
     def scan_frames(self, options: dict) -> bool:
         """The scan frame by frame: `options` has "name" (the preview among the scans), "frames" (one entry per
@@ -801,6 +850,8 @@ class Station:
             reason = str(e).rstrip(".")
             if e.kind == "no_signal":
                 self._fail("refused", "No holder pushed in. Press Connect again.")
+            elif e.kind == "model":
+                self._fail("refused", "Reading only: scanning with this model is not supported yet.")
             else:
                 self._fail("refused", f"{reason}.")
         elif isinstance(e, Busy):
@@ -1646,7 +1697,7 @@ class Station:
                 if p["pass_of_frame"]:
                     continue
                 a, b = -(-p["at_line"] // k), -(-(p["at_line"] + p["lines"]) // k)
-                keep = film_rows(self._pass["dpi"] if self._pass else 3600, a, len(rows[a:b]), k)
+                keep = film_rows(self._pass["dpi"] if self._pass else 3600, a, len(rows[a:b]), k, self._found_spans())
                 if keep.any():
                     self._hist.add(np.stack(rows[a:b])[keep][:, FILM_COLUMNS], p["exposure"], self._hist_basis)
 
@@ -1695,7 +1746,7 @@ class Station:
             with self._lock:
                 first_row = len(self._rows)
                 self._rows.extend(rows)
-                keep = film_rows(self._pass["dpi"] if self._pass else 3600, first_row, len(rows), k)
+                keep = film_rows(self._pass["dpi"] if self._pass else 3600, first_row, len(rows), k, self._found_spans())
                 if count and keep.any():
                     self._hist.add(np.stack(rows)[keep][:, FILM_COLUMNS], self._hist_exposure, self._hist_basis)
 

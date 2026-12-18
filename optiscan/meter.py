@@ -268,14 +268,21 @@ def to_3600(line: float, dpi: int) -> int:
     return round((line - frames.late(dpi)) * frames.DPI / dpi)
 
 
-def measure(samples, dpi: int | None = None, white_line=None) -> dict:
-    """Every whole window of the pass: its levels, the exposure a pass over
+def measure(samples, dpi: int | None = None, white_line=None, holder: str = "auto", windows=None) -> dict:
+    """Every frame of the pass: its levels, the exposure a pass over
     the whole holder can have, and for a pass frame by frame the exposure and
     the lines of each frame. `white_line`: path of the pass's calibration
     white line; the open light for the exposures per colour is taken from it
-    over the frames' pixels when it is there (open_light), else OPEN_UNIT."""
+    over the frames' pixels when it is there (open_light), else OPEN_UNIT.
+    The frames are those framefind.frame_windows finds (the six windows of
+    frames.find_windows with the strip holder; `holder` as the person chose
+    it, framefind.CHOICES), or `windows` when given; "found" says what was
+    found (framefind.frame_windows' second value, None with `windows`)."""
     dpi = dpi or frames.dpi_of(samples)
-    windows = frames.find_windows(samples, dpi)
+    about = None
+    if windows is None:
+        from . import framefind  # numpy: only where frames are looked for
+        windows, about = framefind.frame_windows(samples, dpi, frames.WIDTH, holder)
     measured = [_lines(samples, *w, dpi) for w in windows]
     whole = [[_levels([v for line in lines for v in line]) for lines in m] for m in measured]
     base = [max(w[c][2] for w in whole) for c in range(3)] if whole else None
@@ -310,7 +317,7 @@ def measure(samples, dpi: int | None = None, white_line=None) -> dict:
         f["pass"]["sweep"] = sweep_exposures(f["channel_exposures"])
         found.append(f)
     return {
-        "dpi": dpi, "base": base, "frames": found,
+        "dpi": dpi, "base": base, "frames": found, "found": about,
         "open_light": list(open_unit), "open_light_measured": bool(measured_light),
         "balance": channel_balance(base) if base else None,
         "exposure": min((f["exposure"] for f in found), default=None),
@@ -321,6 +328,9 @@ def report(result: dict, say=print) -> None:
     if not result["frames"]:
         say("no whole window of the holder in this data")
         return
+    if result.get("found"):
+        from . import framefind
+        say("frames: " + framefind.describe(result["found"], len(result["frames"])))
     say("frame  thinnest place (r, g, b)   middle                densest               thinnest of the picture   clear   exposure")
     for number, f in enumerate(result["frames"], 1):
         say("%5d  %-25s  %-20s  %-20s  %-24s  %3.0f %%  %d" % (

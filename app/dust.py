@@ -11,7 +11,9 @@ frame-N.json with the key of what the frame was developed from
 Everything marked goes to <scan>/dust-marks/marks.json after every change:
 
     {"frames": {"1": {"size": [w, h], "mirror": true, "rotation": 0, "window": [x0, x1, y0, y1],
-                      "marks": [{"kind": "dust", "r": 6, "points": [[x, y], ...]}],  # a taken proposal also "auto": true, "score": s
+                      "marks": [{"kind": "dust", "r": 6, "points": [[x, y], ...]}],  # a taken proposal also "auto": true, "score": s;
+                                                                                    # one found from infrared "ir": true
+                      "infrared": {"places": 722, "window": [x0, x1, y0, y1]},  # the infrared marks were put in for this cut (below)
                       "checked": [[x0, y0, x1, y1], ...],
                       "review": [{"box": [x0, y0, x1, y1], "verdict": "good"}],
                       "repaired": {"marks": 67, "pixels": 12402, "frame": "<key>"}}},
@@ -47,6 +49,29 @@ The page shows them as rings; the ones taken become marks of the same kind as
 the hand marks, with "auto": true and the "score". Samples for teaching leave
 those out: they say nothing about what a person judged.
 
+A scan of an OpticFilm 135i has an infrared picture beside its pass (infrared.raw: optiscan/picture/infrared.py).
+The first time the page asks for the marks of a frame of such a scan, what the infrared shows as dust is put in
+as marks (`Marks.infrared_once`): a speck as a Dust dot, a hair or a scratch as a Scratch stroke along it, each
+with "ir": true. They are marks like the hand ones from then on: shown, rubbed out, repaired, kept. "Redo from
+infrared" of the page (POST infrared/N, then GET infrared/N) finds them anew and the page puts them in the place
+of the infrared marks that are left; the hand marks stay. Like taken proposals they give no samples. Off in
+the settings ("Infrared capture", scanner.infrared_choice), nothing is put in by itself. A scan without
+infrared.raw (every scan of an OpticFilm 135) never comes near any of this.
+
+The rule for when they are put in: once for every cut of the frame. "infrared" in the frame's record names the
+window they were found for. While the frame keeps that window nothing is looked for again, so a mark the person
+rubbed out stays out and what they added is never written over. When the frame is cut anew (another window) they
+are found for the new cut at its next opening, once: a record with nothing left in it just takes them; a record
+with marks goes to "aside" whole, as the marks of any frame that was cut anew do (the hand marks are places of
+the old cut and are not carried over; cut back to the old window, the old record returns as it was, rubbed-out
+marks and all), and the new record starts with the infrared marks of the new cut. Hand marks made on the cut of
+now while infrared was switched off stay when it is switched on and the infrared marks come in beside them.
+
+Black and white film (scan.film "bw"): nothing is put in by itself. Silver holds infrared back as dust does, so
+the picture itself would be marked. Chromogenic black and white film (developed in C-41, dyes only) is clear in
+infrared like colour film, but the editor cannot tell the two apart yet: for such a film "Redo from infrared"
+puts the marks in on request.
+
 A file found-N.png in that folder (any mask of the frame's size, from a
 finder) is shown over the frame in yellow.
 """
@@ -66,8 +91,8 @@ from PIL import Image, ImageDraw
 import dustfind
 import samples
 import scanner
-from optiscan import tiff
-from optiscan.picture import develop, negative
+from optiscan import frames, tiff
+from optiscan.picture import develop, infrared, negative
 
 KINDS = {"dust": 255, "scratch": 128}
 # The models: local/models in the repository; in the Mac application packaging/macos/build.sh puts them in its
@@ -220,6 +245,26 @@ def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progre
     return mask
 
 
+def machine(m: dict) -> bool:
+    """A mark no person put: a proposal of the finder that was taken, or a place found from infrared."""
+    return bool(m.get("auto") or m.get("ir"))
+
+
+def infrared_marks(shapes: list, window, dpi: int, width: int, mirror: bool, rotation: int) -> list:
+    """Defects found in the infrared of a frame window (infrared.shapes: points as [pixel, line] from the window's
+    first pixel and line) as marks of the frame as it is exported: mirrored, turned, in its pixels. One point: a
+    Dust dot. A line of points: a Scratch stroke (the brush of the page along a hair). A checked Area is not made:
+    it says that a person looked at everything inside, which nobody did."""
+    across, along = frames.picture_steps(dpi, width)
+    shape = develop.frame_size(window, dpi, width)
+    out = []
+    for s in shapes:
+        points = [develop.oriented(shape, mirror, rotation, (x + 0.5) / across, (y + 0.5) / along) for x, y in s["points"]]
+        out.append({"kind": "dust" if len(points) == 1 else "scratch", "r": round(max(1.5, s["r"] / max(across, along)), 1),
+                    "points": [[round(float(x), 1), round(float(y), 1)] for x, y in points], "ir": True})
+    return out
+
+
 def marked_in(entry: dict) -> bool:
     """Whether a record holds anything a person did."""
     return bool(entry.get("marks") or entry.get("checked") or entry.get("review"))
@@ -236,6 +281,7 @@ class Marks:
         self.lock, self.making, self.mending = threading.Lock(), threading.RLock(), threading.Lock()
         self.job = {"what": "repair", "frame": 0, "running": False, "done": 0, "total": 0, "error": None}
         self.fill = None  # the fill of the repair; None: the LaMa model (lama())
+        self.redone: dict = {}  # frame -> (its geometry, the marks) of the last "Redo from infrared", for the page to fetch
         self.count = len(scan.windows)
         try:
             self.data = json.loads(self.file.read_text())
@@ -385,6 +431,8 @@ class Marks:
             if entry is None or {k: entry.get(k) for k in GEOMETRY} == now:
                 return
             if "size" not in entry or not marked_in(entry):
+                if isinstance(entry.get("infrared"), dict) and "window" in entry:
+                    entry["infrared"].setdefault("window", entry["window"])  # of the cut it was found for, not of the new one
                 entry.update(now)
                 return self.save()
             mirror, rotation = entry.get("mirror", now["mirror"]), entry.get("rotation", now["rotation"])
@@ -435,10 +483,90 @@ class Marks:
         try:
             self.fit(n, s)
         except Misfit as e:  # the marks are of another cut: the page starts over, the record stays until something new is kept
-            return {"marks": [], "checked": [], "review": [], "repaired": None, "misfit": str(e)}
+            note = {"misfit": str(e)}
+        else:
+            note = {}
+        try:
+            put = self.infrared_once(n, s)  # of a new cut too: then the record of the old one goes aside here
+            if put is not None:
+                note["infrared"] = put
+        except Exception as e:  # the frame opens without them; the page says why
+            import traceback
+            traceback.print_exc()
+            note["infrared_error"] = f"{type(e).__name__}: {e}"
+        if "misfit" in note and "infrared" not in note:
+            return {"marks": [], "checked": [], "review": [], "repaired": None, **note}
+        if self.infrared_waits(n):
+            note["infrared_bw"] = True
         e = self.entry(n)
         return {"marks": e.get("marks", []), "checked": e.get("checked", []), "review": e.get("review", []),
-                "repaired": e.get("repaired") if self.is_repaired(n, s) else None}
+                "repaired": e.get("repaired") if self.is_repaired(n, s) else None, **note}
+
+    # ---- dust from the infrared picture of a 135i scan ----
+    def infrared_map(self):
+        """infrared.raw of the scan (lines x width), or None: no such file (every scan of an OpticFilm 135), or not
+        of the size of the pass."""
+        try:
+            lines = (self.dir / "pass.raw").stat().st_size // (self.scan.width * 6)
+        except OSError:
+            return None
+        return infrared.stored(self.dir, self.scan.width, lines)
+
+    def has_infrared(self) -> bool:
+        return self.infrared_map() is not None
+
+    def infrared_on(self) -> bool:
+        """Whether "Infrared capture" is on in the settings of the scans folder this scan lies in."""
+        return scanner.infrared_choice(self.dir.parent)["capture"]
+
+    def infrared_found(self, n: int, s: dict | None = None) -> list:
+        """What the infrared shows as dust in frame n, as marks of the frame as it is developed now. Reads the
+        window of the frame only. ValueError when the scan has no infrared picture."""
+        ir = self.infrared_map()
+        if ir is None:
+            raise ValueError("this scan has no infrared picture")
+        now = self.geometry(n, s)
+        window, dpi = self.scan.windows[n - 1], self.scan.dpi
+        mask = self.scan.with_pass(lambda _, data: infrared.window_mask(data, ir, window, frames.shift(dpi)))
+        del ir
+        return infrared_marks(infrared.shapes(mask), window, dpi, self.scan.width, now["mirror"], now["rotation"])
+
+    def infrared_done(self, n: int, s: dict | None = None) -> bool:
+        """Whether the infrared marks were put in for frame n as it is cut now ("infrared" of its record names the
+        window; a record from before the window was named there: its own window)."""
+        entry = self.entry(n)
+        done = entry.get("infrared")
+        return isinstance(done, dict) and done.get("window", entry.get("window")) == self.geometry(n, s)["window"]
+
+    def infrared_waits(self, n: int) -> bool:
+        """Whether the infrared marks of frame n are held back only because the film is black and white."""
+        return bool(getattr(self.scan, "bw", False)) and not self.infrared_done(n) and self.has_infrared() and self.infrared_on()
+
+    def infrared_once(self, n: int, s: dict | None = None) -> int | None:
+        """Puts the infrared marks into the record of frame n if that was never done for the frame as it is cut
+        now, and returns how many; None when there is nothing to do: done for this cut before (whatever the person
+        has made of the marks since), no infrared picture, switched off in the settings, or black and white film
+        (silver is as dark in infrared as dust; see the module's docstring). A record of another cut that has marks
+        goes to "aside" (`fresh`)."""
+        with self.making:
+            if self.infrared_done(n, s) or getattr(self.scan, "bw", False) or not self.has_infrared() or not self.infrared_on():
+                return None
+            found = self.infrared_found(n, s)
+            self.fresh(n, s)
+            now = self.geometry(n, s)
+            with self.lock:
+                entry = self.data["frames"].setdefault(str(n), {})
+                if "size" not in entry:
+                    entry.update(now)
+                entry["marks"] = [m for m in entry.get("marks", []) if not m.get("ir")] + found
+                entry["infrared"] = {"places": len(found), "window": now["window"]}
+                self.save()
+            return len(found)
+
+    def infrared_redo(self, n: int) -> None:
+        """The job of "Redo from infrared": the marks found now, kept for the page to fetch (`redone`). The record
+        is not touched: the page puts them in the place of its infrared marks and keeps the lot, so Undo works."""
+        self.redone = {n: (self.geometry(n), self.infrared_found(n))}
 
     def put(self, n: int, body: dict) -> None:
         def box(b):
@@ -452,6 +580,8 @@ class Marks:
                 out["auto"] = True
                 if "score" in m:
                     out["score"] = round(float(m["score"]), 2)
+            if m.get("ir"):
+                out["ir"] = True
             return out
 
         marks = [one(m) for m in body["marks"] if m.get("kind") in KINDS and m.get("points")]
@@ -472,7 +602,7 @@ class Marks:
 
     def mask(self, n: int, auto: bool | None = None) -> Image.Image | None:
         """The marks as a picture (255 dust, 128 scratch) of the frame as it is developed now; `auto`: only the
-        proposals taken (True) or only the hand marks (False). None when there is no record, or its marks are of
+        proposals taken and the infrared marks (True) or only the hand marks (False). None when there is no record, or its marks are of
         another cut."""
         try:
             self.fit(n)
@@ -483,7 +613,7 @@ class Marks:
             return None
         w, h = entry["size"]
         picture = np.zeros((h, w), dtype=np.uint8)
-        take = [m for m in entry.get("marks", []) if auto is None or bool(m.get("auto")) == auto]
+        take = [m for m in entry.get("marks", []) if auto is None or machine(m) == auto]
         for m in sorted(take, key=lambda m: KINDS[m["kind"]]):  # dust over scratches
             picture[brushed(m, 0, 0, w, h)] = KINDS[m["kind"]]
         return Image.fromarray(picture)
@@ -518,7 +648,7 @@ class Marks:
         entry = self.entry(n)
         marks, checked = entry.get("marks", []), entry.get("checked", [])
         path = self.samples_dir / samples.name_of(self.samples_dir, self.dir.name, n)
-        if not any(not m.get("auto") for m in marks) and not checked:
+        if not any(not machine(m) for m in marks) and not checked:
             path.unlink(missing_ok=True)
             return 0
         picture = self.negative(n)
@@ -527,7 +657,7 @@ class Marks:
         kinds = np.where(kinds == KINDS["dust"], samples.DUST, np.where(kinds == KINDS["scratch"], samples.SCRATCH, 0)).astype(np.uint8)
         if kinds.shape != picture.shape[:2]:
             raise ValueError(f"the marks are of a frame of {kinds.shape}, the negative is {picture.shape[:2]}")
-        found = samples.collect(picture, kinds, [m for m in marks if not m.get("auto")], checked, seed=n, auto=autos)
+        found = samples.collect(picture, kinds, [m for m in marks if not machine(m)], checked, seed=n, auto=autos)
         samples.write(path, found, samples.meta("OpticFilm 135", self.scan.dpi, self.scan.width, self.scan.bw))
         return int(len(found["labels"]))
 
@@ -553,7 +683,7 @@ class Marks:
 
     def _run(self, what: str, n: int) -> None:
         try:
-            self.repair(n) if what == "repair" else self.find(n)
+            {"repair": self.repair, "infrared": self.infrared_redo}.get(what, self.find)(n)
         except Exception as e:  # shown by the page
             import traceback
             traceback.print_exc()
@@ -705,7 +835,8 @@ def route(h, method: str, parts: list, scan) -> None:
         return h.json({"name": m.dir.name, "frames": m.count, "labels": list(scan.labels) or list(range(1, m.count + 1)),
                        "marked": {n: len(f.get("marks", [])) for n, f in frames.items()},
                        "checked": {n: len(f.get("checked", [])) for n, f in frames.items()},
-                       "repaired": [n for n in range(1, m.count + 1) if m.is_repaired(n)]})
+                       "repaired": [n for n in range(1, m.count + 1) if m.is_repaired(n)],
+                       "infrared": m.has_infrared()})
     if method == "GET" and parts == ["repair"]:
         return h.json(m.job)
     if method == "GET" and parts == ["samples"]:
@@ -733,6 +864,17 @@ def route(h, method: str, parts: list, scan) -> None:
     if method == "GET" and what == "found":
         body = m.found(n)
         return h.send(body, "image/png") if body else h.json({"error": "nothing found yet"}, 404)
+    if what == "infrared" and method in ("GET", "POST"):
+        if not m.has_infrared():
+            return h.json({"error": "this scan has no infrared picture"}, 404)
+        if method == "POST":
+            if not m.start("infrared", n):
+                return h.json({"error": "a repair or a search is running"}, 409)
+            return h.json({"started": n})
+        of, found = m.redone.get(n, (None, None))
+        if of != m.geometry(n):
+            return h.json({"error": "nothing found yet"}, 404)
+        return h.json({"marks": found})
     if method == "GET" and what == "mask":
         picture = m.mask(n)
         if picture is None:

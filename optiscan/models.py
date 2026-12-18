@@ -38,10 +38,11 @@ class Model(NamedTuple):
     product_id: int
     writable: bool   # sequences of this package were run on it
     config: str      # the vendor's settings file for it
+    infrared: bool = False  # has the infrared light (dust from an infrared pass)
 
 
 OF135 = Model("OpticFilm 135", 0x1422, True, "ScanInfoVID_07B3_PID_1422.plist")
-OF135I = Model("OpticFilm 135i", 0x1436, False, "ScanInfoVID_07B3_PID_1436.plist")
+OF135I = Model("OpticFilm 135i", 0x1436, False, "ScanInfoVID_07B3_PID_1436.plist", infrared=True)
 MODELS = {m.product_id: m for m in (OF135, OF135I)}
 
 NOT_WRITABLE = (
@@ -52,6 +53,11 @@ NOT_WRITABLE = (
 
 def by_product(product_id: int) -> Model:
     return MODELS[product_id]
+
+
+def has_infrared(name: str | None) -> bool:
+    """Whether the model of this name (as `status` gives it) has the infrared light."""
+    return any(m.infrared for m in MODELS.values() if m.name == name)
 
 
 class Settings(NamedTuple):

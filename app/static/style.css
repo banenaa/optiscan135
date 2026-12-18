@@ -314,7 +314,8 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #controls .row button.big { flex: 1 1 auto; height: 34px; font-size: 14px; font-weight: 600; }
 button.primary:not(:disabled), #ex-go:not(:disabled) { background: var(--accent2); border-color: var(--accent-line); color: #fff; }
 button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: var(--accent); }
-#sc-status { display: flex; gap: 12px; }
+#sc-status { display: flex; gap: 12px; min-width: 0; }
+#sc-status .model { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; align-self: center; }
 /* the options of the pass, three to a line, a label over each */
 #sc-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0 2px; }
 #sc-options > * { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -335,6 +336,7 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 .step-head h3.step { margin: 0 !important; white-space: nowrap; }
 .step-head .seg.small { flex: none; }
 .step-head .seg.small button { height: 20px; padding: 0 7px; font-size: 11px; white-space: nowrap; }
+#sc-holder { height: 20px; padding: 0 4px; font-size: 11px; margin-right: auto; min-width: 0; }  /* the holder beside Frames: as small as the buttons */
 /* a MacBook's window with the Dock: the panel of the Scan tab tighter, so that it is whole without scrolling */
 @media (max-height: 840px) {
   #scanner h3.step, #sc-frames h3.step, .step-head { margin-top: 6px; }
@@ -386,6 +388,7 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #ex-progress .time { color: var(--dim); font-variant-numeric: tabular-nums; }
 #ex-progress .dust:empty { display: none; }
 
+#sc-frames-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }  /* the holder and the frames chosen: one line; the whole is the title */
 #sc-replace { color: #e0b070; margin: 2px 0 0; }
 #sc-replace[hidden] { display: none; }
 .frame-row.scanned .pick::after { content: "\2022"; color: #e0b070; margin-left: 1px; }
@@ -420,3 +423,6 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #compass .mid { fill: var(--panel2); stroke: var(--line); }
 #compass .at { fill: #fff; stroke: #000; stroke-width: 1.5; }
 #cell-tags.off, #compass.off { display: none; }
+
+/* ---- Infrared (settings, General): the two rows are there only for an OpticFilm 135i (settings.js drawInfrared) ---- */
+#set-infrared-row[hidden], #set-infrared-mode-row[hidden] { display: none; }

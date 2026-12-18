@@ -399,6 +399,59 @@ class EditAndExportControlsTests(unittest.TestCase):
         for word in ("Find dust", "Take all", "found/", "find/", "samples", "Sensitivity", "Rings", "finder"):
             self.assertNotIn(word, page)
 
+    def test_infrared_is_offered_only_where_there_is_infrared(self):
+        """The 135i only (2026-12-18): the two settings start hidden and settings.js shows them when the server says
+        infrared is offered; the Dust window's Infrared section starts hidden and is shown for a scan with an infrared
+        picture. With an OpticFilm 135 none of it is ever seen."""
+        js, page = SCRIPTS["settings.js"], read("dust.html")
+        for name in ("set-infrared-row", "set-infrared-mode-row"):
+            self.assertIn("hidden", need(self, name).attrs)
+            self.assertIn(f"#{name}[hidden]", read("style.css"))
+        self.assertEqual(need(self, "set-infrared").attrs.get("type"), "checkbox")
+        self.assertEqual(re.findall(r'<option value="(\w+)">', re.search(r'id="set-infrared-mode">(.*?)</select>', read("index.html")).group(1)), ["toggle", "separate"])
+        for word in ("/api/infrared", 'setPref("infrared"', 'setPref("infrared_mode"', 'pref("infrared", true) !== false', 'pref("infrared_mode", "toggle")'):
+            self.assertIn(word, js)
+        self.assertIn('<section id="ir" hidden>', page)
+        for word in ('id="redo-ir"', "$('ir').hidden = !info.infrared", "infrared/"):
+            self.assertIn(word, page)
+
+    def test_the_scanner_is_named_whenever_one_answered(self):
+        """The name under the status rows is the snapshot's "model" and nothing else: the server tells it from the
+        first answer of a scanner until it is gone (tests/test_scanner.py), a 135i that is only read included. It
+        does not hang on the wording of a message."""
+        js = SCRIPTS["scanner.js"]
+        self.assertIn('const model = s.model || "";', js)
+        self.assertIn("const shown = JSON.stringify([s.connected, s.holder, model]);", js)
+        self.assertIn('if (redraw && model) {', js)
+        self.assertIn('m.textContent = model.replace(/^OpticFilm /, "")', js)  # short ("135i"); the whole name in the title
+        self.assertNotIn("Reading only", js)
+        self.assertIn("#sc-status .model", read("style.css"))
+
+    def test_an_opening_of_a_dust_frame_that_was_overtaken_changes_nothing(self):
+        """The marks of one frame must not arrive under another (code review of 2026-12-18): the first opening of a
+        frame with an infrared picture takes seconds on the server, and the next stroke would save them there. Every
+        await of open() is followed by a check that no later opening began; the page says what it waits for."""
+        page = read("dust.html")
+        body = re.search(r"async function open\(n\) \{(.*?)\n\n", page, re.S).group(1)
+        self.assertTrue(body.startswith(" const turn = ++opening;"))
+        stops = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return;)?", body)
+        self.assertEqual(len(stops), 2)
+        self.assertTrue(all(stops), body)
+        self.assertLess(body.index("if (turn != opening) return;\n  finding = false; marks = kept.marks"), body.index("picture = img"))
+        self.assertIn(".then(i => { if (turn == opening)", body)
+        self.assertIn("finding ? 'Finding dust in infrared…'", page)
+        self.assertIn("finding = !!info.infrared", body)
+        # the other waits of the page: what comes back is of the frame that asked, or is dropped
+        for name in ("repair", "redoInfrared"):
+            tail = re.search(rf"async function {name}\(\) \{{(.*?)\n\n", page, re.S).group(1).split("const turn = opening;")[1]
+            self.assertTrue(tail.startswith(" if (frame != n) return;"))
+            waits = re.findall(r"await [^;]+;\s*(if \(turn != opening\) return;)?", tail)
+            self.assertTrue(waits and all(waits), tail)
+        save = re.search(r"async function save\(\) \{(.*?)\}\n", page, re.S).group(1)
+        self.assertIn("m = marks.length, k = checked.length", save.split("await")[0])
+        self.assertIn("info.marked[n] = m; info.checked[n] = k", save.split("await")[1])
+        self.assertIn("kept.infrared_bw", page)
+
     def test_the_cut_panel_says_what_is_there_and_what_the_mouse_does(self):
         """Frames (how many, Auto crop, Find again, Trim), the chosen frame (its size, the turns, Remove) and a list
         of what the mouse does on the pass."""
@@ -409,6 +462,30 @@ class EditAndExportControlsTests(unittest.TestCase):
         self.assertIn('$("cut-chosen").textContent', js)
         self.assertIn('$("cut-count").textContent', js)
 
+
+    def test_the_cut_panel_splits_and_merges_frames(self):
+        """Split (the chosen frame in two) and Merge with next sit beside Remove, and the help names them."""
+        for i in ("cut-split", "cut-merge"):
+            self.assertTrue(need(self, i).inside(need(self, "frames-cut")), i)
+        js = SCRIPTS["cut.js"]
+        self.assertIn('$("cut-split").onclick', js)
+        self.assertIn('$("cut-merge").onclick', js)
+        self.assertIn("Split, Merge", HTML)
+
+    def test_the_holder_is_chosen_beside_the_frames_and_the_frames_say_it(self):
+        """Scan › Frames: the holder (Auto, Strip, Panorama, Slides) beside the heading, kept as "holder" (decision of
+        2026-12-18: not in Settings); a change finds the preview's frames anew and asks the server to cut the open scan
+        anew. The note under the frames says what the preview found, on one line."""
+        select = need(self, "sc-holder")
+        self.assertTrue(select.inside(need(self, "sc-frames")))
+        self.assertIsNone(by_id("set-holder"))
+        self.assertEqual(re.findall(r'<option value="(\w+)">', HTML[HTML.index('id="sc-holder"') :].split("</select>")[0]),
+                         ["auto", "strip", "panorama", "slides"])
+        js = SCRIPTS["scanner.js"]
+        self.assertIn('setPref("holder"', js)
+        self.assertIn('"/api/cut/holder"', js)
+        self.assertIn("plan.holder", js)
+        self.assertEqual(need(self, "sc-frames-note").attrs.get("data-fit"), "elide")
 
     def test_the_page_says_when_it_is_loading(self):
         """A line over the top bar from the first paint, and a cut change is read in place instead of a page reload."""

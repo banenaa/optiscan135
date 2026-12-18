@@ -38,8 +38,8 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from optiscan import dng, frames, session  # noqa: E402
-from optiscan.picture import chain, colour, crop, defects, detail, develop, fill, negative, noise, sharpness, stripes  # noqa: E402
+from optiscan import dng, framefind, frames, session  # noqa: E402
+from optiscan.picture import chain, colour, crop, defects, detail, develop, fill, infrared, negative, noise, sharpness, stripes  # noqa: E402
 import dust  # noqa: E402  (app/dust.py)
 import orient  # noqa: E402  (app/orient.py)
 import scanner  # noqa: E402  (app/scanner.py)
@@ -125,7 +125,7 @@ def qfloat(query: dict, key: str, default: float | None) -> float:
     return v
 
 
-PREFS_FILE = "editor.json"  # in SCANS: the person's choices in the page
+PREFS_FILE = scanner.PREFS_FILE  # "editor.json" in SCANS: the person's choices in the page
 SETTINGS_FILE: Path | None = None  # where the scans folder the person chose is kept (the Mac app sets it); None: not kept
 DEFAULT_SCANS: Path | None = None  # the scans folder when none was chosen (the Mac app's), for "Default"
 PREFS_LIMIT = 65536
@@ -165,6 +165,18 @@ def scanned(data, windows) -> list:
         return bool(rows.size) and float((rows != 0).any(axis=(1, 2)).mean()) > 0.5
     kept = [w for w in windows if has(w)]
     return kept or list(windows)
+
+
+def found_windows(samples, data, dpi: int, width: int, holder: str = "auto", positive: bool = False) -> tuple:
+    """(windows, about): the frames of a pass found by the picture (framefind.frame_windows: the six windows of
+    frames.find_windows with the strip holder, as before; the frames as found with another holder; frames.find_windows
+    where nothing is found), those the pass has lines for (`scanned`). `about` is framefind's, its "frames" (start,
+    end, confidence) for the windows kept, with "count" and "label" (what the page shows: "Strip holder · 6 frames")."""
+    found, about = framefind.frame_windows(samples, dpi, width, holder, not positive)
+    windows = scanned(data, found)
+    marks = about.get("frames") or []
+    kept = [marks[found.index(w)] if w in found and found.index(w) < len(marks) else None for w in windows]
+    return windows, {**about, "frames": kept, "count": len(windows), "label": framefind.describe(about, len(windows))}
 
 
 def validate_windows(windows, lines: int, width: int, dpi: int) -> list[tuple[int, int, int, int]]:
@@ -258,6 +270,14 @@ def look_chosen() -> str:
     return look if look in LOOKS else LOOKS[0]
 
 
+def infrared_offer(model: str | None, scan) -> dict:
+    """What the settings show of infrared (scanner.infrared_choice): "offered" when the connected scanner has the
+    infrared light (the OpticFilm 135i) or the open scan has an infrared picture; never for an OpticFilm 135 alone."""
+    choice = scanner.infrared_choice(SCANS, model or "")
+    has = scan is not None and infrared.stored(scan.dir, scan.width, scan.pass_lines() if (scan.dir / "pass.raw").exists() else 0) is not None
+    return scanner.infrared_choice(SCANS) if has else choice  # with such a scan open the choice is told whatever is connected
+
+
 def auto_turn_chosen() -> bool:
     """Whether the person left "Turn frames upright" on in the settings (editor.json, "autoturn"; on when not said)."""
     try:
@@ -295,6 +315,10 @@ class Scan:
         self.cut = self._read_cut()
         if self.cut:  # the person's windows: caches of other windows are not used
             self.ckey += "-w%08x" % zlib.crc32(json.dumps(self.cut).encode())
+        self.holder = scanner.holder_choice(SCANS)  # the holder named in the settings (framefind.CHOICES); "auto" finds it
+        if self.holder != "auto":  # other frames: other caches ("auto" keeps the caches made before it, the same windows)
+            self.ckey += "-h" + self.holder
+        self.found = None  # what found_windows said of the frames (None: the person's cut, or a cache made before it)
         self.used = self._used()
         edit = directory / "edit.json"
         if edit.exists():
@@ -417,7 +441,7 @@ class Scan:
         kp = self.strip_pixels()
         return {"windows": [list(w) for w in self.windows], "custom": self.cut is not None, "lines": self.pass_lines(), "pixels": self.width,
                 "dpi": self.dpi, "kl": max(1, STRIP_PIXELS * self.dpi // frames.DPI), "kp": kp, "strip_width": len(range(0, self.width, kp)),
-                "mirror": self.mirror, "max_frames": MAX_FRAMES}
+                "mirror": self.mirror, "max_frames": MAX_FRAMES, "found": self.found}
 
     def put_cut(self, windows, origin=None) -> None:
         """Keeps `windows` as the person's cut (ValueError if they are not sound). `origin[i]` is the number of the frame
@@ -435,7 +459,7 @@ class Scan:
             scanner.write_atomic(self.dir / CUT_FILE, json.dumps({"windows": [list(w) for w in windows]}))
 
     def auto_cut(self, trim: float = 0.0) -> dict:
-        """The windows of the holder found anew (frames.find_windows), each brought in to its picture
+        """The frames found anew (found_windows), each brought in to its picture
         (optiscan/picture/crop.py: the slivers of clear film between two pictures and the half shadow of the
         holder's edge are left out), kept as the cut. Frame numbers and their settings stay. Returns per frame the
         lines and pixels taken off each side, and the frames where no picture was told from clear film. `trim`: per cent
@@ -443,7 +467,7 @@ class Scan:
         if not (isinstance(trim, (int, float)) and not isinstance(trim, bool) and 0 <= trim <= MOST_TRIM):
             raise ValueError(f"trim: 0 to {MOST_TRIM} per cent")
         def work(samples, data):
-            windows, lag = scanned(data, frames.find_windows(samples, self.dpi, self.width)), frames.shift(self.dpi)
+            windows, lag = found_windows(samples, data, self.dpi, self.width, self.holder, self.positive)[0], frames.shift(self.dpi)
             if not windows:
                 raise ValueError("no frames found in this pass")
             base = crop.base_level(data, windows, lag, self.dpi, self.width)
@@ -452,12 +476,13 @@ class Scan:
         kept = self.cache / "auto-crop.json"  # the search does not depend on the cut or the side: another trim is arithmetic on it
         try:
             doc = json.loads(kept.read_text())
-            if doc["cache"] != CACHE_VERSION or doc["pass"] != (self.dir / "pass.raw").stat().st_mtime_ns or doc.get("scanned") != 1:
+            if (doc["cache"] != CACHE_VERSION or doc["pass"] != (self.dir / "pass.raw").stat().st_mtime_ns or doc.get("scanned") != 1
+                    or doc.get("holder", "auto") != self.holder):
                 raise ValueError
             windows, tight = [tuple(w) for w in doc["windows"]], [(tuple(t), ok) for t, ok in doc["tight"]]
         except (OSError, ValueError, KeyError, TypeError):
             windows, tight = self.with_pass(work)
-            kept.write_text(json.dumps({"cache": CACHE_VERSION, "pass": (self.dir / "pass.raw").stat().st_mtime_ns, "scanned": 1,
+            kept.write_text(json.dumps({"cache": CACHE_VERSION, "pass": (self.dir / "pass.raw").stat().st_mtime_ns, "scanned": 1, "holder": self.holder,
                                         "windows": [[int(v) for v in w] for w in windows], "tight": [[[int(v) for v in t], bool(ok)] for t, ok in tight]}))
         found = [[t[0] - w[0], w[1] - t[1], t[2] - w[2], w[3] - t[3]] for w, (t, _) in zip(windows, tight)]  # before the trim
         inside = lambda t: (lambda dx, dy: (t[0] + dx, t[1] - dx, t[2] + dy, t[3] - dy))(round((t[1] - t[0]) * trim / 100), round((t[3] - t[2]) * trim / 100))
@@ -475,7 +500,7 @@ class Scan:
                 "unsure": [n for n, (_, ok) in enumerate(tight, 1) if not ok]}
 
     def reset_cut(self) -> None:
-        """Back to the windows that frames.find_windows finds; the settings stay with the frame numbers."""
+        """Back to the frames found in the pass (found_windows); the settings stay with the frame numbers."""
         (self.dir / CUT_FILE).unlink(missing_ok=True)
 
     def _with_defects(self, gains: np.ndarray | None) -> np.ndarray | None:
@@ -561,6 +586,7 @@ class Scan:
 
     def _adopt(self, meta: dict):
         self.dpi, self.windows, self.numbers = meta["dpi"], [tuple(w) for w in meta["windows"]], meta["numbers"]
+        self.found = meta.get("found") if not self.cut else None
         self.exposure = self.numbers["exposure"]
         self.stats = {n: (f["black"], f["white"], f["pivot"]) for n, f in enumerate(self.numbers["frames"], 1)}
         self.total = len(self.windows) + 1
@@ -570,7 +596,11 @@ class Scan:
         if not meta:
             self.stage = "finding the frames"
             dpi = frames.dpi_of(samples, self.width)
-            windows = self.cut or scanned(data, frames.find_windows(samples, dpi, self.width))
+            about = None
+            if self.cut:
+                windows = self.cut
+            else:
+                windows, about = found_windows(samples, data, dpi, self.width, self.holder, self.positive)
             self.dpi, self.windows, self.total = dpi, [tuple(w) for w in windows], len(windows) + 1
             self.stage = "streaks of the sensor"
             kept = self.cache / "gains.npy"  # the streaks belong to the pass, not to the cut: another cut reads them back
@@ -593,7 +623,7 @@ class Scan:
             self.stage = "statistics"
             numbers = strip_numbers(data, self.windows, dpi, self.mirror, self.gains, [previews[n] for n in sorted(previews)], self._film_numbers(), self.positive)
             meta = {"cache": CACHE_VERSION, "dpi": dpi, "width": self.width, "windows": [list(w) for w in windows], "lines": int(data.shape[0]),
-                    "numbers": numbers}
+                    "numbers": numbers, "found": about}
             self._adopt(meta)
         if not self.strip_jpg:
             self.stage = "the strip"
@@ -621,7 +651,7 @@ class Scan:
                 samples = frames.words(memoryview(mm), width)
                 data = np.frombuffer(samples, dtype="<u2").reshape(-1, width, 3)
                 dpi = frames.dpi_of(samples, width)
-                windows = self.cut_of(src) or scanned(data, frames.find_windows(samples, dpi, width))
+                windows = self.cut_of(src) or found_windows(samples, data, dpi, width, self.holder, self.positive)[0]
                 gains = None
                 kept = src / "app-cache" / "gains.npy"  # the preview's streaks, when it was opened since it was made; read, not written
                 if kept.exists() and kept.stat().st_mtime >= (src / "pass.raw").stat().st_mtime:
@@ -801,6 +831,7 @@ class Scan:
 
     def info(self) -> dict:
         out = {"name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != SCANS.resolve(), "custom_cut": self.cut is not None,
+               "found": self.found, "holder": self.holder,
                "mirror": self.mirror, "bw": self.bw, "film": self.film, "ready": self.ready, "error": self.error,
                "progress": {"stage": self.stage, "done": self.done, "total": self.total},
                "calibration": self.calibration["date"] if self.calibration else None}
@@ -1492,6 +1523,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(doc, status)
         if parts[1:] == ["prefs"] and method in ("GET", "PUT"):
             return self.prefs(method)
+        if parts[1:] == ["infrared"] and method == "GET":  # for the settings: whether infrared is offered here, and the choice
+            station = getattr(Handler, "station", None)
+            return self.json(infrared_offer(station.snapshot().get("model") if station else None, scan))
         if parts[1:] == ["scans"] and method == "GET":
             return self.json(scan_list())
         if parts[1:] == ["scans", "folder"] and method == "GET":
@@ -1529,6 +1563,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.open_folder(self.body())
         if parts[1:] == ["export-folder"] and method == "POST":
             return self.export_folder(self.body())
+        if parts[1:] == ["cut", "holder"] and method == "POST":
+            return self.holder_changed()
         if scan is None:
             return self.json({"error": "no scan"}, 503)
         if parts[1:] == ["scan"] and method == "GET":
@@ -1891,6 +1927,17 @@ class Handler(BaseHTTPRequestHandler):
         scan = self.scan
         return {**doc, "applied": scan.calibration["date"] if scan is not None and scan.calibration else None,
                 "scan": scan.dir.name if scan is not None else None}
+
+    def holder_changed(self):
+        """POST /api/cut/holder: the holder was named anew on the page (editor.json "holder"). The open scan is opened
+        again, so its frames are found with that holder at once, unless its windows were set in Cut (a cut of the
+        person's, Auto crop included): those stay. {"recut": true} when the scan is opened again."""
+        scan = Handler.scan
+        if scan is None or scan.cut or scan.holder == scanner.holder_choice(SCANS):
+            return self.json({"recut": False, "kept": scan is not None and bool(scan.cut)})
+        Handler.scan = Scan(scan.dir, scan.mirror)
+        threading.Thread(target=Handler.scan.load, daemon=True).start()
+        return self.json({"recut": True, "kept": False})
 
     def cut_route(self, method: str, parts: list):
         """GET /api/cut: the windows in force; POST /api/cut {"windows", "origin"?}: the person's windows; DELETE /api/cut or

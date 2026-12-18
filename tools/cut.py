@@ -7,9 +7,14 @@ a stored pass.raw): the whole pass as one picture, a row a pixel of the sensor,
 a column a line of the pass. Needs numpy (the system python3 has it). Nothing
 here talks to the scanner.
 
-The windows of the holder are found as `optiscan frames` finds them
-(optiscan/frames.py), so without options the pictures are the same as its
-frame-N.tif. What can be asked for:
+The frames are found by the picture (optiscan/framefind.py, as the editor
+finds them): with the strip holder its six windows as `optiscan frames` finds
+them (optiscan/frames.py), so the pictures are the same as its frame-N.tif;
+with another holder (a panorama, slides) the frames as found. What can be
+asked for:
+
+--holder H       auto (the default), strip (the six windows, as before
+                 2026-12-18), panorama or slides
 
 --frames 1,3     only these frames
 --margin N       N pixels more on every side: the bars of the holder and the
@@ -39,7 +44,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import frames, tiff  # noqa: E402
+from optiscan import framefind, frames, tiff  # noqa: E402
 from optiscan.picture import stripes  # noqa: E402
 
 
@@ -85,6 +90,25 @@ def find_windows(strip: np.ndarray, dpi: int) -> list[tuple[int, int, int, int]]
 
         found.append((x0, x1, *frames._edges(across, a, b, frames.SEARCH_PIXELS * k)))
     return found
+
+
+def found_windows(strip: np.ndarray, dpi: int, holder: str = "auto") -> tuple[list, dict]:
+    """(windows, about) as framefind.frame_windows finds them in the picture of the pass; where those are the windows
+    of the strip holder, find_windows' above (the same windows as before). The picture's colours are brought to one
+    line already: it is laid out as a pass again, its green where a pass has it (a copy of the whole pass)."""
+    if holder == "strip":
+        return find_windows(strip, dpi), {"holder": framefind.STRIP, "chosen": holder, "fallback": False, "grid": True}
+    lag = frames.shift(dpi)
+    width = strip.shape[0]
+    lines = np.zeros((strip.shape[1] + max(lag), width, 3), "<u2")
+    lines[lag[frames.GREEN] : lag[frames.GREEN] + strip.shape[1]] = strip.transpose(1, 0, 2)
+    samples = frames.words(memoryview(lines), width)  # Python ints, as frames.find_windows sums them
+    windows, about = framefind.frame_windows(samples, dpi, width, holder)
+    samples.release()
+    del lines
+    if about.get("grid"):  # the strip holder, or nothing found: the windows as before
+        return find_windows(strip, dpi), about
+    return [tuple(w) for w in windows], about
 
 
 def picture(strip: np.ndarray, window, dpi: int, margin: int = 0, mirror: bool = False, rotate: int = 0,
@@ -134,11 +158,13 @@ def main(argv=None) -> int:
     parser.add_argument("--lines", action="store_true", help="a pass at 7200: keep every line instead of averaging two to one")
     parser.add_argument("--destripe", action="store_true", help="take out the streaks along the holder (optiscan/picture/stripes.py)")
     parser.add_argument("--bin", type=int, default=1, choices=(1, 2, 4), help="average n x n pixels")
+    parser.add_argument("--holder", default="auto", choices=framefind.CHOICES, help="the holder: auto finds it (default)")
     args = parser.parse_args(argv)
     out = args.out or args.strip.parent
     out.mkdir(parents=True, exist_ok=True)
     strip, dpi = load(args.strip)
-    windows = find_windows(strip, dpi)
+    windows, about = found_windows(strip, dpi, args.holder)
+    print(framefind.describe(about, len(windows)))
     if not windows:
         print("no whole window of the holder in this picture", file=sys.stderr)
         return 6

@@ -251,12 +251,27 @@ export function openSettings() {
   $("set-autoturn").checked = pref("autoturn", true) !== false;
   $("set-grain").checked = pref("grain", false) === true;
   $("set-updates").checked = pref("updates", true) !== false;
+  drawInfrared();
   if (update) drawUpdate(); else $("set-version").textContent = "";
   $("set-reset").textContent = "Reset all settings";
   dialog.showModal();
   drawFolder();
   loadFolder();
 }
+// Infrared (General): only where there is infrared, an OpticFilm 135i connected or a scan of one open (the server
+// says: /api/infrared). With an OpticFilm 135 the two rows are never shown. Kept as "infrared" (on unless switched
+// off) and "infrared_mode" ("toggle" or "separate"); read by scanner.infrared_choice on the server.
+async function drawInfrared() {
+  const rows = [$("set-infrared-row"), $("set-infrared-mode-row")];
+  $("set-infrared").checked = pref("infrared", true) !== false;
+  $("set-infrared-mode").value = pref("infrared_mode", "toggle") === "separate" ? "separate" : "toggle";
+  let offered = false;
+  try { offered = (await (await fetch("/api/infrared")).json()).offered === true; } catch (e) { /* no answer: not shown */ }
+  rows[0].hidden = !offered;
+  rows[1].hidden = !offered || !$("set-infrared").checked;
+}
+$("set-infrared").onchange = () => { setPref("infrared", $("set-infrared").checked); $("set-infrared-mode-row").hidden = !$("set-infrared").checked; };
+$("set-infrared-mode").onchange = () => setPref("infrared_mode", $("set-infrared-mode").value);
 $("set-close").onclick = () => dialog.close();
 $("set-keys-defaults").onclick = () => { recording = null; note = ""; setPref("keys", {}); drawKeys(); };
 $("set-panels-all").onclick = () => { setPref("hidden", []); applyPanels(); drawPanels(); };
