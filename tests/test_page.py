@@ -487,6 +487,14 @@ class EditAndExportControlsTests(unittest.TestCase):
         self.assertIn("plan.holder", js)
         self.assertEqual(need(self, "sc-frames-note").attrs.get("data-fit"), "elide")
 
+    def test_the_tiles_are_drawn_with_the_settings_a_click_gives(self):
+        """A tile is drawn as look(sectorSettings(cur(), ...)), the settings a click on it gives (main.js `pick`), not
+        from settings that went through look() already: on a slide look() divides the contrast, and twice made the
+        "more contrast" tile flatter than the middle."""
+        js = SCRIPTS["main.js"]
+        self.assertTrue("put(k, look(sectorSettings(cur(), sec, state.step, state.range)))" in js, "the tiles of draw()")
+        self.assertFalse("look(sectorSettings(s," in js, "a tile from settings that went through look() already")
+
     def test_the_page_says_when_it_is_loading(self):
         """A line over the top bar from the first paint, and a cut change is read in place instead of a page reload."""
         self.assertEqual(need(self, "busy").text.strip(), "Loading…")

@@ -153,7 +153,7 @@ function draw() {
     cmy.set(o.cmy, i * 3); br[i] = o.brightness; con[i] = o.contrast;
     RANGES.forEach((r, j) => rd.set(rangeDelta(o.ranges[r]), (i * 3 + j) * 3));
   };
-  sectors().forEach((sec, k) => put(k, look(sectorSettings(s, sec, state.step, state.range))));
+  sectors().forEach((sec, k) => put(k, look(sectorSettings(cur(), sec, state.step, state.range))));
   put(8, s);
   const f = geom.frame, off = new Float32Array(16);
   // A chosen tile slides to the middle, a step over the board: the board starts moved so that the new middle stands
