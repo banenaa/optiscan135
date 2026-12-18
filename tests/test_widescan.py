@@ -302,6 +302,22 @@ class Chain(unittest.TestCase):
         for reg, value in SPEED2.items():
             self.assertEqual(model.regs[int(reg, 16)], value, reg)
 
+    def test_a_cancel_in_the_strip_preview_brings_the_holder_home(self):
+        # The preview starts at the home sensor and stays ("home" and "stay"): once it has begun the holder is away,
+        # and the short pass home after the cancel must not expect the loader bit.
+        model = WideModel()
+
+        def sink(number, data):
+            raise Cancelled("cancel")
+
+        run = widescan.WideFramePasses(model, sink, [framescan.strip_preview()], sleep=model.sleep, clock=model.clock,
+                                       open_end=True)
+        with self.assertRaises(Cancelled) as cancelled:
+            run.run()
+        self.assertEqual(str(cancelled.exception), "cancel")
+        self.assertTrue(run.home)
+        self.assertEqual(model.place, 0)
+
 
 class RunScanFrames(unittest.TestCase):
     """cli.run_scan_frames at sensor speed 1 on the model: the files, and the
