@@ -333,6 +333,31 @@ class Served(unittest.TestCase):
         self.assertEqual(self.j("/api/cut/reset", {})[0], 200)
         self.ready()  # let the reload end before the folder goes
 
+    def test_the_cut_waits_for_a_running_export_or_dust_job(self):
+        # An export and a dust repair read the windows and the frames' settings of the open scan while they run: a cut
+        # then would change them under it (frames written with the new windows and the old numbers).
+        self.j("/api/open", {"path": str(self.folder)})
+        self.ready()
+        scan, before = server.Handler.scan, self.j("/api/cut")[1]["windows"]
+        a = before[0]
+        changes = [("/api/cut/auto", {"trim": 0}, "POST"), ("/api/cut", {"windows": [[a[0] + 20, a[1] - 20, a[2], a[3]]], "origin": [1]}, "POST"),
+                   ("/api/cut/reset", {}, "POST"), ("/api/cut", None, "DELETE")]
+        with scan.export_lock:
+            for path, body, method in changes:
+                code, said = self.j(path, body, method=method)
+                self.assertEqual(code, 409, path)
+                self.assertIn("export", said["error"])
+        marks = dust.marks_of(scan)
+        marks.job["running"] = True
+        try:
+            self.assertEqual(self.j("/api/cut/auto", {"trim": 0})[0], 409)
+        finally:
+            marks.job["running"] = False
+        self.assertIs(server.Handler.scan, scan)
+        self.assertEqual(scan.windows, [tuple(w) for w in before])
+        self.assertEqual(self.j("/api/cut/auto", {"trim": 0})[0], 200)  # once they have ended
+        self.ready()
+
     def test_calibration_from_a_folder_elsewhere(self):
         self.j("/api/open", {"path": str(self.folder)})
         self.ready()
