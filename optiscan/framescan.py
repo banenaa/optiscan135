@@ -914,6 +914,7 @@ class FramePasses(Scan):
             self.text("003=30")
             self.after_cut = True
             self.pass_lines, self.sink, self.pass_reg02 = HOME_LINES, lambda data: None, home_reg02
+            self.away = True  # _stopped found the loader bit clear; a pass from the home sensor (the strip preview) never set it
             try:
                 Scan._pass(self)
             finally:

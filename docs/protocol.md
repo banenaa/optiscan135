@@ -3863,6 +3863,11 @@ period goes back, and a pass of 64 lines from there with AGOHOME lets the chip
 bring the holder home; "scan finished" may read clear before that pass, as
 after a cancelled whole pass. Each step ran on the scanner within the runs of
 2026-12-10; the cancel followed by them has run only on the model.
+The same holds for the strip preview, a pass that starts at the home sensor and
+stays: until 2026-12-19 its short pass home still expected the loader bit set
+(reg 0x101 dc, the holder was away: c4) and ended in `Aborted`, the holder left
+in the strip. Found and fixed on the model (`test_widescan`), not run on the
+scanner.
 
 ### The eject without the standby, and the next holder loaded (written 2026-12-10; the eject ran on the scanner 2026-12-10, the load after it stopped once and its change has not run)
 
