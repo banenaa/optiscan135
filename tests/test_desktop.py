@@ -47,6 +47,23 @@ class ChooseFolderTests(unittest.TestCase):
                 desktop.choose_folder("Pick")
 
 
+class ShowFolderTests(unittest.TestCase):
+    """Showing a folder must never start anything: the folder may be one another program named, and it may have been
+    changed since it was looked at."""
+
+    def test_a_mac_reveals_the_folder_and_does_not_open_it(self):
+        with mock.patch.multiple(desktop, MAC=True, WINDOWS=False), mock.patch.object(desktop.subprocess, "run") as run:
+            desktop.show_folder(Path("/Users/x/Scans"))
+        self.assertEqual(run.call_args[0][0], ["open", "-R", "/Users/x/Scans"])
+
+    def test_windows_selects_the_folder_and_starts_no_file(self):
+        with mock.patch.multiple(desktop, MAC=False, WINDOWS=True), mock.patch.object(desktop.subprocess, "run") as run, \
+                mock.patch.object(desktop.os, "startfile", create=True) as start:
+            desktop.show_folder(Path("C:/Scans"))
+        start.assert_not_called()
+        self.assertEqual(run.call_args[0][0], ["explorer", f"/select,{Path('C:/Scans')}"])
+
+
 class PlacesTests(unittest.TestCase):
     def test_the_mac_keeps_its_folders(self):
         with mock.patch.multiple(desktop, MAC=True, WINDOWS=False):
