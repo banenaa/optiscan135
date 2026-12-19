@@ -303,8 +303,24 @@ def smoke(url: str) -> int:
     return 0 if ok else 1
 
 
+def trial() -> str:
+    """The steps a trial build may send to a scanner the driver is not proven on (packaging/macos/build.sh: TRIAL), put
+    where the driver looks for them unless the run names its own. "" in a usual build."""
+    from optiscan import models
+    try:
+        named = (BUNDLE / "trial.txt").read_text().strip() if getattr(sys, "frozen", False) else ""
+    except OSError:
+        named = ""
+    if named:
+        os.environ.setdefault(models.TRIAL_VARIABLE, named)
+    return named
+
+
 def main() -> int:
-    support.start_log()  # the log file of desktop.logs_dir(): the app has no terminal, and a report is made of it
+    support.start_log()
+    named = trial()
+    if named:
+        print(f"trial build: may send {named} to a scanner the driver is not proven on", flush=True)  # the log file of desktop.logs_dir(): the app has no terminal, and a report is made of it
     if desktop.WINDOWS and getattr(sys, "frozen", False):
         desktop.unblock(BUNDLE)
     httpd, url = serve()

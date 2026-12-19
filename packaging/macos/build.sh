@@ -26,6 +26,17 @@ exec arch -arm64 /usr/bin/$t \"\$@\"" > $TOOLS/$t; chmod +x $TOOLS/$t
 else
   PY=(${PYTHON:-local/appbuild/venv/bin/python}); OUT=local/appbuild/dist; WORK=local/appbuild/work
 fi
+# A trial build for owners of a scanner the driver is not proven on (optiscan/models.py: PROVEN): TRIAL names the steps it
+# may send to such a scanner, as OPTISCAN_TRIAL does for a run (TRIAL=start,load,scan,quit). It is built beside the
+# usual one, into <dist>-trial. Only on the author's word, for a build that goes to an owner.
+EXTRA=()
+if [[ -n $TRIAL ]]; then
+  OUT=$OUT-trial; WORK=$WORK-trial
+  mkdir -p local/appbuild
+  print -r -- "$TRIAL" > local/appbuild/trial.txt
+  EXTRA=(--add-data "$PWD/local/appbuild/trial.txt:.")
+  echo "trial build: steps $TRIAL"
+fi
 # libusb: the one of the Python package libusb-package when it is installed (built for macOS 11 and newer, so the
 # application runs on other Macs), else Homebrew's (built for this Mac's macOS and newer only). Homebrew's is of this
 # Mac's own kind (arm64 on Apple silicon), so the Intel build never takes it: a library of the wrong kind would go into
@@ -62,7 +73,7 @@ $PY -m PyInstaller --noconfirm --clean --windowed \
   --hidden-import onnxruntime --collect-binaries onnxruntime \
   --collect-submodules optiscan \
   --exclude-module tkinter --exclude-module curses --exclude-module _curses \
-  --add-data "$PWD/local/appbuild/THIRD-PARTY-NOTICES.txt:." \
+  --add-data "$PWD/local/appbuild/THIRD-PARTY-NOTICES.txt:." "${EXTRA[@]}" \
   --distpath $OUT --workpath $WORK --specpath $WORK \
   packaging/optiscan_app.py
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$OUT/OptiScan 135.app/Contents/Info.plist"
