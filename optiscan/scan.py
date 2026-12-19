@@ -36,13 +36,19 @@ frame by frame (optiscan/framescan.py) are made in eighth steps too (run on the
 scanner 2026-12-08, docs/protocol.md, "Every move in eighth steps"). Bits 3-5
 of reg 0xa0, the step of the fast moves, are `moves.select`'s: the pass writes
 reg 0xa0 with both and writes `moves.reg_a0()` back after the return.
+
+Given a 135i (io.model): the vendor's scan only (half steps, exposure 1, its own levels; 3600 or 1200 dpi), on that model's
+line, tables and registers (session.shape), with its own end of the pass (`_return_135i`). Replayed against an
+owner's two recordings of a scan (tests/test_135i.py), sent to no scanner.
 """
 
 from __future__ import annotations
 
+import re
+
 import time
 
-from . import afe, motor_tables, moves, session, shading
+from . import afe, models, motor_tables, moves, session, shading
 from .calibrate import PAUSE_SETTLE, STATUS_IDLE, FrontEnd
 from .sequence import FEEDFSH, REG_STATUS, SCANFSH, Aborted, Cancelled, Write
 
@@ -122,37 +128,52 @@ def buffer_select(table, lperiod: int, line_bytes: int = session.LINE_BYTES) -> 
 
 
 def pass_registers(table, exposure: int, dpi: int = 3600, lines: int | None = None,
-                   line_bytes: int = session.LINE_BYTES) -> tuple:
-    """session.PASS with the line period, step count and buffer select of a
-    longer exposure, and the line count of another resolution along the
-    holder or of a part of it (`lines`)."""
+                   line_bytes: int = session.LINE_BYTES, base=session.PASS, channel_ticks: int = 0) -> tuple:
+    """`base` (session.PASS, or another model's) with the line period, step count and buffer select of a longer
+    exposure, and the line count of another resolution along the holder or of a part of it (`lines`).
+    `channel_ticks`: what regs 0x90-0x92 hold at the vendor's line period; it grows with the exposure."""
     lperiod, steps = exposure_ticks(exposure), step_count(table)
     swap = {
-        "025=00 026=8d 027=7b": "025=%02x 026=%02x 027=%02x" % tuple((lines or session.pass_lines(dpi)).to_bytes(3, "big")),
-        "07d=00 07e=36 07f=b0": "07d=%02x 07e=%02x 07f=%02x" % tuple(lperiod.to_bytes(3, "big")),
-        "0a4=00 0a5=03": "0a4=00 0a5=%02x" % steps,
-        "0aa=00 0ab=03": "0aa=00 0ab=%02x" % steps,
-        "02b=10": "02b=%02x" % buffer_select(table, lperiod, line_bytes),
+        "025=.. 026=.. 027=..": "025=%02x 026=%02x 027=%02x" % tuple((lines or session.pass_lines(dpi)).to_bytes(3, "big")),
+        "07d=.. 07e=.. 07f=..": "07d=%02x 07e=%02x 07f=%02x" % tuple(lperiod.to_bytes(3, "big")),
+        "0a4=00 0a5=..": "0a4=00 0a5=%02x" % steps,
+        "0aa=00 0ab=..": "0aa=00 0ab=%02x" % steps,
+        "02b=..": "02b=%02x" % buffer_select(table, lperiod, line_bytes),
     }
+    if channel_ticks:
+        swap["090=.. 091=.. 092=.."] = channel_period(channel_ticks, lperiod)
     out = []
-    for line in session.PASS:
+    for line in base:
         for old, new in swap.items():
-            if old in line:
-                line = line.replace(old, new)
+            if new is not None and re.search(old, line):
+                line = re.sub(old, new, line, count=1)
                 swap[old] = None
         out.append(line)
     if any(swap.values()):
-        raise RuntimeError("session.PASS has changed: " + ", ".join(k for k, v in swap.items() if v))
+        raise RuntimeError("the registers of the pass have changed: " + ", ".join(k for k, v in swap.items() if v))
     return tuple(out)
 
 
-def scan_table(step_select: int, exposure: int = 1, dpi: int = 3600) -> tuple:
+def channel_period(channel_ticks: int, lperiod: int) -> str:
+    """Regs 0x90-0x92 for a line period of `lperiod` ticks: the share of the line they hold at the vendor's."""
+    return "090=%02x 091=%02x 092=%02x" % tuple(round(channel_ticks * lperiod / LPERIOD).to_bytes(3, "big"))
+
+
+def scan_table(step_select: int, exposure: int = 1, dpi: int = 3600, shape=None) -> tuple:
     """The scan table of CAsic::SetSTEPNO: the curve cut off at the step
-    period that moves the holder one line of `dpi` per line period."""
-    return motor_tables.curve_table(
-        TICK_NS, fast=False, step_select=step_select,
-        slowest_period=exposure_ticks(exposure) * dpi // (MOTOR_DPI << step_select),
-    )
+    period that moves the holder one line of `dpi` per line period. `shape`: another model's tick and curve
+    (session.Shape); a line period at which its curve never gets the holder fast enough is refused."""
+    tick, curve = (shape.tick_ns, shape.curve) if shape is not None else (TICK_NS, motor_tables.CURVE)
+    period = exposure_ticks(exposure) * dpi // (MOTOR_DPI << step_select)
+    if motor_tables.curve_table(tick, fast=False, curve=curve, step_select=step_select)[-1] > period:
+        raise ValueError("the holder cannot go a line of %d dpi in a line period of exposure %g: take a longer exposure" % (dpi, exposure))
+    return motor_tables.curve_table(tick, fast=False, curve=curve, step_select=step_select, slowest_period=period)
+
+
+def flat(model=models.OF135) -> tuple:
+    """FLAT for `model`. A 135i's own table level is already what the picture is brought to: its vendor's gain
+    codes leave the white lines below full scale (calibrate.LINEGAIN_135I)."""
+    return FLAT if model is models.OF135 else (_UNCUT, shading.PIXELGAIN_135I)
 
 
 def ramp_lag(dpi: int, exposure: int = 1) -> float:
@@ -174,14 +195,19 @@ STATUS_BACK_CUT = STATUS_BACK & ~SCANFSH
 # sensor, the chip had no way back to make, and "feed finished" stays clear as well. Motor off, sensor on.
 STATUS_BACK_AT_ONCE = STATUS_BACK_CUT & ~FEEDFSH
 STATUS_BACK_ANY_CUT = (STATUS_BACK, STATUS_BACK_CUT, STATUS_BACK_AT_ONCE)
+# The 135i (owner's recordings of a scan, 2026-12-17 and 2026-12-18)
+PAUSE_135I_AFTER_PASS = 0.8   # between the scan bit cleared and the registers that follow the pass
+PAUSE_135I_IDLE_POLL = 0.9    # the vendor program's idle look at regs 0x31 and 0x100
+REG15_135I, SHUTTER_135I = 0x90, 0x10
+STATUS_135I_RETURNING = 0xF1  # the holder on its way home: motor on, lamp off, the loader's sensor clear
 
 
-def samples(data: bytes) -> list:
+def samples(data: bytes, line_pixels: int = session.LINE_PIXELS) -> list:
     """Image bytes -> one sequence of samples per line."""
     if len(data) % 2:
         raise ValueError(f"image data of {len(data)} bytes: not a whole number of 16-bit samples")
     words = memoryview(data).cast("B").cast("H")
-    n = session.LINE_PIXELS * 3
+    n = line_pixels * 3
     return [words[i : i + n] for i in range(0, len(words), n)]
 
 
@@ -229,8 +255,20 @@ class Scan(FrontEnd):
         if step_select not in REG_A0:
             raise ValueError("step select must be 1 (half), 2 (quarter) or 3 (eighth)")
         super().__init__(io, sleep, clock, lamp_on, after_pass)
+        # Another model than the 135 (`vendor_only`: its calibration is the vendor's): the vendor's scan as its
+        # recordings have it, or `own`: the 135's passes (finer steps, longer exposures, parts of the holder, both
+        # directions) by the vendor's arithmetic on that model's tick, curve and registers, with our levels. Own
+        # passes have not run on a 135i.
+        vendors = step_select == HALF and levels is None and exposure == 1
+        self.own = self.vendor_only and not vendors
+        if self.own and (levels is None or dpi > 3600):
+            raise ValueError(f"a pass of our own on the {self.model.name} takes our levels, at 3600 dpi or below")
+        if self.vendor_only:  # the model's own line; the 135's stay what the classes say (optiscan/widescan.py has its own)
+            # the vendor's scan: ValueError where no recording has that resolution; ours: the line of 3600 at any
+            self.shape = session.shape(self.model, 3600 if self.own else dpi)
+            self.pass_line_bytes = self.shape.line_bytes
         self.step_select = step_select
-        self.pixel_gain = shading.PIXELGAIN
+        self.pixel_gain = shading.PIXELGAIN_135I if self.model is models.OF135I else shading.PIXELGAIN
         if not exposure_allowed(exposure):
             raise ValueError(f"exposure must be between 1 and {max(EXPOSURES)}")
         if exposure > 1 and levels is None:
@@ -269,10 +307,10 @@ class Scan(FrontEnd):
         result.update(self._return())
         return {**result, "lines": self.lines, "blocks": self.blocks, "status": self.status}
 
-    def _upload_shading(self, entries) -> None:
+    def _upload_shading(self, entries, address: int = shading.ADDRESS) -> None:
         wire, announced = shading.pack(entries)
         split = len(wire) - 512  # the driver sends the last block on its own
-        self.send([session._setup(shading.ADDRESS, announced, True)])
+        self.send([session._setup(address, announced, True)])
         self.io.bulk_out(wire[:split])
         self.io.bulk_out(wire[split:])
         for _ in range(256):  # the chip busy with the write: read again, as Sequence.upload (EndWriteTransaction)
@@ -290,7 +328,14 @@ class Scan(FrontEnd):
         the scan; nothing moves (reg 0x02 = 00). Returns the level and the
         seconds the scan took: 0.72 x exposure if LPERIOD times these lines."""
         data, seconds = self._still_lines("dark lines, exposure %g" % exposure, exposure_ticks(exposure), offsets, STATUS_IDLE)
-        return shading.level(samples(data)), seconds
+        return shading.level(samples(data, self.shape.line_pixels)), seconds
+
+    def period(self, ticks: int) -> tuple:
+        """The register lines that set the line period, with the registers that go with it on this model."""
+        lines = (line_period(ticks),)
+        if self.own and self.shape.channel_ticks:
+            lines += (channel_period(self.shape.channel_ticks, ticks),)
+        return lines
 
     def _still_lines(self, name: str, ticks: int, offsets, status_after: int) -> tuple[bytes, float]:
         """128 lines with motor power off and no shading at a line period of
@@ -298,15 +343,18 @@ class Scan(FrontEnd):
         registers and put back after the scan. With the lamp off these are
         dark lines; with it on, open light as the sensor gives it."""
         self.where = name
-        self.text(*session.CLOCK_BLOCK, *self.still_registers)
+        registers, length = self.still_registers, self.still_bytes
+        if self.vendor_only:  # another model: its own dark lines
+            registers, length = self.shape.cal_dark, session.SHADING_LINES * self.shape.line_bytes
+        self.text(*self.shape.clock_block, *registers)
         self.codes(5, map(afe.offset_register, offsets))
-        self.text(line_period(ticks))
+        self.text(*self.period(ticks))
         t0 = self.clock()
         try:
             read_ms = 5000 + session.SHADING_LINES * ticks * TICK_NS // 1_000_000
-            data = self.blocks[name] = self.scan_block(name, self.still_bytes, status_after, read_ms)
+            data = self.blocks[name] = self.scan_block(name, length, status_after, read_ms)
         finally:
-            self.text(line_period(LPERIOD))
+            self.text(*self.period(LPERIOD))
         return data, self.clock() - t0
 
     def _shading(self, offsets, dac_diff) -> dict:
@@ -316,10 +364,11 @@ class Scan(FrontEnd):
         self.where = "dark lines"
         self.text("003=20")
         self.sleep(PAUSE_LAMP_DARK)
-        self.text(*session.CLOCK_BLOCK, *session.CAL_DARK)
+        block, line_pixels = session.SHADING_LINES * self.shape.line_bytes, self.shape.line_pixels
+        self.text(*self.shape.clock_block, *self.shape.cal_dark)
         self.codes(5, map(afe.offset_register, dark_offsets))
-        data = self.blocks["dark lines"] = self.scan_block("dark lines", BLOCK, STATUS_IDLE)
-        dark = shading.level(samples(data))
+        data = self.blocks["dark lines"] = self.scan_block("dark lines", block, STATUS_IDLE)
+        dark = shading.level(samples(data, line_pixels))
         self._upload_shading(shading.dark_entries(dark))
         # The white lines are taken at the vendor's line period and come back
         # with the table above applied; the darks below go into the tables of
@@ -334,12 +383,12 @@ class Scan(FrontEnd):
         self.expect(REG_STATUS, self.lit)
         self.sleep(PAUSE_SETTLE)
         self.expect(REG_STATUS, self.lit)
-        self.text(*session.CLOCK_BLOCK, *session.CAL_WHITE)
+        self.text(*self.shape.clock_block, *self.shape.cal_white)
         t0 = self.start_scan("white lines", 0x23)
         try:
             self.wait_data("white lines", t0, 2)
-            self.send(session._read(BLOCK)[:1])
-            data = self.blocks["white lines"] = self.io.bulk_in(BLOCK)
+            self.send(session._read(block)[:1])
+            data = self.blocks["white lines"] = self.io.bulk_in(block)
             reply = self.io.control_in(0x8E, 0x0018, 1)
             if reply != b"\x02":
                 raise Aborted(f"white lines: the read answered {reply.hex()}")
@@ -348,7 +397,7 @@ class Scan(FrontEnd):
             self.text("001=22")
         self.expect(0x100, 0xF0)
         self.expect(REG_STATUS, self.lit)
-        white = shading.level(samples(data))
+        white = shading.level(samples(data, line_pixels))
         self._upload_shading(shading.final_entries(darks.get(self.exposure, dark), white, self.pixel_gain))
         return {"dark_offsets": dark_offsets, "scan_offsets": scan_offsets, "dark": dark, "white_lines": white,
                 "dark_by_exposure": darks, "dark_seconds": seconds}
@@ -358,25 +407,9 @@ class Scan(FrontEnd):
         self.expect(REG_STATUS, self.lit)
         self.expect(0x100, 0xF0)
         self.expect(REG_STATUS, self.lit)
-        self.text("00a=48", *session.CLOCK_BLOCK)
+        self.text("00a=48", *self.shape.clock_block)
         self.expect(REG_STATUS, self.lit)
-        fast, slow = moves.table(TICK_NS), motor_tables.pack(motor_tables.SCAN)
-        registers = session.PASS
-        if moves.reg_a0(self.step_select) != REG_A0[HALF]:
-            self.write((0xA0, moves.reg_a0(self.step_select)))
-        if self.step_select != HALF:
-            slow = motor_tables.pack(scan_table(self.step_select))
-        if (self.exposure > 1 or self.dpi != 3600 or self.pass_lines != session.pass_lines(self.dpi)
-                or self.pass_line_bytes != session.LINE_BYTES):
-            table = scan_table(self.step_select, self.exposure, self.dpi)
-            slow = motor_tables.pack(table)
-            registers = pass_registers(table, self.exposure, self.dpi, self.pass_lines, self.pass_line_bytes)
-        if self.pass_reg02 != 0x30:  # optiscan/backtest.py: MTRREV (0x04) and/or no AGOHOME (0x20) in the pass's reg 0x02 = 30; not the vendor's
-            registers = session.swapped(registers, {"002=30": "002=%02x" % self.pass_reg02})
-        if self.pass_swap:
-            registers = session.swapped(registers, self.pass_swap)
-        if moves.select != HALF:  # the ramp of the chip's own return
-            registers = session.swapped(registers, {"0ae=00 0af=ff": "0ae=%02x 0af=%02x" % tuple(v for _, v in moves.ramp())})
+        fast, slow, registers = self._pass_tables()
         for address in session.TABLE_FAST:
             self.upload(address, fast)
         self.expect(REG_STATUS, self.lit)
@@ -384,6 +417,9 @@ class Scan(FrontEnd):
             self.upload(address, slow)
         self.sleep(0.014)
         self.text("003=30", *registers)
+        if self.model is models.OF135I:  # the vendor's program reads the line period back before it starts a 135i
+            for reg, value in zip((0x7D, 0x7E, 0x7F), exposure_ticks(self.exposure).to_bytes(3, "big")):
+                self.expect(reg, value)
         if self.pass_current is not None:
             self.expect(REG_CURRENT, CURRENT_FULL)
             self.write((REG_CURRENT, CURRENT_FULL & ~0xC0 | self.pass_current << 6))
@@ -391,8 +427,9 @@ class Scan(FrontEnd):
         try:
             self.wait_data("pass", t0, 3)
             left = self.pass_lines * self.pass_line_bytes
+            chunk = session.READ_CHUNK if not self.vendor_only else self.shape.read_lines * self.pass_line_bytes
             while left:
-                n = min(left, session.READ_CHUNK)
+                n = min(left, chunk)
                 self.send(session._read(n)[:1])
                 self.sink(self.io.bulk_in(n))
                 left -= n
@@ -408,15 +445,59 @@ class Scan(FrontEnd):
         seconds = self.clock() - t0
         self.data_end = self.clock()
         self.where = "pass, end"
+        self._end_pass()
+        return {"pass_seconds": seconds}
+
+    def _end_pass(self, cut: bool = False) -> None:
+        """The end of the read, the lamp off, the scan bit cleared. `cut`: sent early, whatever the read answers."""
         if self.pass_current is not None:
             self.write((REG_CURRENT, CURRENT_FULL))
+        self.text(*self.shape.pass_end)
         self.send([Write(0x8D, 0, b"\x00")])
         reply = self.io.control_in(0x8E, 0x0018, 1)
-        if reply != b"\x02":
+        if reply != b"\x02" and not cut:
             raise Aborted(f"pass: the end of the read answered {reply.hex()}")
         self.read(REG_STATUS)
         self.text("003=20", "001=22")
-        return {"pass_seconds": seconds}
+
+    def _fast_table(self) -> bytes:
+        """The fast table for the moves once a scan is set up, packed: in the step of optiscan/moves.py."""
+        m = self.shape
+        if m.back_ratio is None:  # the 135: the speed optiscan/moves.py is set to
+            return moves.table(m.fast_tick_ns)
+        if moves.select == HALF:
+            return motor_tables.pack(m.fast_table)
+        # another model in finer steps: the vendor's speed for it, by its arithmetic (never run)
+        return motor_tables.pack(motor_tables.curve_table(
+            m.fast_tick_ns, fast=True, curve=m.curve, back_ratio=m.back_ratio, step_select=moves.select, entries=moves.entries()))
+
+    def _pass_tables(self) -> tuple:
+        """The fast table and the scan table, packed, and the registers of the pass."""
+        m = self.shape
+        if self.vendor_only and not self.own:
+            return motor_tables.pack(m.fast_table), motor_tables.pack(m.scan_table), m.pass_
+        shape = m if self.own else None
+        fast, slow = self._fast_table(), motor_tables.pack(m.scan_table)
+        registers = m.pass_
+        if moves.reg_a0(self.step_select) != REG_A0[HALF]:
+            self.write((0xA0, moves.reg_a0(self.step_select)))
+        if self.step_select != HALF:
+            slow = motor_tables.pack(scan_table(self.step_select, shape=shape))
+        if (self.exposure > 1 or self.dpi != 3600 or self.pass_lines != session.pass_lines(self.dpi)
+                or self.pass_line_bytes != m.line_bytes):
+            table = scan_table(self.step_select, self.exposure, self.dpi, shape)
+            slow = motor_tables.pack(table)
+            registers = pass_registers(table, self.exposure, self.dpi, self.pass_lines, self.pass_line_bytes, m.pass_,
+                                       m.channel_ticks if self.own else 0)
+        if self.pass_reg02 != 0x30:  # optiscan/backtest.py: MTRREV (0x04) and/or no AGOHOME (0x20) in the pass's reg 0x02 = 30; not the vendor's
+            registers = session.swapped(registers, {"002=30": "002=%02x" % self.pass_reg02})
+        if self.pass_swap:
+            registers = session.swapped(registers, self.pass_swap)
+        if moves.select != HALF:  # the ramp of the chip's own return
+            registers = session.swapped(registers, {"0ae=00 0af=ff": "0ae=%02x 0af=%02x" % tuple(v for _, v in moves.ramp())})
+        return fast, slow, registers
+
+    shutter_set = True  # a 135i: reg 0x15 bit 4, set by the scan-mode table and cleared after a pass
 
     home = False  # a cancelled pass ended with the holder back at the home sensor
 
@@ -438,12 +519,7 @@ class Scan(FrontEnd):
         self.where = "pass, cancelled"
         self.data_end = self.clock()
         try:
-            if self.pass_current is not None:
-                self.write((REG_CURRENT, CURRENT_FULL))
-            self.send([Write(0x8D, 0, b"\x00")])
-            self.io.control_in(0x8E, 0x0018, 1)
-            self.read(REG_STATUS)
-            self.text("003=20", "001=22")
+            self._end_pass(cut=True)
             self._return(cut=True)
         except Aborted as e:  # still the person's cancel, with what went wrong after it
             raise Cancelled(f"cancelled; {e}") from e
@@ -456,6 +532,8 @@ class Scan(FrontEnd):
         """Waits for the chip to bring the holder home. `cut`: the pass was ended early, and the status may read
         STATUS_BACK_CUT, or STATUS_BACK_AT_ONCE when it was ended before the holder had moved off the sensor."""
         back = STATUS_BACK_ANY_CUT if cut else (STATUS_BACK,)
+        if self.model is models.OF135I:
+            return self._return_135i(back, cut)
         self.where = "holder coming back"
         t0 = self.data_end  # the chip turns the holder round when the last line is taken
         limit = RETURN_LIMIT_SECONDS if self.step_select == HALF else RETURN_LIMIT_QUARTER_SECONDS
@@ -474,6 +552,54 @@ class Scan(FrontEnd):
         self.expect(REG_STATUS, *back)
         if self.step_select != HALF:
             self.write((0xA0, moves.reg_a0()))
+        return {"return_seconds": seconds}
+
+
+    def _lights_off(self) -> None:
+        """After the lamp is switched off behind a pass: optiscan/toggle.py switches the infrared light off."""
+
+    def _return_135i(self, back: tuple, cut: bool) -> dict:
+        """The vendor's program does not wait for a 135i's holder: 0.8 s after the scan bit is cleared it clears
+        the shutter bit of reg 0x15 (SHUTTERREG 0x15, 0x10), writes what follows a move and switches the lamp
+        off, all while the chip is bringing the holder home (reg 0x101 = f1: motor on, the loader's sensor
+        clear). Then it only watches, as it does whenever it is idle: regs 0x31 and 0x100 every 0.9 s, and
+        reg 0x101 once reg 0x100 shows the motor stopped. The same here, with the limit of the 135's return: the
+        holder was home 15.0 and 15.6 s after the last data in the owner's two recordings. There the program sent
+        the end of the pass 3 and 7 s after the last data, the holder already on its way; here it follows the
+        data at once, as the vendor's does on a 135."""
+        self.where = "after the pass"
+        self.sleep(PAUSE_135I_AFTER_PASS)
+        self.text("03a=00")
+        self.write((0x15, self.expect(0x15, REG15_135I) & ~SHUTTER_135I))
+        self.sleep(0.011)
+        self.read(0x06)
+        self.text("002=30", *session.AFTER_MOVE)
+        self.shutter_set = False
+        # after a pass of our own the holder may be home already, or the lamp bit read otherwise: only read
+        moving = STATUS_135I_RETURNING if not (cut or self.own) else None
+        for reg in (REG_STATUS, 0x100, REG_STATUS):
+            if reg == REG_STATUS and moving is not None:
+                self.expect(reg, moving)
+            else:
+                self.read(reg)
+        self.text(*self.shape.after_return)
+        self._lights_off()
+        self.where = "holder coming back"
+        t0 = self.data_end
+        while True:
+            self.read(0x31)
+            if not self.read(0x100) & 0x03:
+                break
+            if self.clock() - t0 > RETURN_LIMIT_SECONDS:
+                self.stop()
+                raise Aborted("the holder is not back after %.0f s" % RETURN_LIMIT_SECONDS)
+            self.sleep(PAUSE_135I_IDLE_POLL)
+        seconds = self.clock() - t0
+        self.expect(REG_STATUS, *back)
+        if self.own and (self.step_select != HALF or moves.select != HALF):
+            # the vendor's step select back: its quit and eject, which may follow, do not write reg 0xa0, and their
+            # moves are reckoned in half steps (the passes and moves of ours write it before each)
+            self.write((0xA0, REG_A0[HALF]))
         return {"return_seconds": seconds}
 
 

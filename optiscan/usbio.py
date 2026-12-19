@@ -1,5 +1,6 @@
 """USB transport for the Plustek OpticFilm 135 (07b3:1422); the OpticFilm 135i
-(07b3:1436) is found too, for reading only (optiscan/models.py).
+(07b3:1436) is found too, for reading, and for the steps models.step_allowed lets through
+(optiscan/of135i.py names the step it is about to send; none is proven yet).
 
 Control transfers on endpoint 0 (register reads, GPIO read, vendor control-OUT
 writes), bulk OUT on endpoint 0x02 for table uploads and reads of the interrupt
@@ -164,9 +165,13 @@ class UsbIo:
         except KeyError:
             raise ScannerNotFound(f"USB device {dev.idVendor:04x}:{dev.idProduct:04x} is not a scanner this driver knows") from None
 
+    step: str | None = None  # the sequence being sent (models.STEPS), named by whoever checked the state for it
+
     def _writable(self) -> None:
-        if not self.model.writable:
-            raise MotionRefused(models.NOT_WRITABLE % self.model.name)
+        if not models.step_allowed(self.model, self.step):
+            if self.step is None:
+                raise MotionRefused(models.NOT_WRITABLE % self.model.name)
+            raise MotionRefused(models.STEP_REFUSED % (self.model.name, self.step))
 
     @classmethod
     def open(cls) -> "UsbIo":

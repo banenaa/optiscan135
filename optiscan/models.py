@@ -9,18 +9,24 @@ vendor's sensor speed 2, 10368 at speed 1):
     OpticFilm 135i   07b3:1436   infrared lamp, 7200 per inch across; nothing
                                  here was ever sent to one
 
-For the 135i the package only reads (`status`). Every sequence here replays
-what the vendor's driver sent to a 135; the 135i differs in registers that
-are not understood (docs/protocol.md, "The 135i in the vendor driver of
-2025") and in its motor curve, and there is no recording of one. So writes
-to a 135i are refused (optiscan/usbio.py), with no switch to lift that: a switch
-would send the 135's tables.
+On a 135i the package only reads (`status`): writes to one are refused
+(optiscan/usbio.py) until a sequence has run on an owner's scanner. What is
+written for it, from two owners' recordings of the vendor's programs
+(docs/protocol.md, "The first recordings of a 135i" and after, "The 135i's
+own sequences"):
 
-What is here for the 135i is the groundwork: `resolve` gives the registers
-and named settings of a mode from the vendor's file, the way that reproduces
-the tables recorded from the 135 (tests/test_models.py), and `OF135I` holds
-what comes out different for the 135i. The vendor's files are not part of
-this repository; the tests that read them are skipped where they are absent.
+- `Profile`: what the sequence modules take per model (start-up registers,
+  the fast table of the start-up clock, what the sensors read). The 135's
+  profile is what those modules always sent.
+- the sequences themselves, next to the 135's: `start.ColdStart135i`,
+  `load.Load135i`, `quit.Quit135i`. They are replayed against the owners'
+  recordings (tests/test_135i.py), which are not in the repository.
+
+`resolve` gives the registers and named settings of a mode from the vendor's
+file, the way that reproduces the tables recorded from the 135
+(tests/test_models.py), and the `OF135I_` tables hold what comes out
+different for the 135i. The vendor's files are not part of this repository;
+the tests that read them are skipped where they are absent.
 """
 
 from __future__ import annotations
@@ -30,7 +36,19 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
+from . import motor_tables
+from .tables import AFE_REGS, BASE_REGS, EXT_REGS
+
 VENDOR_ID = 0x07B3
+
+
+class Profile(NamedTuple):
+    """What the vendor's sequences send differently to each model."""
+    base_regs: tuple    # the start-up table, in the order it is written
+    ext_regs: tuple     # registers above 0xff, written after it
+    afe_regs: tuple     # the front end at start-up
+    reg13: int          # written to reg 0x13 when a buffer access ends (the config's SDRAMRefreshTime)
+    start_table: tuple  # step periods of a fast move with the start-up clock
 
 
 class Model(NamedTuple):
@@ -39,6 +57,10 @@ class Model(NamedTuple):
     writable: bool   # sequences of this package were run on it
     config: str      # the vendor's settings file for it
     infrared: bool = False  # has the infrared light (dust from an infrared pass)
+
+    @property
+    def profile(self) -> Profile:
+        return PROFILES[self.product_id]
 
 
 OF135 = Model("OpticFilm 135", 0x1422, True, "ScanInfoVID_07B3_PID_1422.plist")
@@ -49,6 +71,35 @@ NOT_WRITABLE = (
     "this is an %s: only `status` works with it. Nothing in this driver was ever "
     "sent to one, and its registers differ from the 135's (docs/protocol.md)"
 )
+
+# A model that is not writable as a whole is written to step by step (docs/plan.md, item 3): a step is one
+# sequence of this package, and it enters PROVEN for the model once an owner's archive shows it ran on a scanner
+# of that model. Until then a step is sent only by a build made for that trial, which names it in the
+# environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build. Nothing is proven on a 135i yet.
+# "preview" and "frames" are not the vendor's: the 135's passes of a strip (optiscan/framescan.py) on that model
+# "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
+STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "preview", "frames")
+PROVEN: dict = {0x1436: frozenset()}
+TRIAL_VARIABLE = "OPTISCAN_TRIAL"
+STEP_REFUSED = (
+    "this is an %s: `%s` has not run on one yet (docs/plan.md, item 3). It is sent only by a build made for "
+    "that trial (" + TRIAL_VARIABLE + ")"
+)
+
+
+def trial_steps(environ=None) -> frozenset:
+    """The steps this run may try on a model they are not proven on."""
+    import os
+
+    named = (os.environ if environ is None else environ).get(TRIAL_VARIABLE, "")
+    return frozenset(name.strip() for name in named.split(",") if name.strip()) & frozenset(STEPS)
+
+
+def step_allowed(model: "Model", step: str | None, environ=None) -> bool:
+    """Whether the sequence `step` may write to a scanner of `model`."""
+    if model.writable:
+        return True
+    return step is not None and (step in PROVEN.get(model.product_id, ()) or step in trial_steps(environ))
 
 
 def by_product(product_id: int) -> Model:
@@ -113,6 +164,13 @@ def resolve(config: dict, *path: str) -> Settings:
 # The 135i against the 135, from the vendor's files of driver 2.8.8.2
 # (2025-11-18). Start-up tables: registers that differ.
 OF135I_START = {0x35: 0xFB, 0x3B: 0x00, 0x3C: 0x00}
+# Reg 0x37 is not from the file: the driver reads it first and writes 15 with bit 7 as it read it (15 after
+# power-on in two recordings, 95 from a scanner left by an infrared scan; the 135 is sent 21).
+OF135I_REG37 = 0x15
+# The motor curve of the 135i (30, 2500, 180), and its fast tables: half the top rate (the file's
+# MotorBackRatio 50) at twice the tick, which is the table of every fast move in the recordings.
+OF135I_CURVE = (30, 2500, 180)
+OF135I_BACK_RATIO = 50
 # Negative, colour, 3600: registers that differ from the table the 135 is
 # sent (session.SCAN_MODE_TABLE). 0x90-0x92 is EXPB = 11000.
 OF135I_SCAN_MODE = {0x15: 0x90, 0x3B: 0x00, 0x3C: 0x01, 0x90: 0x00, 0x91: 0x2A, 0x92: 0xF8}
@@ -133,3 +191,13 @@ OF135I_NAMED = {
     "WIASUPPORTINT": (None, "1"),
 }
 OF135I_MOTOR_CURVE = ("30,3000,180", "30,2500,180")
+
+
+PROFILES = {
+    OF135.product_id: Profile(BASE_REGS, EXT_REGS, AFE_REGS, 0x0F, motor_tables.STARTUP_MOVE),
+    OF135I.product_id: Profile(
+        tuple((reg, {**OF135I_START, 0x37: OF135I_REG37}.get(reg, value)) for reg, value in BASE_REGS),
+        EXT_REGS, AFE_REGS, 0x0D,
+        motor_tables.curve_table(500, fast=True, curve=OF135I_CURVE, back_ratio=OF135I_BACK_RATIO),
+    ),
+}

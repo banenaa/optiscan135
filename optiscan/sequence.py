@@ -12,8 +12,8 @@ from typing import NamedTuple
 
 import usb.core
 
+from . import models
 from .init import write_afe, write_regs
-from .tables import AFE_REGS
 
 BREQUEST = 0xA0  # the vendor macOS driver's bRequest
 
@@ -104,6 +104,8 @@ class Sequence:
 
     def __init__(self, io, sleep=time.sleep, clock=time.monotonic):
         self.io, self.sleep, self.clock = io, sleep, clock
+        self.model = getattr(io, "model", models.OF135)
+        self.profile = self.model.profile
         self.status: list[tuple[str, int]] = []  # (where, reg 0x101) on every change
         self.where = BEFORE_ANY_WRITE
         self.stop_sent = False
@@ -157,11 +159,11 @@ class Sequence:
     def end_access(self) -> None:
         self.io.control_out(0x8C, 0x10, b"\x0d")
         self.io.control_out(0x8C, 0x13, b"\x0d")
-        for pair in ((0x0B, 0x64), (0x13, 0x0F), (0x0B, 0x6C)):
+        for pair in ((0x0B, 0x64), (0x13, self.profile.reg13), (0x0B, 0x6C)):
             self.write(pair)
 
     def front_end(self) -> None:
-        for addr, value in AFE_REGS:
+        for addr, value in self.profile.afe_regs:
             t = write_afe(addr, value)
             self.io.control_out(t.value, t.index, t.data)
 

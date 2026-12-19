@@ -1,0 +1,304 @@
+"""The OpticFilm 135i from the command line: where it stands, by reads alone, and the vendor's steps for it.
+
+A 135i is not writable as a whole (optiscan/models.py). Each step here (start, load, scan, eject, quit) is one of
+the vendor's sequences written from an owner's recordings (docs/protocol.md, "The 135i's own sequences"), and is
+sent only when
+
+- the step is proven on a 135i or this build was made to try it (models.step_allowed, OPTISCAN_TRIAL);
+- the state read just before is one a recording has that step start from (`stage`), with nothing written to find
+  it out;
+- QuickScan Plus is not running (checked by the caller, optiscan/__main__.py).
+
+Every step is logged transfer by transfer in the format of the usbtrace recordings (optiscan/runlog.py) into the
+run's directory, with a .json of what was read before and after and what the step measured: the owner's archive
+of a trial is that directory. A step that stops (optiscan/sequence.py: the motor stop is sent when a move or a
+pass goes wrong) leaves the same files, with the reason.
+
+Nothing of this was ever sent to a scanner.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from . import load as load_seq
+from . import models, quit as quit_seq, runlog, scan as scan_seq, session, start as start_seq, toggle
+from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, STATUS_IDLE, Aborted
+
+# What is read to tell the stage. The vendor's program reads the gpio and regs 0x37, 0x101 before its start, and
+# regs 0x31, 0x100, 0x101 whenever it is idle; reg 0x32 before every use of the sensors. The others are what the
+# sequences wrote last: no recording reads them, so they are written down and not judged.
+JUDGED = (0x37, 0x31, 0x32, 0x100, 0x101)
+NOTED = (0x01, 0x02, 0x03, 0x09, 0x33)
+STANDBY_LOW = {True: 0x77, False: 0x7F}  # reg 0x31 as quit.Quit135i leaves it, with a holder and with none
+REG31_AWAKE = 0xF7
+REG32_LOADED = (0x05, 0x1D)  # after the load that follows a cold start, and a warm one
+REG32_AFTER_SCAN = quit_seq.REG32_135I_SCAN  # after a first scan of a session, at 3600 and at 1200
+EJECT_BYTE = 0x44
+DPIS = (3600, 1200)
+# the stages each step starts from (`stage`); anywhere else it sends nothing
+STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder"), "scan": ("loaded",),
+               "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan")}
+
+
+class Refused(Exception):
+    """Nothing was sent."""
+
+
+def read_state(io) -> dict:
+    state = {"gpio": io.read_gpio(BREQUEST)}
+    state.update({"%03x" % reg: io.read_reg(reg, BREQUEST) for reg in JUDGED + NOTED})
+    return state
+
+
+def stage(state: dict) -> tuple[str, str]:
+    """(name, why) from `read_state`. Names: "cold", "warm", "warm, holder" (a start is on record from there:
+    start.start_kind_135i), "started" (after a start with no holder: push the holder in and load), "started,
+    holder" (after the start-up move: the same), "loaded", "after scan" (the holder home after a pass) and
+    "other", with the reason nothing starts from there."""
+    gpio, reg37, reg31, reg32, reg100, reg101 = (state[k] for k in ("gpio", "037", "031", "032", "100", "101"))
+    if reg101 & MOTORENB:
+        return "other", "the motor is running (reg 0x101 bit 0)"
+    asleep = not reg31 & 0x80  # the standby bit low: just switched on, or closed by the program
+    if asleep or reg101 & ~LOADER == start_seq.COLD_135I[0x101]:
+        try:
+            kind = start_seq.start_kind_135i(gpio, reg37, reg101)
+        except ValueError as e:
+            return "other", str(e)
+        if kind != "cold" and reg31 != STANDBY_LOW[kind == "warm, holder"]:
+            return "other", "reg 0x31 = %02x: not as the quit leaves a scanner" % reg31
+        return kind, ""
+    # after a start the program reads nothing until the holder is pushed in: only regs 0x32 and 0x101 are known
+    if reg101 == start_seq.STATUS_NO_HOLDER and reg32 == start_seq.PINS_135I[False][1]:
+        return "started", ""
+    if reg101 == STATUS_IDLE | FEEDFSH and reg32 == load_seq.REG32_135I_WARM:
+        return "started, holder", ""
+    if (reg31, reg100) != (REG31_AWAKE, 0xF0):  # the idle reads of the program with a holder inside
+        return "other", "regs 0x31 = %02x and 0x100 = %02x are on no recording of an idle scanner" % (reg31, reg100)
+    lamp_off = reg101 & ~LAMP
+    if lamp_off == STATUS_IDLE and reg32 in REG32_LOADED:
+        return "loaded", ""
+    if lamp_off == STATUS_IDLE | FEEDFSH and reg32 == REG32_AFTER_SCAN:
+        return "after scan", ""
+    return "other", "regs 0x32 = %02x and 0x101 = %02x together are on no recording" % (reg32, reg101)
+
+
+class Run:
+    """One step on one scanner: the checks, the log, the files."""
+
+    def __init__(self, io, out: Path, sleep=time.sleep, clock=time.monotonic, say=print, environ=None):
+        self.io, self.out, self.sleep, self.clock, self.say, self.environ = io, Path(out), sleep, clock, say, environ
+
+    def _begin(self, step: str, wanted: tuple) -> tuple:
+        """The gate and the state check, then the log. Returns (logged io, state, stage)."""
+        model = self.io.model
+        if not models.step_allowed(model, step, self.environ):
+            raise Refused(models.STEP_REFUSED % (model.name, step))
+        self.out.mkdir(parents=True, exist_ok=True)
+        logged = runlog.Logged(self.io, self.out / time.strftime(f"usb-%Y%m%d-%H%M%S-{step}.log"), self.clock)
+        state = read_state(logged)
+        name, why = stage(state)
+        logged.note("stage %s %s" % (name, why))
+        if name not in wanted:
+            logged.close()
+            raise Refused("the scanner is not where `%s` starts from (%s): it reads as \"%s\"%s"
+                          % (step, ", ".join(wanted), name, ": " + why if why else ""))
+        logged.step = step
+        return logged, state, name
+
+    def _end(self, step: str, logged, before: dict, result: dict | None, stopped: Exception | None, status) -> dict:
+        try:
+            after = read_state(logged)
+        except Exception as e:  # the scanner gone: the files still say what happened
+            after = {"error": str(e)}
+        logged.io.step = None
+        logged.close()
+        report = {"model": self.io.model.name, "step": step, "log": logged.path.name, "before": before, "after": after,
+                  "stage_after": stage(after)[0] if "error" not in after else None,
+                  "stopped": str(stopped) if stopped else None, "status": [list(pair) for pair in status],
+                  **{k: v for k, v in (result or {}).items() if isinstance(v, (int, float, str, bool, list, tuple, type(None)))}}
+        (self.out / f"{step}.json").write_text(json.dumps(report, indent=1))
+        return report
+
+    def _run(self, step: str, wanted: tuple, make, prepare=None) -> dict:
+        logged, before, name = self._begin(step, wanted)
+        run, result, stopped = None, None, None
+        try:
+            if prepare:
+                prepare(logged, name)
+            run = make(logged, name)
+            result = run.run()
+        except Aborted as e:
+            stopped = e
+            logged.note("stopped: %s" % e)
+        report = self._end(step, logged, before, result, stopped, run.status if run else [])
+        if stopped:
+            raise Stopped(str(stopped), report)
+        return {**(result or {}), **report}
+
+    # the steps
+
+    def start(self) -> dict:
+        def prepare(io, name):
+            io.open_like_vendor()
+            self.sleep(start_seq.PAUSE_AFTER_OPEN)
+
+        r = self._run("start", STARTS_FROM["start"],
+                      lambda io, name: start_seq.ColdStart135i(io, self.sleep, self.clock), prepare)
+        return r
+
+    def load(self, wait_seconds: float, wait=None) -> dict:
+        """`wait(io, seconds)`: another wait for the insert signal than load.wait_for_insert (one that can be
+        cancelled: optiscan/driver135i.py)."""
+        wait = wait or (lambda io, seconds: load_seq.wait_for_insert(io, seconds, self.clock))
+
+        def prepare(io, name):
+            io.join()
+            self.say(f"push the holder in until it stops (waiting {wait_seconds:.0f} s for the scanner's signal)")
+            if not wait(io, wait_seconds):
+                raise Aborted("before any write: no insert signal came")
+            self.sleep(load_seq.PAUSE_AFTER_SIGNAL)
+            state = tuple(io.read_reg(reg, BREQUEST) for reg in load_seq.AFTER_START_REGS)
+            reason = load_seq.after_start_problem_135i(state, warm=name == "started, holder")
+            if reason:
+                raise Aborted("before any write: " + reason)
+
+        return self._run("load", STARTS_FROM["load"],
+                         lambda io, name: load_seq.Load135i(io, self.sleep, self.clock, warm=name == "started, holder"), prepare)
+
+    def scan(self, dpi: int = 3600, on_data=None, infrared: bool = False) -> dict:
+        """The vendor's scan into pass.raw of the run's directory. `infrared`: its scan with infrared
+        (optiscan/toggle.py, 3600 only): the lines as they come into toggle.raw, an infrared and a colour line in
+        turn, of which pass.raw and infrared.raw are made afterwards (optiscan/picture/infrared.py)."""
+        step = "infrared" if infrared else "scan"
+        if infrared and dpi != 3600:
+            raise Refused("a 135i's scan with infrared is on record at 3600 dpi only")
+        if dpi not in DPIS:
+            raise Refused(f"a 135i is scanned at {' or '.join(map(str, DPIS))} dpi: no recording of a first scan has {dpi}")
+        if not models.step_allowed(self.io.model, step, self.environ):
+            raise Refused(models.STEP_REFUSED % (self.io.model.name, step))
+        shape = session.shape(self.io.model, dpi, toggle=infrared)
+        total, got, raw = shape.lines * shape.line_bytes, [0], self.out / ("toggle.raw" if infrared else "pass.raw")
+        runs, files = [], []
+
+        def sink(data: bytes) -> None:
+            if not files:
+                files.append(open(raw, "wb"))  # with the first data: a refused scan leaves no file
+            files[0].write(data)
+            got[0] += len(data)
+            if on_data:
+                on_data(got[0], total)
+
+        def make(io, name):
+            io.join()
+            lamp_on = bool(io.read_reg(0x101, BREQUEST) & LAMP)
+            if infrared:
+                runs.append(toggle.ToggleScan(io, sink, self.sleep, self.clock, lamp_on=lamp_on))
+            else:
+                runs.append(scan_seq.Scan(io, sink, self.sleep, self.clock, lamp_on=lamp_on, dpi=dpi))
+            return runs[0]
+
+        try:
+            r = self._run(step, STARTS_FROM[step], make)
+        finally:
+            for f in files:
+                f.close()
+            for run in runs:
+                for name, data in {**run.lines, **run.blocks}.items():
+                    (self.out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
+                (self.out / "pass.json").write_text(json.dumps({
+                    "model": self.io.model.name, "dpi": dpi, "line_pixels": shape.line_pixels,
+                    "lines": got[0] // shape.line_bytes // (2 if infrared else 1), "of_lines": shape.lines // (2 if infrared else 1),
+                    **({"infrared": "toggle"} if infrared else {})}, indent=1))
+        lines = got[0] // shape.line_bytes
+        split = None
+        if infrared and lines >= 2:
+            try:  # the scan is on disk in any case: where numpy is missing (the scanner tester) toggle.raw is all
+                import numpy as np
+                from .picture import infrared as picture
+
+                both = np.memmap(raw, dtype="<u2", mode="r")[: lines // 2 * 2 * shape.line_pixels * 3].reshape(-1, shape.line_pixels, 3)
+                split = picture.write_toggle(both, self.out)
+                del both
+            except Exception as e:
+                self.say(f"the lines are in {raw.name}; they were not split into pass.raw and infrared.raw ({type(e).__name__}: {e})")
+        return {**r, "raw": str(self.out / "pass.raw") if split or not infrared else str(raw), "lines": lines, "of_lines": shape.lines}
+
+    def eject(self) -> dict:
+        return self._run("eject", STARTS_FROM["eject"], lambda io, name: quit_seq.Quit135i(
+            io, self.sleep, self.clock, after_scan=name == "after scan", standby=False), lambda io, name: io.join())
+
+    def quit(self) -> dict:
+        def make(io, name):
+            return quit_seq.Quit135i(io, self.sleep, self.clock, holder=name != "started", after_scan=name == "after scan")
+
+        return self._run("quit", STARTS_FROM["quit"], make, lambda io, name: io.join())
+
+
+class Stopped(Exception):
+    """A step ended early; `report` is what its .json holds."""
+
+    def __init__(self, reason: str, report: dict):
+        super().__init__(reason)
+        self.report = report
+
+
+# ---- the command line -----------------------------------------------------------------------------------------
+
+def _hx(state: dict) -> str:
+    return "  ".join(f"{k}={v:02x}" for k, v in state.items() if isinstance(v, int))
+
+
+def _trail(status) -> str:
+    return "reg 0x101: " + "  ".join(f"{v:02x} ({where})" for where, v in status)
+
+
+def command(io, args, say=print, sleep=time.sleep, clock=time.monotonic) -> int:
+    """`python -m optiscan <command>` with a 135i on USB. 0 done, 5 stopped, 7 nothing sent."""
+    cmd = args.cmd
+    if cmd == "stage":
+        state = read_state(io)
+        name, why = stage(state)
+        say(_hx(state))
+        say(f"stage: {name}" + (f" ({why})" if why else ""))
+        return 0
+    if cmd not in ("start", "load", "scan", "eject", "quit", "session"):
+        say(f"`{cmd}` is not written for an {io.model.name}: start, load, scan, eject, quit, session and stage are")
+        return 7
+    out = getattr(args, "out", None) or Path("local/scans") / time.strftime("%Y%m%d-%H%M%S-135i")
+    run = Run(io, out, sleep, clock, say)
+    seen = [0]
+
+    def progress(got: int, total: int) -> None:
+        if got * 20 // total != seen[0] * 20 // total:
+            say(f"pass: {got * 100 // total} %")
+        seen[0] = got
+
+    steps = {
+        "start": run.start, "load": lambda: run.load(getattr(args, "wait", 60.0)),
+        "scan": lambda: run.scan(getattr(args, "dpi", 3600), progress, bool(getattr(args, "infrared", False))),
+        "eject": run.eject, "quit": run.quit,
+    }
+    order = ("start", "load", "scan", "quit") if cmd == "session" else (cmd,)
+    if cmd == "scan" and not getattr(args, "keep", False):
+        order = ("scan", "quit")
+    for step in order:
+        try:
+            r = steps[step]()
+        except Refused as e:
+            say(f"nothing sent: {e}")
+            return 7
+        except Stopped as e:
+            say(f"{step} stopped: {e}")
+            say(_trail(e.report["status"]))
+            say("after:  " + _hx(e.report["after"]))
+            say(f"the log of the run is in {out}")
+            return 5 if "before any write" not in str(e) else 7
+        say(f"{step}: done" + (", move %.3f s" % r["move_seconds"] if r.get("move_seconds") else "")
+            + (", %d lines of %d in %.1f s, holder back after %.1f s" % (r["lines"], r["of_lines"], r["pass_seconds"], r["return_seconds"]) if step == "scan" else ""))
+        say(_trail(r["status"]))
+        say("after:  " + _hx(r["after"]) + f"  (stage: {r['stage_after']})")
+    say(f"the log of the run is in {out}")
+    return 0

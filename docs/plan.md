@@ -53,6 +53,25 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     `infrared.raw`, the marks of the Dust window from it, the settings Infrared capture and its mode, the model in
     the Scanner panel; the stand-in scan `local/scans/135i-ir-20261217` (one Toggle frame, another owner's unit).
     Left: the repair from those marks judged on the frame.
+  - **Written** (2026-12-19, `docs/protocol.md`, "The 135i's own sequences"; replayed against the first owner's
+    recordings, sent to no scanner): of step 1 the profile (`models.Profile`, `session.Shape`); of step 2 the cold
+    start with no holder, the load of a holder pushed in afterwards, the quit with no scan made, and the transfers
+    of the whole session at 3600 as a table, the scan that measures and drives (`calibrate.FrontEnd`,
+    `scan.Scan` on the 135i's shape and levels, both plain recordings replayed with reads and pauses) and the quit
+    after it. Also written that day: the model check as proven steps and trial builds
+    (`models.step_allowed`, `OPTISCAN_TRIAL`), the stage from reads alone and the commands for a 135i
+    (`optiscan/of135i.py`), the log of every step in the usbtrace format (`optiscan/runlog.py`), the start of a
+    scanner the program had closed on with its start-up move, the load after it, 1200 dpi, the eject. Steps 1
+    and 2 are written but for: the load with the lamp on, 1800 and a second scan of a session (recorded only
+    together), a stop in a pass (not recorded). Next is T0-T3 with the owner, then step 3. Steps 3 and 8 were written the same day at the author's word, on the 135's mechanics
+    (`framescan.FramePasses` on a 135i's numbers, `optiscan/driver135i.py` for the editor: the preview that stays at
+    the far end, the frames on the way back; steps `preview` and `frames` of the gate), tested on the model of
+    the scanner only; they wait for start, load and the vendor's scan to pass on the owner's scanner first. Step 5
+    was written that day too, as the vendor's Mac program made it (`optiscan/toggle.py`, `scan --infrared`, step
+    `infrared` of the gate), and so were the two ways an owner tries all of it: Scanner Tester 0.6.0 with the
+    driver's commands one at a time (`tools/tester/drive.py`) and a trial build of the app
+    (`TRIAL=... zsh packaging/macos/build.sh`). Built on the author's Mac for both kinds of Mac; not published.
+    Order for an owner: the tester first (state, moves, 1200, 3600, infrared), the app after its archive is read.
   - **To write, in this order** (each tried on recordings standing in for the scanner):
     1. A profile per model in `optiscan/models.py` for the sequence modules (registers, clock and its time limits,
        32 shading banks, `MAXWD` and `BUFSEL`, motor curve and ticks, front end, levels, row shift); the model

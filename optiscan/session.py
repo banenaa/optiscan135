@@ -9,6 +9,10 @@ front-end codes and shading tables the driver computed from what it measured.
 tests/test_session.py rebuilds both traces from the start, the load and this
 module, transfer for transfer.
 
+The 135i is sent the same session with a handful of values of its own (`SHAPES`, from an owner's recordings of
+QuickScan Plus 2.8.8.1 and 2.8.8.2; tests/test_135i.py rebuilds their passes at 3600): every function takes the
+model, and the 135's transfers are the default.
+
 Nothing here talks to the scanner; optiscan/calibrate.py, scan.py and quit.py
 send these transfers. The vendor's SPI flash requests (wValue 0x8b: an
 identification read at start, a
@@ -23,7 +27,7 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from . import init, motor_tables, shading
+from . import init, models, motor_tables, shading
 from .sequence import START, Bulk, Write
 
 LINE_PIXELS = 5184
@@ -204,31 +208,179 @@ PASS = (
 QUIT_MOVE = "002=18 0ae=00 0af=ff 03d=00 03e=0c 03f=12"
 
 
-def scan_setup() -> list:
+def buffer_layout(banks: int) -> tuple:
+    """Regs 0xd0-0xf8 (CLOCK_BLOCK) for `banks` banks of 0x2000 bytes kept for the shading table, as the vendor's
+    CScan::SDRAMPreSetting lays the chip's memory out: ten banks of motor tables, the shading table from bank 10,
+    then six line buffers of equal length. 8 banks give the 135's block, 32 the 135i's."""
+    first = 40 + 4 * banks
+    seg = (16384 - first) // 6
+    edges = [first + k * seg for k in range(6)]
+    lines = ["0d0=0a", "0d1=0a", "0d2=0a"]
+    for k, start in enumerate(edges):
+        end = start + seg - 1
+        lines.append(f"{0xE0 + 4 * k:03x}={start >> 8:02x} {0xE1 + 4 * k:03x}={start & 0xFF:02x}")
+        lines.append(f"{0xE2 + 4 * k:03x}={end >> 8:02x} {0xE3 + 4 * k:03x}={end & 0xFF:02x}")
+    return (*lines, "0f8=05")
+
+
+class Shape(NamedTuple):
+    """What a session sends differently to each model."""
+    line_pixels: int      # a line of the shading scans and of the pass
+    access: int           # the second end-of-access value of the scan set-up
+    mode_table: tuple
+    afe: tuple            # the front end when a scan is requested
+    reg32: tuple          # reg 0x32 with the home sensor selected, and with the loader's
+    clock_block: tuple
+    cal_short: tuple
+    cal_line: tuple
+    cal_dark: tuple
+    cal_white: tuple
+    pass_: tuple
+    fast_table: tuple     # step periods of the fast moves with the scan clock
+    scan_table: tuple
+    pass_end: tuple       # register lines after the last read, before the bulk reset (0x8d)
+    return_end: tuple     # after the holder is back, before reg 0x02 = 30
+    after_return: tuple   # after the registers that follow a move
+    lines: int = SCAN_LINES  # of the pass
+    read_lines: int = 16     # lines asked for in one read request of the pass
+    # for the passes and moves that are not the vendor's (optiscan/scan.py, optiscan/framescan.py): its arithmetic
+    tick_ns: int = 400       # the motor counter's tick in the scan table
+    fast_tick_ns: int = 400  # and the one the vendor's driver reckons the fast table with
+    curve: tuple = motor_tables.CURVE
+    back_ratio: int | None = None  # per cent of the curve in fast moves; None: optiscan/moves.py's (the 135)
+    channel_ticks: int = 0   # regs 0x90-0x92 at the vendor's line period (0: the registers stay zero)
+
+    @property
+    def line_bytes(self) -> int:
+        return self.line_pixels * 6
+
+
+# The 135i (owner's recordings of 2026-12-17 and 2026-12-18): the clock of 60 MHz (reg 0x0b = 8c), reg 0x15 = 90
+# with the shutter bit, `EXPB` 11000 in regs 0x90-0x92, 32 banks of shading, a line of 5256 pixels for the shading
+# lines and the pass (the front-end shots keep 5184), front-end gain codes 1c and offsets 80 to begin with. MAXWD
+# (regs 0x29-0x2a) is 10807 + pixels / 2 with these buffers; reg 0x2b is the vendor's SetBUFSEL.
+_MODE_135I = (
+    "01c=00 002=78 03d=00 03e=00 03f=01 07d=00 07e=36 07f=b0 08a=00 08b=00 08c=00 08d=00 08e=00 08f=00 090=00 091=2a 092=f8 001=22 004=02 005=48 006=f8 007=00 008=00 009=00 00a=48 00b=8c 00c=00 00d=00 011=00 012=04 013=08 014=01",
+    *swapped(SCAN_MODE_TABLE[1:], {"015=80": "015=90", "03b=ff": "03b=00", "03c=3f": "03c=01"}),
+)
+_LINE_135I = {"086=14 087=63": "086=14 087=ab", "029=34 02a=97": "029=34 02a=7b"}
+
+SHAPES = {
+    models.OF135.product_id: Shape(
+        LINE_PIXELS, 0x0C, SCAN_MODE_TABLE, init.AFE_REGS, ("032=9d", "032=9f"), CLOCK_BLOCK,
+        CAL_SHORT, CAL_LINE, CAL_DARK, CAL_WHITE, PASS, motor_tables.FAST_AT_SCAN, motor_tables.SCAN, (), (), (),
+    ),
+    models.OF135I.product_id: Shape(
+        5256, 0x0E, _MODE_135I,
+        tuple((addr, models.OF135I_AFE.get(addr, value)) for addr, value in init.AFE_REGS),
+        ("032=95", "032=97"), buffer_layout(32),
+        swapped(CAL_SHORT, {"029=2b 02a=77": "029=2b 02a=37"}),
+        swapped(CAL_LINE, {"029=34 02a=97": "029=34 02a=57"}),
+        swapped(CAL_DARK, {**_LINE_135I, "01d=00": "01d=01"}),
+        swapped(CAL_WHITE, {**_LINE_135I, "01d=00": "01d=01", "0a5=05": "0a5=04", "0ab=05": "0ab=04", "02b=13": "02b=1f"}),
+        swapped(PASS, {**_LINE_135I, "0a5=03": "0a5=06", "0ab=03": "0ab=06", "091=00 092=00": "091=2a 092=f8", "02b=10": "02b=1f"}),
+        motor_tables.curve_table(532, fast=True, curve=models.OF135I_CURVE, back_ratio=models.OF135I_BACK_RATIO),
+        motor_tables.curve_table(266, fast=False, curve=models.OF135I_CURVE, slowest_period=motor_tables.SCAN_PERIOD),
+        ("001=22",), ("03a=00", "015=80"), ("003=00",),
+        tick_ns=266, fast_tick_ns=532, curve=models.OF135I_CURVE, back_ratio=models.OF135I_BACK_RATIO, channel_ticks=11000,
+    ),
+}
+
+
+# The 135i at 1200 dpi (two recordings of a first scan of a session, 2026-12-17 and 2026-12-18, the same to the
+# byte): a line of 1752 pixels (regs 0x2c-0x2d = 400) and 12073 lines; `MAXWD` is 10807 + pixels / 4 in every shot
+# (above 2400 across: pixels / 2); reg 0x1d stays 00; regs 0xa5, 0xab and 0x2b by the vendor's arithmetic
+# (scan.step_count, scan.buffer_select); the holder three times as fast (step period 2333). A read request asks
+# for as many lines as fit 0x80000 bytes: 49 (16 at 3600, on the 135 too).
+_LINE_135I_1200 = {"02c=04 02d=b0": "02c=01 02d=90", "029=34 02a=7b": "029=2b 02a=ed"}
+
+
+def _shape_135i_1200() -> Shape:
+    m = SHAPES[models.OF135I.product_id]
+    return m._replace(
+        line_pixels=1752,
+        cal_short=swapped(m.cal_short, {"029=2b 02a=37": "029=2a 02a=b7"}),
+        cal_line=swapped(m.cal_line, {"029=34 02a=57": "029=2f 02a=47"}),
+        cal_dark=swapped(m.cal_dark, {**_LINE_135I_1200, "01d=01": "01d=00", "02b=04": "02b=02"}),
+        cal_white=swapped(m.cal_white, {**_LINE_135I_1200, "01d=01": "01d=00", "0a5=04": "0a5=0b", "0ab=04": "0ab=0b", "02b=1f": "02b=0d"}),
+        pass_=swapped(m.pass_, {**_LINE_135I_1200, "0a5=06": "0a5=23", "0ab=06": "0ab=23", "02b=1f": "02b=14", "026=8d 027=7b": "026=2f 027=29"}),
+        scan_table=motor_tables.curve_table(266, fast=False, curve=models.OF135I_CURVE, slowest_period=motor_tables.SCAN_PERIOD // 3),
+        lines=pass_lines(1200), read_lines=49,
+    )
+
+
+SHAPES_BY_DPI = {(models.OF135I.product_id, 1200): _shape_135i_1200()}
+
+
+# The 135i's scan with infrared, "Toggle" (one recording of the vendor's Mac program, 2026-12-18; docs/protocol.md,
+# "The 135i recordings worked through"): reg 0x0c = 01 and reg 0x19 bit 3 make the chip take an infrared line and
+# a colour line in turn, each with a shading table of its own (64 banks; the second at bank 26, reg 0xd1 = 1a).
+# Every shot is two lines, the dark and white lines 256, the pass 2 x 36219 - 40; `MAXWD` follows the buffers
+# (4 x 2681 - 1 + pixels / 2); a pair of lines is one line of 3600 on the holder, so the step period is 14000.
+_MAXWD_TOGGLE = {"029=34 02a=7b": "029=34 02a=27"}
+TOGGLE_LINES = 2 * SCAN_LINES - 40
+
+
+def _shape_135i_toggle() -> Shape:
+    m = SHAPES[models.OF135I.product_id]
+    return m._replace(
+        mode_table=swapped(m.mode_table, {"00c=00": "00c=01", "019=00": "019=08", "032=9f": "032=bf"}),
+        clock_block=("0d0=0a", "0d1=1a", *buffer_layout(64)[3:]),
+        cal_short=(m.cal_short[0].replace(" 00d=04", "") + " 027=02", "028=00 029=2a 02a=e3 02b=01"),
+        cal_line=swapped(m.cal_line, {"027=01": "027=02", "029=34 02a=57": "029=34 02a=03"}),
+        cal_dark=swapped(m.cal_dark, {**_MAXWD_TOGGLE, "026=00 027=80": "026=01 027=00"}),
+        cal_white=swapped(m.cal_white, {**_MAXWD_TOGGLE, "026=00 027=80": "026=01 027=00"}),
+        pass_=swapped(m.pass_, {**_MAXWD_TOGGLE, "0a5=06": "0a5=03", "0ab=06": "0ab=03", "02b=1f": "02b=1b",
+                                "025=00 026=8d 027=7b": "025=%02x 026=%02x 027=%02x" % tuple(TOGGLE_LINES.to_bytes(3, "big"))}),
+        scan_table=motor_tables.curve_table(266, fast=False, curve=models.OF135I_CURVE, slowest_period=2 * motor_tables.SCAN_PERIOD),
+        lines=TOGGLE_LINES,
+    )
+
+
+SHAPES_TOGGLE = {models.OF135I.product_id: _shape_135i_toggle()}
+
+
+def shape(model=models.OF135, dpi: int = 3600, toggle: bool = False) -> Shape:
+    """What `model` is sent in a scan at `dpi`. Other than 3600 only where a recording has it. `toggle`: the scan
+    with infrared lines in turn (a 135i at 3600)."""
+    if toggle:
+        if dpi != 3600 or model.product_id not in SHAPES_TOGGLE:
+            raise ValueError(f"no recording of an {model.name} has a scan with infrared at {dpi} dpi")
+        return SHAPES_TOGGLE[model.product_id]
+    if dpi == 3600:
+        return SHAPES[model.product_id]
+    try:
+        return SHAPES_BY_DPI[model.product_id, dpi]
+    except KeyError:
+        raise ValueError(f"no recording of an {model.name} has a scan at {dpi} dpi") from None
+
+
+def scan_setup(model=models.OF135, dpi: int = 3600) -> list:
     """Scan requested: lamp on, scan-mode registers, front end reset."""
-    ops: list = _end_access(0x0D) + [_w("003=30"), _w("003=30"), _w("031=f7")] + _end_access(0x0C)
-    ops += [_w(t) for t in SCAN_MODE_TABLE]
-    ops += [Write(*init.write_afe(addr, value)) for addr, value in init.AFE_REGS]
-    ops += [_w("032=9d")]
+    m = shape(model, dpi)
+    ops: list = _end_access(0x0D) + [_w("003=30"), _w("003=30"), _w("031=f7")] + _end_access(m.access)
+    ops += [_w(t) for t in m.mode_table]
+    ops += [Write(*init.write_afe(addr, value)) for addr, value in m.afe]
+    ops += [_w(m.reg32[0])]
     return ops
 
 
-def _clock() -> list:
-    return [_w(t) for t in CLOCK_BLOCK]
+def _clock(model=models.OF135) -> list:
+    return [_w(t) for t in shape(model).clock_block]
 
 
 def _shot(length: int, mode: str = "001=03", after: str = "001=02") -> list:
     return [_w(mode), START] + _read(length) + [_w(after)]
 
 
-def calibrate_front_end(cal: Calibration) -> list:
+def calibrate_front_end(cal: Calibration, model=models.OF135, dpi: int = 3600) -> list:
     """Five single-line scans: offsets, gains, offsets again."""
-    short = CAL_PIXELS * 6
-    ops: list = _clock() + [_w(t) for t in CAL_SHORT] + _afe(2, (0, 0, 0)) + _afe(5, (0x80,) * 3)
+    m, short = shape(model, dpi), CAL_PIXELS * 6
+    ops: list = _clock(model) + [_w(t) for t in m.cal_short] + _afe(2, (0, 0, 0)) + _afe(5, (0x80,) * 3)
     ops += [_w("00d=05"), _w("00d=05"), _w("00d=07")] + _shot(short)
     ops += _afe(5, (0xFF,) * 3) + [_w("00d=07")] * 3 + _shot(short)
     ops += _afe(5, cal.pre_offsets)
-    ops += _clock() + [_w(t) for t in CAL_LINE] + _afe(2, (0, 0, 0)) + [_w("00d=07")] * 2 + _shot(LINE_BYTES)
+    ops += _clock(model) + [_w(t) for t in m.cal_line] + _afe(2, (0, 0, 0)) + [_w("00d=07")] * 2 + _shot(LINE_BYTES)
     ops += _afe(2, cal.gains) + [_w(CAL_SHORT_WINDOW)] + _afe(5, (0x80,) * 3) + [_w("00d=07")] * 3 + _shot(short)
     ops += _afe(5, (0xFF,) * 3) + [_w("00d=07")] * 3 + _shot(short)
     ops += _afe(5, cal.offsets)
@@ -241,50 +393,55 @@ def _upload_shading(wire: bytes) -> list:
     return [_setup(shading.ADDRESS, announced, True), Bulk(wire[:split]), Bulk(wire[split:])]
 
 
-def calibrate_shading(cal: Calibration) -> list:
+def calibrate_shading(cal: Calibration, model=models.OF135, dpi: int = 3600) -> list:
     """128 dark lines, dark table up, 128 white lines, final table up."""
-    block = SHADING_LINES * LINE_BYTES
+    m = shape(model, dpi)
+    block = SHADING_LINES * m.line_bytes
     ops: list = [_w("003=20"), Wait("0.3 s for the lamp to go dark")]
-    ops += _clock() + [_w(t) for t in CAL_DARK] + _afe(5, cal.dark_offsets) + _shot(block)
+    ops += _clock(model) + [_w(t) for t in m.cal_dark] + _afe(5, cal.dark_offsets) + _shot(block)
     ops += _upload_shading(cal.dark_table)
     ops += [_w("003=30")] + _afe(5, cal.white_offsets)
-    ops += _clock() + [_w(t) for t in CAL_WHITE] + _shot(block, mode="001=23", after="001=22")
+    ops += _clock(model) + [_w(t) for t in m.cal_white] + _shot(block, mode="001=23", after="001=22")
     ops += _upload_shading(cal.final_table)
     return ops
 
 
-def scan_pass() -> list:
+def scan_pass(model=models.OF135, dpi: int = 3600) -> list:
     """Motor tables, start, read 36219 lines, lamp off, holder back home."""
-    ops: list = [_w("00a=48")] + _clock()
+    m = shape(model, dpi)
+    ops: list = [_w("00a=48")] + _clock(model)
     for address in TABLE_FAST:
-        ops += _table(address, motor_tables.FAST_AT_SCAN)
+        ops += _table(address, m.fast_table)
     for address in TABLE_SCAN:
-        ops += _table(address, motor_tables.SCAN)
-    ops += [_w("003=30")] + [_w(t) for t in PASS] + [_w("001=23"), START]
-    left = SCAN_LINES * LINE_BYTES
+        ops += _table(address, m.scan_table)
+    ops += [_w("003=30")] + [_w(t) for t in m.pass_] + [_w("001=23"), START]
+    left = m.lines * m.line_bytes
     while left:
-        n = min(left, READ_CHUNK)
+        n = min(left, m.read_lines * m.line_bytes)
         ops += _read(n)
         left -= n
+    ops += [_w(t) for t in m.pass_end]
     ops += [Write(0x8D, 0, b"\x00"), _w("003=20"), _w("001=22")]
     ops += [Wait("holder back at the loader sensor, motor stopped (about 12 s)")]
-    ops += [_w("002=30")] + [_w(t) for t in AFTER_MOVE]
+    ops += [_w(t) for t in m.return_end]
+    ops += [_w("002=30")] + [_w(t) for t in AFTER_MOVE] + [_w(t) for t in m.after_return]
     return ops
 
 
-def quit_move() -> list:
+def quit_move(model=models.OF135, dpi: int = 3600) -> list:
     """What the driver does when the application quits: 3090 steps."""
+    m = shape(model, dpi)
     ops: list = [_w("003=00"), _w("003=00"), _w("031=77")]
-    ops += [_w("032=9d"), _w("036=fc"), _w("033=8e"), _w("032=9f"), _w("009=08"), _w(QUIT_MOVE)]
+    ops += [_w(m.reg32[0]), _w("036=fc"), _w("033=8e"), _w(m.reg32[1]), _w("009=08"), _w(QUIT_MOVE)]
     for address in TABLE_FAST:
-        ops += _table(address, motor_tables.FAST_AT_SCAN)
+        ops += _table(address, m.fast_table)
     ops += [START, Wait("motor stopped, feed finished"), _w("009=00"), _w("031=77")]
     return ops
 
 
-def after_load(cal: Calibration) -> list:
+def after_load(cal: Calibration, model=models.OF135, dpi: int = 3600) -> list:
     """From the end of the holder load (optiscan/load.py) to quit, as in the
     traces (the SPI requests left out)."""
-    ops: list = scan_setup() + calibrate_front_end(cal) + calibrate_shading(cal) + scan_pass()
-    ops += quit_move()
+    ops: list = scan_setup(model, dpi) + calibrate_front_end(cal, model, dpi) + calibrate_shading(cal, model, dpi) + scan_pass(model, dpi)
+    ops += quit_move(model, dpi)
     return ops

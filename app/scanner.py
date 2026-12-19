@@ -882,6 +882,7 @@ class Station:
                 self._connected = False
             self._problem(e)
             return
+        driver.log_dir = self.scans / "135i-logs"  # a 135i's driver logs every step there (optiscan/driver135i.py)
         with self._lock:
             self._connected, self._status = True, status
         self._say("Connected.")

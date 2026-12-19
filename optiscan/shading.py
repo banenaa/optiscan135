@@ -18,10 +18,14 @@ import struct
 
 UNITY_GAIN = 0x4000
 ADDRESS = 0x10014000
+ADDRESS_SECOND = 0x10034000  # a 135i's Toggle pass: the table of the colour lines (reg 0xd1 = 1a, bank 26)
+PIXELGAIN_INFRARED = (0xF000,) * 3   # the 135i's file: the infrared lines
+PIXELGAIN_TOGGLE = (0x16000,) * 3    # and the colour lines of a Toggle pass
 _BLOCK, _DATA = 512, 504
 ENTRIES_PER_BLOCK = _DATA // 4
 TRIM = 16  # values dropped at each end of a sample's 128
 PIXELGAIN = (0x14000, 0x14000, 0x15000)
+PIXELGAIN_135I = (0x14000, 0x14800, 0x15600)  # the 135i's file (driver 2.8.8.2), without infrared
 
 
 def unpack(wire: bytes) -> list[tuple[int, int]]:

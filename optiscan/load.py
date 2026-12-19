@@ -35,9 +35,9 @@ from __future__ import annotations
 
 import time
 
-from . import moves
+from . import models, motor_tables, moves
 from .sequence import (
-    BUFEMPTY, FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP,
+    BUFEMPTY, FEEDFSH, HOME_SENSOR, LAMP, LOADER, LOADER_INTERRUPT, MOTORENB, PAUSE_AFTER_STOP,
     PWRBIT, REG31, REG_STATUS, SCANFSH, STATUS_IDLE, TABLE_ADDRESSES, Aborted, Sequence, differences,
 )
 from .tables import BASE_REGS, EXT_REGS
@@ -189,17 +189,20 @@ class Load(Sequence):
         self.sleep(PAUSE_AFTER_STOP)
         self.expect(REG_STATUS, left_sensor)
 
-    sensor_back_limit, back_limit = SENSOR_BACK_LIMIT_SECONDS, BACK_LIMIT_SECONDS  # the trial of optiscan/movetest.py has its own
-
-    def _back(self) -> None:
-        self.where = "load, back to the home sensor"
-        lamp = LAMP if self.lamp_on else 0
+    def _back_registers(self) -> None:
         moves.prepare(self)
         self.write(
             (0x02, 0x1C), *moves.feed(BACK_STEPS), (0x7D, 0x00), (0x7E, 0x75), (0x7F, 0x30),
             (0x1C, 0x00), (0x8A, 0x00), (0x8B, 0x00), (0x8C, 0x00), (0x8D, 0x00), (0x8E, 0x00),
             (0x8F, 0x00), (0x90, 0x00), (0x91, 0x00), (0x92, 0x00), *moves.ramp(),
         )
+
+    sensor_back_limit, back_limit = SENSOR_BACK_LIMIT_SECONDS, BACK_LIMIT_SECONDS  # the trial of optiscan/movetest.py has its own
+
+    def _back(self) -> None:
+        self.where = "load, back to the home sensor"
+        lamp = LAMP if self.lamp_on else 0
+        self._back_registers()
         self._upload_tables()
 
         def watch(status: int, seconds: float) -> str | None:
@@ -231,5 +234,100 @@ class Load(Sequence):
         self.expect(REG_STATUS, self.idle_status)
 
 
-def load(io, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False, after_eject: bool = False) -> dict:
+# ---- the OpticFilm 135i ----
+REG32_135I = 0x07  # reg 0x32 of a 135i started from power-on, with a holder at the slot
+# State the 135i's cold start leaves once a holder is pushed in, in the order of AFTER_START_REGS. Read in the
+# recordings: regs 0x32, 0x100 and 0x101 before the load, 0x31 after it. Regs 0x01, 0x02, 0x03 and 0x09 are what the
+# start wrote last; no recording of a 135i reads them.
+AFTER_START_135I = (0x22, 0x78, 0x00, 0x00, REG31, REG32_135I, REG100, STATUS_IDLE)
+REG32_135I_WARM = 0x1F  # reg 0x32 after the start of a scanner the program had closed on, the holder at the slot
+AFTER_WARM_START_135I = (0x22, 0x18, 0x00, 0x00, REG31, REG32_135I_WARM, REG100, STATUS_IDLE | FEEDFSH)
+_VENDOR_RAMP = ((0xAE, 0x00), (0xAF, 0xFF))
+
+
+def after_start_problem_135i(state: tuple, warm: bool = False) -> str | None:
+    """Reason not to load a 135i, or None if `state` (the values of AFTER_START_REGS) is what its start leaves
+    with the holder pushed in afterwards; `warm`: the start with the start-up move (start.ColdStart135i)."""
+    if state[-1] & MOTORENB:
+        return "the motor is running (reg 0x101 bit 0)"
+    differ = differences(AFTER_START_REGS, state, AFTER_WARM_START_135I if warm else AFTER_START_135I)
+    return "the scanner is not as the start and a holder pushed in leave it: " + differ if differ else None
+
+
+class Load135i(Load):
+    """The load of a 135i after its cold start without a holder (`start.ColdStart135i`), as the vendor's driver
+    made it when the holder was pushed in (two recordings from power-on, 2026-12-17 and 2026-12-18;
+    tests/test_135i.py). The moves are the 135's (6690 half steps in, back to the home sensor) with the 135i's fast
+    table; the registers of the way back go in another order, the writes after it are sent twice and the
+    interrupt bit of reg 0x32 is written last. The moves are the vendor's half steps whatever optiscan/moves.py is
+    set to: nothing else was ever sent to a 135i.
+
+    Times in the recordings: in 1.60 and 1.61 s, back 1.03 and 1.15 s (the sensor bit back after 0.91 and 1.03 s),
+    inside the 135's limits, which are kept. Never sent to a scanner by this driver.
+
+    `warm`: after the start of a scanner the program had closed on with the holder at the slot (the start-up
+    move made; three recordings): reg 0x101 reads f8 and reg 0x32 1f before the moves, the registers of the way
+    in are the long line of the way back, and after the four writes that follow the load the program only reads
+    regs 0x31, 0x100 and 0x101. In three other recordings the program wrote a whole register table with the way
+    in and switched the lamp on (as the 135's "lamp on with the load"); that form is not written."""
+
+    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, warm: bool = False):
+        super().__init__(io, sleep, clock)
+        self.warm = warm
+
+    def steps(self) -> dict:
+        before = STATUS_IDLE | FEEDFSH if self.warm else STATUS_IDLE
+        self.expect(REG_STATUS, before)
+        self.set_bit(HOME_SENSOR, False, REG32_135I_WARM if self.warm else REG32_135I)
+        self.where = "load"
+        self.expect(0x100, REG100)
+        self.expect(REG_STATUS, before)
+        self._forward()
+        self._back()
+        self._lights()
+        return {"forward_seconds": self.forward_seconds, "back_seconds": self.back_seconds,
+                "sensor_back_seconds": self.sensor_back_seconds, "status": self.status}
+
+    def _move_registers(self, reg02: int, steps: int) -> None:
+        self.write(
+            (0x1C, 0x00), (0x02, reg02), *_steps(steps), (0x7D, 0x00), (0x7E, 0x75), (0x7F, 0x30),
+            (0x8A, 0x00), (0x8B, 0x00), (0x8C, 0x00), (0x8D, 0x00), (0x8E, 0x00), (0x8F, 0x00),
+            (0x90, 0x00), (0x91, 0x00), (0x92, 0x00), *_VENDOR_RAMP,
+        )
+
+    def _registers(self) -> None:
+        if self.warm:
+            self._move_registers(0x18, FORWARD_STEPS)
+        else:
+            self.write((0x02, 0x18), *_VENDOR_RAMP, *_steps(FORWARD_STEPS))
+
+    def _back_registers(self) -> None:
+        self._move_registers(0x1C, BACK_STEPS)
+
+    def _upload_tables(self) -> None:
+        table = motor_tables.pack(self.profile.start_table)
+        for address in TABLE_ADDRESSES:
+            self.upload(address, table)
+
+    def _lights(self) -> None:
+        self.where = "after the load"
+        lights = ((0x36, 0xFC), (0x3A, 0x00), (0x36, 0xFC), (0x33, 0x0E))
+        for pair in lights:
+            self.write(pair)
+        self.expect(0x31, REG31)
+        self.expect(0x100, REG100)
+        self.expect(REG_STATUS, self.idle_status)
+        if self.warm:
+            return
+        for pair in lights:
+            self.write(pair)
+        self.set_bit(LOADER_INTERRUPT, True, REG32_135I & ~HOME_SENSOR[1])
+
+
+def load(io, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False, after_eject: bool = False,
+         warm: bool = False) -> dict:
+    if getattr(io, "model", models.OF135) is models.OF135I:
+        if lamp_on or after_eject:
+            raise Aborted("before any write: a 135i is loaded only as recorded, after its start")
+        return Load135i(io, sleep, clock, warm).run()
     return Load(io, sleep, clock, lamp_on, after_eject).run()

@@ -62,9 +62,10 @@ from __future__ import annotations
 
 import time
 
-from . import moves, session, shading
+from . import models, moves, session, shading
 from .calibrate import PAUSE_SETTLE
-from .scan import _HALF_SCALE, CURRENT_FULL, DEFAULT_STEPS, EXPOSURES, FLAT, HALF, LPERIOD, REG_CURRENT, Scan, divided, exposure_allowed, line_period
+from .scan import (_HALF_SCALE, CURRENT_FULL, DEFAULT_STEPS, EXPOSURES, HALF, LPERIOD, REG15_135I, REG_CURRENT, SHUTTER_135I,
+                   Scan, divided, exposure_allowed, flat, scan_table)
 from .sequence import BUFEMPTY, FEEDFSH, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, PWRBIT, REG_STATUS, SCANFSH, Aborted, Cancelled, Write
 
 RAMP_STEPS = moves.VENDOR_RAMP  # at each end of a fast move, in the vendor's half steps (moves.feed scales both)
@@ -99,6 +100,16 @@ CROSS_LEAST = 600
 
 
 PREVIEW_LATE = (4.9, 0.115)  # lines of 300 dpi: measured, see preview_start
+# A 135i (never run): the same passes and moves, by the vendor's arithmetic on its tick and motor curve. Its line
+# period is 3.72 ms where the 135's is 5.6: at exposure 1 a preview of 300 dpi would want the holder faster than
+# its curve goes, and 1.5 makes every step period what the 135's is at exposure 1. One row of the sensor only.
+PREVIEW_EXPOSURE = {models.OF135.product_id: 1, models.OF135I.product_id: 1.5}
+PASS_DPIS_135I = (300, 3600)
+
+
+def preview_exposure(model=models.OF135) -> float:
+    """The shortest exposure of a preview pass on `model`."""
+    return PREVIEW_EXPOSURE[model.product_id]
 
 
 def preview_start(row: int, exposure: float) -> int:
@@ -650,9 +661,12 @@ class FramePasses(Scan):
         that resolution instead of the run's (300: the preview, in half steps, inside a run of 3600). `open_end`:
         the last pass may "stay" and the run is not finished: `more(passes)` goes on from where the holder stands,
         with the same calibration, as often as its last pass stays; `home_now()` brings the holder home instead."""
-        if dpi not in PASS_DPIS:
-            raise ValueError("a scan frame by frame is made at %s dpi" % " or ".join(map(str, PASS_DPIS)))
-        super().__init__(io, None, sleep, clock, lamp_on, DEFAULT_STEPS if dpi >= 3600 else HALF, FLAT, 1, dpi, after_pass)
+        model = getattr(io, "model", models.OF135)
+        self.pass_dpis = PASS_DPIS if model is models.OF135 else PASS_DPIS_135I
+        if dpi not in self.pass_dpis:
+            raise ValueError("a scan frame by frame is made at %s dpi" % " or ".join(map(str, self.pass_dpis)))
+        self.flat = flat(model)
+        super().__init__(io, None, sleep, clock, lamp_on, DEFAULT_STEPS if dpi >= 3600 else HALF, self.flat, 1, dpi, after_pass)
         self.line_gain = _HALF_SCALE
         self.run_dpi, self.run_steps = dpi, self.step_select
         self.open_end = open_end
@@ -670,8 +684,8 @@ class FramePasses(Scan):
         first = previous is None
         for n, p in enumerate(passes):
             dpi = p.get("dpi", self.run_dpi)
-            if dpi not in PASS_DPIS or (dpi > self.run_dpi and not (self.two_rows and self.run_dpi >= 3600)):
-                raise ValueError("a pass of this run is made at %d dpi or below, at one of %s" % (self.run_dpi, PASS_DPIS))
+            if dpi not in self.pass_dpis or (dpi > self.run_dpi and not (self.two_rows and self.run_dpi >= 3600)):
+                raise ValueError("a pass of this run is made at %d dpi or below, at one of %s" % (self.run_dpi, self.pass_dpis))
             per_line = 3600 / dpi  # a line of the pass in lines of 3600 dpi
             if p.get("home", False):
                 if not (first and n == 0) or p.get("here") or p.get("reverse") or p["first_line"] != 0:
@@ -690,6 +704,8 @@ class FramePasses(Scan):
                 raise ValueError("a frame's pass must lie within the whole pass of %d lines" % end)
             if not exposure_allowed(p["exposure"], self.exposures):
                 raise ValueError(f"exposure must be between 1 and {max(self.exposures)}")
+            if self.own:  # another model's curve: the holder must get as fast as the pass wants it
+                scan_table(self.run_steps if dpi >= 3600 else HALF, p["exposure"], dpi, self.shape)
         for n, p in enumerate(passes):
             here, stay = p.get("here", False), p.get("stay", False)
             if here and (previous is None or not previous.get("stay", False)):
@@ -729,8 +745,7 @@ class FramePasses(Scan):
         self.loaded = 1
         self.calibration = result
         done = self._passes(self.passes, 0)
-        if not self.open:
-            self._finish()
+        self._rest()
         return {**result, "passes": done, "lines": self.lines, "blocks": self.blocks, "status": self.status}
 
     def more(self, passes: list) -> dict:
@@ -752,8 +767,7 @@ class FramePasses(Scan):
 
     def _more(self, passes: list, first: int) -> dict:
         done = self._passes(passes, first)
-        if not self.open:
-            self._finish()
+        self._rest()
         return {**self.calibration, "passes": done, "lines": self.lines, "blocks": self.blocks, "status": self.status}
 
     @property
@@ -783,16 +797,32 @@ class FramePasses(Scan):
         self.passes.append(short)
         return self._run_only(lambda: self._more([short], len(self.passes) - 1))
 
+    def _rest(self) -> None:
+        """After the passes asked for. A run left open waits for the person with the holder inside: on a 135i the
+        shutter bit is cleared for the wait, as the vendor's program clears it 0.8 s after its pass (`_passes`
+        sets it again). What the bit switches is not known; the vendor's keeps it set from the scan request to
+        the end of the pass, three minutes."""
+        if not self.open:
+            self._finish()
+        elif self.own and self.shutter_set:
+            self.where = "the run waits: shutter bit"
+            self.write((0x15, self.expect(0x15, REG15_135I) & ~SHUTTER_135I))
+            self.shutter_set = False
+
     def _passes(self, passes: list, first: int) -> list:
         done = []
         for number, p in enumerate(passes, first):
+            if self.own and not self.shutter_set:
+                self.where = "shutter bit before pass %d" % number
+                self.write((0x15, REG15_135I))  # as the scan-mode table sets it
+                self.shutter_set = True
             if self.made:
                 # The vendor's line period back before every pass but the first, with the motor stopped, as the
                 # calibration leaves it after each block of dark lines: every pass then comes up from it as the first
                 # pass of the run does. A pass at a shorter exposure than the pass before it gave no data on the
                 # scanner (2026-12-10, four times; docs/protocol.md, "A shorter exposure after a longer one").
                 self.where = "line period back before pass %d" % number
-                self.text(line_period(LPERIOD))
+                self.text(*self.period(LPERIOD))
                 self.sleep(PAUSE_SETTLE)
             self._table_for(p["exposure"], self.calibration)
             if p.get("here", False):
@@ -839,9 +869,25 @@ class FramePasses(Scan):
     def _table_for(self, exposure: int, result: dict) -> None:
         if exposure != self.loaded:
             self.where = "shading table for exposure %g" % exposure
-            level = divided(FLAT[1], exposure)
-            self._upload_shading(shading.final_entries(result["dark_by_exposure"][exposure], result["white_lines"], level))
+            level = divided(self.flat[1], exposure)
+            self._upload_shading(shading.final_entries(self._dark_for(exposure, result), result["white_lines"], level))
             self.loaded = exposure
+
+    @staticmethod
+    def _dark_for(exposure, result: dict) -> list:
+        """The dark level for a pass of `exposure`: the dark lines taken at it, or, for an exposure a run left open
+        is asked for later, the straight line through the two nearest that were taken (the dark level grows in a
+        straight line with the exposure: optiscan/picture/wide.py `between`, measured 2026-12-12)."""
+        known = {1: result["dark"], **result["dark_by_exposure"]}
+        if exposure in known:
+            return known[exposure]
+        at = sorted(known)
+        if len(at) < 2:
+            raise Aborted("no dark lines for exposure %g, and one exposure only to reckon them from" % exposure)
+        below, above = [e for e in at if e <= exposure], [e for e in at if e >= exposure]
+        lo, hi = (below[-1], above[0]) if below and above else (at[0], at[1]) if not below else (at[-2], at[-1])
+        w = (exposure - lo) / (hi - lo)
+        return [max(0, round(a + (b - a) * w)) for a, b in zip(known[lo], known[hi])]
 
     def _finish(self) -> None:
         pass
@@ -853,7 +899,7 @@ class FramePasses(Scan):
         steps = feed_steps(first_line)
         moves.prepare(self)
         self.write((0x02, 0x18), *moves.ramp(), *moves.feed(steps))
-        table = moves.table(400)
+        table = self._fast_table()
         for address in session.TABLE_FAST:
             self.upload(address, table)
         limit = (steps + 2 * RAMP_STEPS) / FAST_STEPS_PER_SECOND + MOVE_SPARE_SECONDS
@@ -908,7 +954,7 @@ class FramePasses(Scan):
             self.text("003=20", "001=22")
             self._stopped()
             self.where = "after the cancel: line period back"
-            self.text(line_period(LPERIOD))
+            self.text(*self.period(LPERIOD))
             self.sleep(PAUSE_SETTLE)
             self.where = "after the cancel: a short pass home"
             self.text("003=30")

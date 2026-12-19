@@ -23,10 +23,10 @@ from __future__ import annotations
 
 import time
 
-from . import moves
+from . import motor_tables, moves, session
 from .scan import STATUS_BACK, STATUS_BACK_ANY_CUT, STATUS_BACK_AT_ONCE, STATUS_BACK_CUT
 from .sequence import (
-    FEEDFSH, HOME_SENSOR, LOADER, MOTORENB, PAUSE_AFTER_STOP, REG31, REG_STATUS, STANDBY, STATUS_IDLE,
+    FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, REG31, REG_STATUS, STANDBY, STATUS_IDLE,
     TABLE_ADDRESSES, Aborted, Sequence, differences,
 )
 
@@ -126,6 +126,100 @@ class Quit(Sequence):
         def watch(status: int, seconds: float) -> str | None:
             if not status & LOADER:
                 return "the loader sensor bit dropped; in the recordings it stays set"
+            return None
+
+        status, self.move_seconds = self.run_motor(TIME_LIMIT_SECONDS, watch)
+        if not status & FEEDFSH:
+            self.stop()
+            raise Aborted("quit move: the motor stopped before the feed was finished")
+        self.sleep(PAUSE_AFTER_STOP)
+        self.write((0x09, 0x00))
+
+
+# ---- the OpticFilm 135i ----
+PAUSE_135I_BEFORE_STANDBY = 0.85  # after the quit move, in all three recordings of one
+REG32_135I_SCAN = 0x95  # reg 0x32 of a 135i after a scan, the home sensor selected
+
+
+class Quit135i(Quit):
+    """What the vendor's driver sent a 135i when the program was closed with no scan made (two recordings of one
+    owner's scanner; tests/test_135i.py): the 135's quit with the 135i's reads of reg 0x32 and its fast table, the
+    registers of the move in another order.
+
+    `holder` True: after `load.Load135i`, the holder moved 3090 half steps out (0.89 s in the recording), then
+    standby. False: after the cold start with no holder ever pushed in: the same writes without the move. The quit
+    `after_scan`: after a whole scan (scan.Scan), the holder back at home (two recordings): reg 0x101 reads f8
+    all the way, reg 0x32 reads 95 with the scan's bits, the move has the short register line of the 135's quit
+    and the fast table of the scan clock. Never sent to a scanner by this driver.
+
+    `standby` False: the eject, as the vendor's program made it when the Eject button of the scanner was pressed
+    (one recording, 0.5 s after the byte 44): the sensors and the move of the quit, without the lamp-off writes
+    before them and the standby after them; the program then waits for the next holder. In that recording the
+    lamp was on (reg 0x101 = dc) and the register line of the move carried `EXPB` of an earlier scan (regs
+    0x91-0x92 = 2a f8); here the line is the quit's, and the status is taken with the lamp on or off."""
+
+    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, holder: bool = True, after_scan: bool = False,
+                 standby: bool = True):
+        super().__init__(io, sleep, clock)
+        if after_scan and not holder:
+            raise ValueError("a scan leaves a holder in the scanner")
+        if not standby and not holder:
+            raise ValueError("there is no holder to eject")
+        self.holder, self.after_scan, self.to_standby = holder, after_scan, standby
+
+    def steps(self) -> dict:
+        from .start import PINS_135I, STATUS_NO_HOLDER
+        idle = STATUS_IDLE if self.holder else STATUS_NO_HOLDER
+        reg31, reg32 = PINS_135I[self.holder]
+        selected = reg32 & ~HOME_SENSOR[1]  # reg 0x32 as the load leaves it: the home sensor selected
+        low, high = (selected if self.holder else reg32), 0x05
+        if self.after_scan:
+            idle, low, high = STATUS_BACK, REG32_135I_SCAN, REG32_135I_SCAN
+        if self.to_standby:
+            self.where = "lamp off"
+            self.write((0x03, 0x00))
+            self.write((0x03, 0x00))
+            self.set_bit(STANDBY, False, reg31)
+            lit = ()
+        else:
+            lit = (idle | LAMP,)
+        self.where = "sensors"
+        if self.to_standby:
+            self.expect(REG_STATUS, idle)
+        self.set_bit(HOME_SENSOR, False, low)
+        self.expect(REG_STATUS, idle if self.after_scan else STATUS_IDLE, *lit)  # the home sensor: set with a holder at home and with none
+        self.write((0x36, 0xFC))
+        self.write((0x33, 0x8E))
+        self.set_bit(HOME_SENSOR, True, high)
+        self.expect(REG_STATUS, idle, *lit)
+        if self.holder:
+            self._move()
+        if self.to_standby:
+            if self.holder:
+                self.sleep(PAUSE_135I_BEFORE_STANDBY)
+            self.set_bit(STANDBY, False, reg31 & ~STANDBY[1])
+        return {"move_seconds": self.move_seconds, "status": self.status}
+
+    def _move(self) -> None:
+        self.where = "quit move"
+        table = motor_tables.pack(self.profile.start_table)
+        self.write((0x09, 0x08))
+        feed = (0x3D, STEPS >> 16), (0x3E, STEPS >> 8 & 0xFF), (0x3F, STEPS & 0xFF)
+        if self.after_scan:
+            table = motor_tables.pack(session.shape(self.model).fast_table)
+            self.write((0x02, 0x18), (0xAE, 0x00), (0xAF, 0xFF), *feed)
+        else:
+            self.write(
+                (0x1C, 0x00), (0x02, 0x18), *feed,
+                (0x7D, 0x00), (0x7E, 0x75), (0x7F, 0x30), (0x8A, 0x00), (0x8B, 0x00), (0x8C, 0x00), (0x8D, 0x00),
+                (0x8E, 0x00), (0x8F, 0x00), (0x90, 0x00), (0x91, 0x00), (0x92, 0x00), (0xAE, 0x00), (0xAF, 0xFF),
+            )
+        for address in TABLE_ADDRESSES:
+            self.upload(address, table)
+
+        def watch(status: int, seconds: float) -> str | None:
+            if not status & LOADER:
+                return "the loader sensor bit dropped; in the recording it stays set"
             return None
 
         status, self.move_seconds = self.run_motor(TIME_LIMIT_SECONDS, watch)

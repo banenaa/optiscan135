@@ -214,6 +214,12 @@ class Driver:
                 raise VendorAppRunning("QuickScan Plus is running; quit it first.")
             self.io = self._open_io()
             self._owns = True
+        if self._model() is models.OF135I and type(self) is Driver:
+            # the same calls with a 135i's sequences, its gate and its log: the editor keeps the driver it made
+            from .driver135i import Driver135i
+
+            self.__class__ = Driver135i
+            self._adopt()
         return self.status()
 
     def close(self) -> None:
@@ -262,6 +268,13 @@ class Driver:
             raise Refused(models.NOT_WRITABLE % self._model().name, "model")
         if not self._lock.acquire(blocking=False):
             raise Busy("another call is running")
+
+    def _loaded_problem(self, after_pass: bool) -> tuple:
+        """(why a run of passes cannot start from the state the scanner reads as, or None; reg 0x03 as read)."""
+        io, rq = self.io, start_seq.BREQUEST
+        state = tuple(io.read_reg(reg, rq) for reg in calibrate.AFTER_LOAD_REGS)
+        reg03, status = io.read_reg(0x03, rq), io.read_reg(0x101, rq)
+        return (calibrate.after_pass_problem if after_pass else calibrate.after_load_problem)(state, reg03, status), reg03
 
     def _regs(self, regs) -> dict:
         return {reg: self.io.read_reg(reg, start_seq.BREQUEST) for reg in regs}
@@ -530,10 +543,8 @@ class Driver:
                 raise Refused("a strip is open: the holder is away from the home sensor (strip_frames or strip_home)")
             if stay and sensor_speed != 1:
                 raise Refused("a run left open is made with both rows of the sensor (sensor speed 1)")
-            io, rq = self.io, start_seq.BREQUEST
-            state = tuple(io.read_reg(reg, rq) for reg in calibrate.AFTER_LOAD_REGS)
-            reg03, status = io.read_reg(0x03, rq), io.read_reg(0x101, rq)
-            reason = (calibrate.after_pass_problem if after_pass else calibrate.after_load_problem)(state, reg03, status)
+            io = self.io
+            reason, reg03 = self._loaded_problem(after_pass)
             if reason:
                 raise Refused(reason)
             wide = sensor_speed == 1

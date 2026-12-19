@@ -3578,6 +3578,218 @@ No scanner was asked; the one frame of the section above is all the real data. *
 - The stand-in scan `local/scans/135i-ir-20261217` (not in the repository) is that frame cut with `write_toggle`.
 - Not done: the repair from these marks judged by eye; a second frame; other resolutions (the lag is of 3600 only).
 
+### The 135i's own sequences (written 2026-12-19)
+
+The vendor's sequences for a 135i, written next to the 135's from the recordings of the first owner (QuickScan Plus
+2.8.8.1 and 2.8.8.2, the same scanner, 2026-12-17 and 2026-12-18) and replayed against them transfer for transfer
+(`tests/test_135i.py`; the logs are in `local/owners/135i-schabert68`, not in the repository, and the replays are
+skipped where they are absent). Nothing of it was sent to a scanner: `optiscan/usbio.py` still refuses every write to
+a 135i, and neither the commands nor the editor reach these sequences. **[trace]**
+
+What a model is sent differently sits in two places: `models.Profile` (start-up table, reg 0x13, the fast table of
+the start-up clock) and `session.Shape` (everything from the scan request on). The 135's values are the defaults and
+its trace tests pass unchanged.
+
+- **Cold start** (`start.ColdStart135i`; two recordings from power-on, both with no holder at the slot). The driver
+  reads the gpio (00), reg 0x37 (15) and reg 0x101 (40), and 0.85 s later writes the start-up table once: the 135's
+  with reg 0x35 = fb, 0x37 = 15, 0x3b = 00, 0x3c = 00, no reset write (reg 0x0e) before it, and reg 0x13 = 0d at the
+  end of the access (the file's `SDRAMRefreshTime`; the 135: 0f). Then lamp off, the front end (the 135's values), the
+  standby bit pulsed with no pause, the two sensors read as on the 135 (reg 0x101 d8 with the home sensor selected,
+  d0 with the loader's), the interrupt bit of reg 0x32. No second pass of the table and no move. Reg 0x32 reads 03,
+  05, 03 where the 135 reads 9b, 99, 9b: bits 7, 4 and 3 are clear on a 135i from power-on.
+- Reg 0x37 is written back as it was read (see "The start of a scanner the program had closed on" below). Regs
+  0x01 and 0x03, which the 135's check reads, are on no recording of a 135i.
+- **With a holder at the slot of a scanner just switched on** nothing is recorded, and our start refuses it: the
+  holder is pushed in after the start, as the owner did in both runs. The start-up move is on record only from a
+  scanner an earlier run had left initialised (below).
+- **Load** (`load.Load135i`; two recordings after a start with no holder, one from power-on and one warm). 509 ms after
+  the byte 08: the 135's two moves, 6690 half steps in (1.60 and 1.61 s, reg 0x101 d9, d1, f1, f0) and back to the
+  home sensor (1.03 and 1.15 s; d1, d9, d8), with reg 0x32 read 07 for the 135's 9f. The registers of the way back
+  go with reg 0x1c first, the four writes after the load are sent twice with reads of regs 0x31 (f7), 0x100 (f0) and
+  0x101 (d8) between, and reg 0x32 = 05 is written last.
+- **The fast table** of every move with the start-up clock is 58823 ... 800: `curve_table(500, fast=True,
+  curve=(30, 2500, 180), back_ratio=50)`, six uploads of the first recording equal to the byte; with the scan clock
+  55285 ... 751 (tick 532).
+- **Quit with no scan made** (`quit.Quit135i`): the 135's quit with reg 0x32 read 05 (03 with no holder), the move of
+  3090 half steps out in 0.88 s; with no holder ever pushed in the same writes without the move.
+- **The session at 3600** (`session.after_load(cal, models.OF135I)`): scan request, the five front-end shots, 128
+  dark and 128 white lines, the pass of 36219 lines, the return and the quit are the 135's transfers in the 135's
+  order, with these values of the 135i (`session.SHAPES`), and both recordings of a plain pass come out of it
+  transfer for transfer:
+  - the scan-mode table with reg 0x0b = 8c, 0x15 = 90, 0x3b-0x3c = 00 01, 0x90-0x92 = 00 2a f8, reg 0x1c written
+    first; the second end-of-access value 0e (the 135: 0c);
+  - the front end reset to gain codes 1c and offsets 80; reg 0x32 = 95 (and 97 with the loader's sensor);
+  - regs 0xd0-0xf8 for 32 banks of shading (`session.buffer_layout(32)`; 8 gives the 135's block);
+  - `MAXWD` 10807 + pixels / 2 in each shot; the shading lines and the pass 5256 pixels wide (reg 0x87 = ab), the
+    front-end shots 512 and 5184 as on the 135;
+  - reg 0x1d = 01 for the dark and the white lines; regs 0xa5 and 0xab 04 for the white lines and 06 for the pass
+    (the 135: 05 and 03); reg 0x2b = 1f for both;
+  - the shading table 64072 bytes announced, sent as 64000 and 512; image reads of 16 lines of 31536 bytes;
+  - the scan table `curve_table(266, fast=False, curve=(30, 2500, 180), slowest_period=7000)`;
+  - after the last read reg 0x01 = 22 is written before the bulk reset (1.8 s before it in the recording of
+    2026-12-18); 0.8 s after the scan bit is cleared, the holder still on its way home, reg 0x3a = 00 and reg
+    0x15 = 80 (the shutter bit cleared) before reg 0x02 = 30, and reg 0x03 = 00 after the four writes that follow
+    a move.
+- **The scan that measures and drives** (`calibrate.FrontEnd` and `scan.Scan` given a 135i, 2026-12-19): the 135's
+  classes on `session.shape(model)`, with the levels of the 135i's file (`LINEGAIN` 0xd600, `PIXELGAIN` 0x14000,
+  0x14800, 0x15600). Both recordings of a plain scan are replayed with every read and pause, from the first read
+  of the request to the holder at home (`tests/test_135i.py`, `ScanMatchesRecordings`); the logs have no image
+  data, so the lines are the test's own and the front-end codes are let through. A 135i is given the vendor's scan
+  only: half steps, 3600, exposure 1, the vendor's levels; anything else raises before a transfer. What the
+  recordings show beyond the table above:
+  - five reads of reg 0x101 (d8) before the request, a pause of 9 to 16 ms after the first;
+  - 69 and 125 ms between reg 0x03 = 30 and the read of reg 0x31: the program's own time, not a pause of ours;
+  - after a shot the wait for reg 0x100 as on the 135 (f3, f1, f0 over 25 ms, one more read, 12 ms) in the second
+    recording; in the first reg 0x100 reads f0 at once after every shot and the driver goes on with neither the
+    second read nor the pause (`FrontEnd.settle`). The registers sent are the same in both; why the scanner
+    counted on in one and not in the other is not known;
+  - regs 0x7d-0x7f read back (00 36 b0) between the registers of the pass and its start;
+  - the pass: 36219 lines in 135 s (a line of 14000 ticks of 266 ns), read in 57 ms pieces;
+  - the end: the program sent it 3 and 7 s after the last data (the holder was already coming back: reg 0x101 =
+    f5 at the bulk reset), ours follows the data at once as on a 135. The program does not wait for the holder: it
+    writes the registers above with reg 0x101 = f1 (motor on, lamp off, the loader's sensor clear) and then only
+    watches as it does when idle, regs 0x31 and 0x100 every 0.9 s and reg 0x101 (f8) once reg 0x100 reads f0.
+    `Scan._return_135i` does the same and stops the motor if the holder is not home 25 s after the last data; it
+    was home after 15.0 and 15.6 s (the 135: 15.4).
+- **Quit after a scan** (`quit.Quit135i(after_scan=True)`; both recordings): reg 0x101 reads f8, reg 0x32 reads 95
+  both times, the move goes with the 135's short register line (regs 0x02, 0xae, 0xaf, 0x3d-0x3f) and the fast
+  table of the scan clock, 0.88 s. In every quit with a move the last standby write comes 0.85 s after reg
+  0x09 = 00.
+
+- **The start of a scanner the program had closed on** (`start.ColdStart135i`, `start.start_kind_135i`; written
+  2026-12-19). The vendor's program sends its start at every opening, whatever the scanner is in; eight of the
+  eleven recordings begin on a scanner that was not switched off. Reg 0x37 is written back exactly as it was
+  read (15, 35, 95, b5: bits 5 and 7 stay set after scans until the power goes). With no holder (reg 0x101 = d0,
+  one recording) the transfers are those from power-on. With the holder left at the slot by the quit (reg 0x101
+  = f8, seven recordings): reg 0x101 reads d8 after the table, reg 0x32 reads 1f and 1d, and the start-up move
+  follows: reg 0x09 = 08, regs 0x02, 0xae, 0xaf, 0x3d-0x3f (6690 half steps), the fast table of the start-up
+  clock twice, 1.60 s (d9, f9, f8), reg 0x09 = 00, reg 0x32 = 1f. Ours starts from these three states and no
+  other; the driver's check (`of135i.stage`) also wants reg 0x31 as the quit leaves it (77 with the holder, 7f
+  without), so that a scanner in an open session is never started again. This is the one place where a 135i is
+  sent what a 135 must never get ("Safety": the start-up block to an initialised scanner).
+- **The load after that start** (`load.Load135i(warm=True)`; three recordings): reg 0x101 = f8 and reg 0x32 = 1f
+  before the moves, the registers of the way in are the long line of the way back (reg 0x1c first, `LPERIOD`
+  30000, `EXPR`-`EXPB` zero), and after the four writes that follow the load the program only reads regs 0x31,
+  0x100, 0x101. In three other recordings (the program opened by a button of the scanner, or with infrared set)
+  it wrote a whole register table with the way in and the lamp came on with the load (reg 0x101 = dc), the
+  135's "lamp on with the load"; that form is not written.
+- **1200 dpi** (`session.shape(model, 1200)`, `scan.Scan(dpi=1200)`; two recordings of a first scan of a
+  session, the same to the byte): a line of 1752 pixels (regs 0x2c-0x2d = 400; the window regs stay) and 12073
+  lines in 45 s; `MAXWD` 10807 + pixels / 4 in every shot; reg 0x1d = 00 for the still lines; regs 0xa5, 0xab =
+  23 and reg 0x2b = 14 for the pass, which `scan.step_count` and `scan.buffer_select` give from the scan table
+  (step period 2333, the holder three times as fast), as they give 06 and 1f at 3600; 0b and 0d for the white
+  lines. The shading table is 21352 bytes announced. A read request asks for as many lines as fit 0x80000
+  bytes: 49 (16 at 3600, on the 135 too). The replay with reads and pauses passes on both.
+- **The eject by the button** (`quit.Quit135i(standby=False)`; one recording): 0.5 s after the byte 44 the
+  sensors and the move of the quit (3090 half steps, 0.88 s), without the two lamp-off writes before them and
+  the standby after; the program then waits for the next holder. There the lamp was on (reg 0x101 dc, dd, fd,
+  fc) and the register line of the move carried `EXPB` of an earlier scan (regs 0x91-0x92 = 2a f8); ours sends
+  the quit's line (zeros) and takes the status with the lamp on or off.
+- **A second scan in a session** differs from a first one: the scan-mode table goes in another order (the
+  window and line registers first), reg 0x32 is 9d at 1200, reg 0x2b of the still shots keeps what the last
+  scan left. The pass at 1800 (18110 lines of 2628 pixels) is on record only as such a second scan. Neither is
+  written: one scan a session.
+
+**From the command line** (`optiscan/of135i.py`, written 2026-12-19; nothing of it was sent to a scanner). With
+a 135i on USB `python -m optiscan` routes every command but `status` there:
+
+- `stage` reads the gpio and regs 0x37, 0x31, 0x32, 0x100, 0x101 (and writes down regs 0x01, 0x02, 0x03, 0x09,
+  0x33, which no recording reads) and names where the scanner stands: cold, warm, "warm, holder", started,
+  "started, holder", loaded, "after scan", or other with the reason.
+- `start`, `load`, `scan` (`--dpi 3600` or `1200`, then `quit` unless `--keep`), `eject`, `quit`, `session`: each
+  is sent only from a stage a recording has it start from, and only if the step is allowed for the model.
+- **The gate** (`models.step_allowed`, `usbio.UsbIo.step`): a model that is not writable as a whole takes a
+  step when it is in `models.PROVEN` for the model (after an owner's archive shows it ran) or the build names
+  it in the environment (`OPTISCAN_TRIAL=start,load`: a trial build, one new kind of risk a build). `PROVEN` of
+  the 135i is empty. The transport refuses every write to a 135i outside a named and allowed step.
+- **The log of a run** (`optiscan/runlog.py`): every transfer of a step, the reads of the state before and after
+  it included, goes to `usb-<time>-<step>.log` in the run's directory in the format of the usbtrace recordings
+  (table uploads in `.log.bulk`, image reads by length, interrupt bytes, NOTE lines for the step, the stage and
+  a transfer that failed), with `<step>.json` (states, the status trail, times, the reason of a stop) and for a
+  scan `pass.raw`, `pass.json` and the calibration lines. That directory is the owner's archive of a trial;
+  `tests/trace_io.py` reads the log as it reads a recording (`tests/test_of135i.py`).
+
+**The 135's mechanics on a 135i** (written 2026-12-19 at the author's word: the two scanners move the holder the
+same way, so the 135i is to make the same moves; never sent to a 135i). The passes and moves of
+`framescan.FramePasses` (the preview at 300 dpi from the home sensor that leaves the holder at the far end, the
+frames from where it stands, forward or backward, each with its exposure, the move to a frame, the short pass that
+brings the holder home) run on a 135i's numbers (`scan.Scan.own`, `session.Shape`):
+
+- The calibration is the vendor's for a 135i (its front end, its lines of 5256 pixels) with our levels: gain
+  codes for half of full scale, the table level the vendor's own (`scan.flat`: a 135i's white lines are below
+  full scale already), divided by the exposure of a pass; dark lines once more at every longer exposure, with a
+  135i's dark registers. A pass asked of an open run at an exposure without dark lines gets the straight line
+  through the two nearest (`FramePasses._dark_for`).
+- The scan table and the registers of a pass are the vendor's arithmetic (`scan.scan_table`, `pass_registers`)
+  on a 135i's tick (266 ns), motor curve (30, 2500, 180) and pass registers. Regs 0x90-0x92, 11000 of the 14000
+  ticks of the vendor's line, keep that share of a longer line (`scan.channel_period`); what they time is not
+  known. The vendor's read-back of regs 0x7d-0x7f before the pass expects the line period written.
+- A 135i's line period is 3.72 ms where the 135's is 5.6. At exposure 1 a line of 300 dpi would want 6450 half
+  steps a second, more than the curve's 5000: refused (`scan_table`). The preview is made at exposure 1.5
+  (`framescan.preview_exposure`), which gives the 135's step periods to within a tick; 22.5 s.
+- Fast moves in the step of `optiscan/moves.py` (eighth steps in the editor) with a table of 1024 periods by the
+  vendor's arithmetic at the vendor's speed for a 135i (tick 532, back ratio 50: 5000 half steps a second, the
+  135's vendor speed is 4800); `moves.percent` is not applied to a 135i.
+- After a pass that comes home the vendor's writes for a 135i follow (`Scan._return_135i`: reg 0x3a, the shutter
+  bit, the lamp off); the bit is set again before the next pass (reg 0x15 = 90, as the scan-mode table sets it).
+  While an open run waits for the person the bit is cleared too (`FramePasses._rest`). Reg 0xa0 is written back
+  to 09 after a return: the vendor's quit and eject do not write it and reckon their moves in half steps.
+- One row of the sensor only, 300 and 3600 dpi: both rows (`widescan.py`, 7200) are not written for a 135i.
+- **In the editor** (`optiscan/driver135i.py`; `driver.Driver.connect` becomes it when the scanner is a 135i):
+  the calls the editor makes on a 135, with the same results and files. Start, load, quit and eject are the
+  vendor's steps above with their stage checks; Preview, the frames and the way home are these passes. The data
+  goes on as lines of the 135's two rows (the first 5184 pixels, each twice) and is stored as 5184 pixels a line.
+  Every call is behind the gate (steps `preview` and `frames` for the passes) and logged into `135i-logs` of the
+  scans folder. One run of passes a session: after the holder is home a new preview is refused (the vendor's
+  second scan of a session is not written); Eject and the holder in again.
+- Not known for a 135i and taken from the 135: where a pass that stays stops and where the pictures of the passes
+  from there lie (`frames.PREVIEW_LATE`, `FAR_END_EARLY`, `PREVIEW_EARLY`; the editor places the frames by the
+  preview), the status after a pass away from the home sensor, a cancel in a pass.
+
+#### The scan with infrared (Toggle), written 2026-12-19
+
+`optiscan/toggle.py` (`ToggleScan`, a `scan.Scan` on `session.shape(model, toggle=True)`), `scan --infrared`
+on a 135i, step `infrared` of the gate. Sends every transfer of the one recording of the Mac program that has it
+(`usb-20261218-185333-infrared.log`), from the scan request to the holder at home, with its pauses
+(`tests/test_135i.py`: `test_the_scan_with_infrared`); the quit that follows is the one after a plain scan. Not
+sent to a scanner. What differs from the plain scan at 3600:
+
+- Mode table `0x0c = 01`, `0x19 = 08`, `0x32 = bf`; clock block of 64 buffers, `0xd0 = 0a`, `0xd1 = 1a`, no `0xd2`.
+- Every still shot is two lines, an infrared and a colour one (6144 and 62208 bytes); the first shot is
+  `00d=01, 00d=05, 00d=07` with no pause before it. `MAXWD` = 4 x 2681 - 1 + half the pixels.
+- Dark lines: `003=20`, `019=00`, reg 0x32 read and written back with bit 5 clear (the infrared light off),
+  0.1 s, 256 lines; a dark table at 0x10014000, reads of 0x100 and 0x101, a second at 0x10034000.
+- White lines: `003=30`, `019=08`, reg 0x32 with bit 5 set, 256 lines; two final tables: the infrared (even)
+  lines for a white of 0xf000, the colour (odd) lines for 0x16000.
+- The pass: 72398 lines (2 x 36219 - 40), 270 s, `0xa5 = 0xab = 03`, `0x2b = 1b`. After the return: `003=00`,
+  reg 0x32 bit 5 clear, `019=00`.
+- Ours where the recording does not tell: the level of a two-line shot is the brighter of its two lines, pixel
+  by pixel (the recording has no image data, so which line the vendor's program takes is not known). The first
+  scan on an owner's scanner shows whether the front-end codes come out as the program's.
+- Files (`of135i.Run.scan(infrared=True)`): `toggle.raw` the lines as they came; `pass.raw` and `infrared.raw`
+  split from it by `picture/infrared.write_toggle` where numpy is there.
+
+#### Trials by owners, written 2026-12-19
+
+- **Scanner Tester 0.6.0** (`tools/tester/drive.py`, program "OptiScan's own driver (trial)", a 135i on a Mac):
+  the commands of `optiscan/of135i.py` one at a time, each on the owner's press: read the state; start, load,
+  quit; scan at 1200; scan at 3600 and eject; scan with infrared. The gate is opened for the one step of the
+  command and closed again. A command sends nothing unless the stage read is one it starts from
+  (`of135i.STARTS_FROM`). The file to send holds each command's log (`optiscan/runlog.py`), its `<step>.json`,
+  the calibration lines and a copy of the scan with every twelfth line and pixel; the scans stay on the owner's
+  disk.
+- **Trial build of the app** (`TRIAL=<steps> zsh packaging/macos/build.sh`, into `local/appbuild/dist-trial`
+  or `dist-x86_64-trial`): the steps are in `trial.txt` inside the application and
+  `packaging/optiscan_app.py` puts them into `OPTISCAN_TRIAL` at the start. In it the editor drives a 135i
+  through `optiscan/driver135i.py` (Connect, the holder in, Preview to the far end, frames on the way back).
+
+Not written: the pass at 1800 and any second scan of a session; the load with the lamp on; a stop in a pass (a
+cancel sends the end of the pass early, as on the 135, which no recording of a 135i has); the separate infrared
+pass (`NegativeIR`).
+
+No open project drives a 135i (searched 2026-12-19: SANE lists neither it nor its chip; VueScan is closed), so the
+owners' recordings and the vendor's driver stay the only sources.
+
 ## Cold start, step by step
 
 `optiscan/start.py` is the vendor's start as code; `tests/test_start.py` runs it

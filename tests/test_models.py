@@ -79,13 +79,14 @@ class WhichScanner(unittest.TestCase):
         code, out, _, dev = self.run_cli(0x1436, "status")
         self.assertEqual(code, 0)
         self.assertIn("OpticFilm 135i  07b3:1436", out)
-        self.assertIn("read only", out)
+        self.assertIn("steps this build may send: none", out)
         self.assertTrue(all(op[0] == 0xC0 for op in dev.sent))
+        # its own steps (optiscan/of135i.py) only in a build made to try them; the 135's other commands not at all
         for command in (["start"], ["load"], ["init"], ["scan"], ["quit"], ["calibrate"], ["session"],
                         ["sweep"], ["frametest"], ["backtest"], ["prescan"], ["steptest", "half"]):
-            code, _, err, dev = self.run_cli(0x1436, *command)
-            self.assertEqual((code, dev.sent), (5, []), command)
-            self.assertIn("only `status` works", err)
+            code, out, _, dev = self.run_cli(0x1436, *command)
+            self.assertEqual((code, dev.sent), (7, []), command)
+            self.assertTrue("nothing sent" in out or "is not written for" in out, out)
 
     def test_status_names_the_135(self):
         code, out, _, _ = self.run_cli(0x1422, "status")

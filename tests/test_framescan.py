@@ -8,12 +8,13 @@ agrees."""
 import contextlib
 import io
 import json
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 
 from optiscan import __main__ as cli
-from optiscan import framescan, scan, session, shading, tiff
+from optiscan import framescan, models, moves, scan, session, shading, tiff
 from optiscan.sequence import Aborted
 from test_afe import TRACES
 from test_calibrate import image_data
@@ -488,3 +489,110 @@ class ChainAt7200(unittest.TestCase):
         self.assertEqual(first["at_line"] + first["lines"], second["at_line"])  # no gap between the frames
         self.assertEqual((extra["pass_of_frame"], extra["first_line"], extra["at_line"] % 2), (1, extra["at_line"] // 2, 0))
         framescan.FramePasses(None, None, passes, dpi=7200)  # within the whole pass
+
+
+class Model135i(Model):
+    """The same holder and chip with a 135i's line (5256 pixels) and what its calibration reads."""
+
+    def __init__(self, **model):
+        from test_135i import BLACK, BLACK_FF, DARK_LINES, WHITE_LINES
+
+        super().__init__(**model)
+        self.model = models.OF135I
+        self.regs.update({0x32: 0x05, 0x06: 0xF8})
+        lit, white = (30000,) * 3, (40000, 41000, 42000)
+        line = lambda pixels, black, level: b"".join(struct.pack("<HHH", *(black if i < 31 else level)) for i in range(pixels))
+        lines = lambda level: struct.pack("<HHH", *level) * (5256 * 128)
+        self.image_data = [line(512, BLACK, lit), line(512, BLACK_FF, lit), line(5184, (0, 0, 0), white),
+                           line(512, BLACK, lit), line(512, BLACK_FF, lit), lines(DARK_LINES)]
+        self.darks, self.white = lines((520, 620, 630)), lines(WHITE_LINES)
+        self.written = []
+
+    def control_out(self, value, index, data, **allow):
+        if value & 0xFF == 0x83:
+            self.written += [(reg | value & 0x100, v) for reg, v in zip(data[0::2], data[1::2])]
+        super().control_out(value, index, data, **allow)
+
+    def control_in(self, value, index, length, brequest=0xA0):
+        reply = super().control_in(value, index, length, brequest)
+        if length == 2 and (value & 0x100) | (index >> 8) == 0x32:
+            return bytes([reply[0] & ~0x08, 0x55])  # bit 3 reads clear on a 135i (97 where the 135 reads 9f)
+        return reply
+
+    def bulk_in(self, length, timeout_ms=None):
+        if not self.image_data and not self.passes and length == 5256 * 128 * 6:
+            # after the vendor's dark lines: the dark lines of every longer exposure, then the white lines (lamp
+            # on, the motor in reg 0x02)
+            self.image_data = [self.white if self.regs[0x02] & 0x10 else self.darks]
+        return super().bulk_in(length, timeout_ms)
+
+
+class OnA135i(unittest.TestCase):
+    """The 135's passes and moves with a 135i's numbers (optiscan/scan.py, `own`). Never run on a 135i."""
+
+    PASSES = [{"first_line": 0, "lines": 3018, "exposure": 1.5, "dpi": 300, "home": True, "stay": True},
+              {"first_line": 30000, "lines": 5500, "exposure": 3, "here": True, "reverse": True, "stay": True},
+              {"first_line": 24400, "lines": 5500, "exposure": 2, "here": True, "reverse": True}]
+
+    def run_passes(self, passes, **options):
+        io, got = Model135i(), {}
+
+        def sink(number, data):
+            got[number] = got.get(number, 0) + len(data)
+
+        run = framescan.FramePasses(io, sink, passes, sleep=io.sleep, clock=io.clock, **options)
+        return io, run, run.run(), got
+
+    def test_a_preview_that_stays_and_frames_on_the_way_back(self):
+        saved = moves.select
+        moves.select = moves.EIGHTH
+        try:
+            io, run, result, got = self.run_passes(self.PASSES)
+        finally:
+            moves.select = saved
+        line = 5256 * 6
+        self.assertEqual(got, {0: 3018 * line, 1: 5500 * line, 2: 5500 * line})
+        self.assertEqual([p["lines"] for p in io.passes], [3018, 5500, 5500])
+        self.assertEqual([p["lperiod"] for p in io.passes], [20992, 42000, 28000])  # 1.5: the nearest period of whole steps
+        self.assertEqual(io.moves, [])  # no idle move: the preview from the home sensor, the frames from where it stopped
+        self.assertEqual(io.status() & 0x08, 0x08)  # the last pass had AGOHOME: the holder is home
+        writes = lambda reg: [v for r, v in io.written if r == reg]
+        self.assertEqual(writes(0x02)[-4:-1], [0x10, 0x14, 0x34])   # forward and stay, backward and stay, backward and home
+        # reg 0x15: set by the scan-mode table, cleared by the vendor's writes after the pass that came home
+        self.assertEqual(writes(0x15), [0x90, 0x80])
+        # regs 0x90-0x92 keep their share of the line: 11000 of 14000 ticks
+        self.assertIn((0x91, 33000 >> 8), io.written)
+        self.assertIn((0x92, 22000 & 0xFF), io.written)
+        self.assertEqual(io.regs[0xA0], 0x09)  # the vendor's again: its quit move is reckoned in half steps
+        self.assertIn((0xA0, 0x1B), io.written)  # the passes at 3600 in eighth steps, the chip's return too
+        # the dark lines of the longer exposures are a 135i's own: 5256 pixels, its registers
+        self.assertEqual({s["width"] for s in io.still if s["lines"] == 128}, {5256})
+        self.assertEqual(writes(0x03)[-1], 0x00)  # the lamp off as the vendor's program leaves it
+
+    def test_the_shutter_bit_while_the_run_waits(self):
+        io, run, result, got = self.run_passes(self.PASSES[:1], open_end=True)
+        writes = lambda reg: [v for r, v in io.written if r == reg]
+        self.assertTrue(run.open)
+        self.assertEqual(writes(0x15), [0x90, 0x80])
+        run.more([{**self.PASSES[2], "first_line": 30000, "exposure": 1.5}])  # dark lines are taken for the first plan's exposures
+        self.assertEqual(writes(0x15), [0x90, 0x80, 0x90, 0x80])
+        self.assertFalse(run.open)
+
+    def test_what_a_135i_is_not_sent(self):
+        io = Model135i()
+        for passes, options in (
+            ([{"first_line": 0, "lines": 3018, "exposure": 1, "dpi": 300, "home": True}], {}),  # faster than its curve goes
+            ([{"first_line": 3338, "lines": 500, "exposure": 2}], {"dpi": 7200}),               # both rows: not written
+        ):
+            with self.assertRaises(ValueError):
+                framescan.FramePasses(io, None, passes, **options)
+        self.assertEqual(framescan.preview_exposure(models.OF135I), 1.5)
+        self.assertEqual(io.written, [])
+
+    def test_the_holder_moves_as_on_the_135(self):
+        # step periods in time: exposure 1.5 on a 135i is the 135's exposure 1 at 300 dpi, within a tick
+        ours = scan.scan_table(scan.HALF, 1.5, 300, session.shape(models.OF135I))
+        theirs = scan.scan_table(scan.HALF, 1, 300)
+        self.assertAlmostEqual(ours[-1] * 266, theirs[-1] * 400, delta=1000)
+        eighth = scan.scan_table(scan.EIGHTH, 3, 3600, session.shape(models.OF135I))
+        self.assertEqual(eighth[-1], 42000 // 8)

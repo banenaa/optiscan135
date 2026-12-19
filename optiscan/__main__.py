@@ -982,6 +982,7 @@ def _main(argv: list[str] | None = None) -> int:
         default=0x04,
         help="bRequest for register reads (0x04 Windows driver, 0xA0 macOS driver)",
     )
+    sub.add_parser("stage", help="a 135i only: where it stands, from reads alone (which of start, load, scan, eject, quit can follow)")
     sub.add_parser("init", help="write the start-up registers (no motion)")
     sub.add_parser("start", help="the vendor's cold start (moves the holder if one is in)")
     sub.add_parser(
@@ -1001,6 +1002,7 @@ def _main(argv: list[str] | None = None) -> int:
     sc.add_argument("--quarter-steps", action="store_true", help="the whole pass in quarter steps, the default before 2026-12-08 (the passes of --plan are always made in eighth steps)")
     sc.add_argument("--motor-current", type=int, choices=(0, 1, 2, 3), help="a trial, not run in a pass (in short moves the current made no audible difference): the motor's reference voltage during the pass (reg 0x3b bits 6-7; the vendor's is 3, which end is less current is not known); a whole pass only")
     sc.add_argument("--keep", action="store_true", help="leave the holder inside: do not send the quit move after the scan")
+    sc.add_argument("--infrared", action="store_true", help="a 135i only: the vendor's scan with infrared lines in turn (Toggle, 3600 dpi, 270 s): pass.raw and infrared.raw")
     sc.add_argument("--vendor-levels", action="store_true", help="calibration levels as the vendor has them (default: white lines kept below full scale, so that the scanner evens out the light across the film)")
     sc.add_argument("--exposure", type=_exposure, help="exposure of a line in the pass, in units of the vendor's, 1 to 8, also in between as 2.5 (a number in between has not been run on the scanner) (default 2: less noise in dense film, a pass of 7 minutes; 1 is the vendor's, 3.5 minutes; above 1 for negatives only)")
     sc.add_argument("--dpi", type=int, choices=session.PASS_DPIS, default=3600, help="lines per inch along the holder (default 3600). Below it the pass is made in half steps, faster: 300 dpi is a pass of 17 s at exposure 1. 7200: twice the lines, twice the time, the pictures average two lines. Not a setting seen in a recording of the vendor's program")
@@ -1038,6 +1040,7 @@ def _main(argv: list[str] | None = None) -> int:
     se.add_argument("--exposure", type=_exposure, help="exposure of a line in the pass, in units of the vendor's, 1 to 8, also in between as 2.5 (a number in between has not been run on the scanner) (default 2: less noise in dense film, a pass of 7 minutes; 1 is the vendor's, 3.5 minutes; above 1 for negatives only)")
     se.add_argument("--mirror", action="store_true", help="mirror the pictures across the film, for a film that lies in the holder the other side up (the .raw files stay as scanned)")
     se.add_argument("--dpi", type=int, choices=session.PASS_DPIS, default=3600, help="resolution of the pictures (default 3600); below it the pass is made in half steps, faster")
+    se.add_argument("--infrared", action="store_true", help="a 135i only: the scan with infrared lines in turn (Toggle)")
     se.add_argument("--ultra-resolution", action="store_true", help=ULTRA_RES_HELP)
     sub.add_parser("quit", help="the vendor's quit after a scan (one holder move, standby)")
     stp = sub.add_parser("steptest", help="trial, not a vendor move: 6 mm at the speed of the pass and back, after load")
@@ -1157,6 +1160,10 @@ def _main(argv: list[str] | None = None) -> int:
         return 2
     try:
         model = getattr(io, "model", models.OF135)
+        if args.cmd != "status" and model is models.OF135I:
+            from . import of135i  # its own steps, each behind models.step_allowed
+
+            return of135i.command(io, args)
         if args.cmd != "status" and not model.writable:
             print(models.NOT_WRITABLE % model.name, file=sys.stderr)
             return 5
@@ -1266,7 +1273,11 @@ def _main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2))
         return 0
     print(f"{report['usb']['model']}  {report['usb']['id']}  firmware {report['usb']['bcdDevice']}")
-    if not io.model.writable:
+    if io.model is models.OF135I:
+        steps = sorted(models.PROVEN[io.model.product_id] | models.trial_steps())
+        print("an %s: steps this build may send: %s (docs/plan.md, item 3; `stage` says which can follow)"
+              % (io.model.name, ", ".join(steps) or "none"))
+    elif not io.model.writable:
         print("read only: " + models.NOT_WRITABLE % io.model.name)
     print(f"gpio  0x{report['gpio']:02x}")
     for name, value in report["regs"].items():

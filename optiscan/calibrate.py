@@ -16,6 +16,9 @@ Run on the scanner 2026-12-07 from the state the holder load leaves: levels
 and codes like those of the recordings (docs/protocol.md, "Whole session").
 It leaves reg 0x01 = 02, 0x02 = 00, 0x03 = 20, which is not the state `scan`
 or a second run starts from.
+
+Given a 135i (io.model), the same sequence on that model's values (session.shape, LINEGAIN_135I) and with its
+reads; replayed against an owner's two recordings of a scan (tests/test_135i.py), sent to no scanner.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from __future__ import annotations
 import struct
 import time
 
-from . import afe, init, session
+from . import afe, init, models, session
 from .sequence import BUFEMPTY, FEEDFSH, LAMP, LOADER, REG31, REG_STATUS, SCANFSH, START, STATUS_IDLE, Aborted, Sequence, Write, differences
 
 REG32_TABLE, REG32_HOME = 0x9F, 0x9D
@@ -33,6 +36,7 @@ PAUSE_LAMP = 0.052        # after the lamp and standby writes
 PAUSE_SETTLE = 0.012      # before the status read that follows a scan or a block
 
 LINEGAIN = (0x14000, 0x14000, 0x14000)  # config, Positive and Negative alike
+LINEGAIN_135I = (0xD600, 0xD600, 0xD600)  # the 135i's file (driver 2.8.8.2): below full scale
 
 # Exposure per colour (CAsic::AdjustTG, the branch for TGMODE other than 0; the
 # vendor leaves it off for this model: MULTITG 0). TGMODE is bits 6 and 7 of
@@ -200,6 +204,11 @@ class FrontEnd(Sequence):
         wherever a first scan reads it clear, because it is not known which
         transfer clears it. The status trail of the run shows it."""
         super().__init__(io, sleep, clock)
+        self.shape = session.shape(self.model)
+        # A 135i is sent the vendor's scan and nothing else: only that is in an owner's recordings.
+        self.vendor_only = self.model is not models.OF135
+        if self.vendor_only and (after_pass or sensor_speed != 2 or channel_exposure):
+            raise ValueError(f"the {self.model.name} is sent the vendor's calibration only")
         self.after_pass = after_pass
         if sensor_speed not in (1, 2):
             raise ValueError("sensor speed must be 1 or 2")
@@ -209,7 +218,7 @@ class FrontEnd(Sequence):
         self.lit = STATUS_IDLE | LAMP
         self.reg02: int | None = None  # what this run last wrote to reg 0x02
         self.lines: dict[str, bytes] = {}
-        self.line_gain = LINEGAIN  # white level the gain codes aim at
+        self.line_gain = LINEGAIN_135I if self.model is models.OF135I else LINEGAIN  # white level the gain codes aim at
         self.fixed_gains = None    # a trial: gain codes used whatever the white line reads
 
     # transfers
@@ -272,6 +281,16 @@ class FrontEnd(Sequence):
             if self.clock() - t0 > limit:
                 raise Aborted(f"{name}: the scan does not stop (reg 0x100)")
 
+    def settle(self, name: str) -> None:
+        """After the scan bit is cleared: wait for the scan to stop, one more read and a pause. A 135i whose first
+        read of reg 0x100 already shows it stopped gets neither (the owner's first recording of a scan, every
+        shot of it; in the second every shot counts on for 25 ms and gets both, as the 135 does)."""
+        if self.model is models.OF135I and not self.read(0x100) & 0x03:
+            return
+        self.wait_scan_stop(name)
+        self.read(0x100)
+        self.sleep(PAUSE_SETTLE)
+
     def scan_block(self, name: str, length: int, status_after: int, read_ms: int | None = None) -> bytes:
         """A scan with motor power off, read in one piece (the single lines and
         the dark lines). `read_ms`: time allowed for the data when the lines
@@ -286,9 +305,7 @@ class FrontEnd(Sequence):
                 raise Aborted(f"{name}: the read answered {reply.hex()}")
         finally:
             self.text("001=02")
-        self.wait_scan_stop(name)
-        self.read(0x100)
-        self.sleep(PAUSE_SETTLE)
+        self.settle(name)
         self.expect(REG_STATUS, status_after)
         return data
 
@@ -314,10 +331,17 @@ class FrontEnd(Sequence):
         if self.no_holder:
             self.where = "in place of the load"
             self.write(*LOAD_LIGHTS)
+        if self.model is models.OF135I:  # five reads in both recordings of a scan, the pause after the second
+            self.expect(REG_STATUS, self.idle)
+            self.expect(REG_STATUS, self.idle)
+            self.sleep(0.009)
+        else:
+            self.expect(REG_STATUS, self.idle)
+            self.sleep(0.022)
         self.expect(REG_STATUS, self.idle)
-        self.sleep(0.022)
         self.expect(REG_STATUS, self.idle)
-        self.expect(REG_STATUS, self.idle)
+        if self.model is models.OF135I:
+            self.expect(REG_STATUS, self.idle)
         self.buffer_state()
         self.where = "scan set-up"
         self.send(session._end_access(0x0D))
@@ -325,25 +349,28 @@ class FrontEnd(Sequence):
         self.text("003=30", "003=30")
         self.write((0x31, self.expect(0x31, REG31) | 0x80))
         self.sleep(PAUSE_LAMP)
-        self.send(session._end_access(0x0C))
-        table, reg32 = session.SCAN_MODE_TABLE, REG32_TABLE
+        self.send(session._end_access(self.shape.access))
+        table, reg32 = self.shape.mode_table, int(self.shape.reg32[1][-2:], 16)
         if self.sensor_speed == 1:
-            table, reg32 = session.swapped(table, session.SPEED1), REG32_TABLE & ~0x80
+            table, reg32 = session.swapped(table, session.SPEED1), reg32 & ~0x80
         self.text(*table)
-        self.send(Write(*init.write_afe(addr, value)) for addr, value in init.AFE_REGS)
+        self.send(Write(*init.write_afe(addr, value)) for addr, value in self.shape.afe)
         self.expect(REG_STATUS, self.lit)
         self.write((0x32, self.expect(0x32, reg32) & ~0x02))
         self.sleep(PAUSE_SETTLE)
         for _ in range(3):
             self.expect(REG_STATUS, self.lit)
 
+    first_shot = ("00d=05", "00d=05", "00d=07")  # optiscan/toggle.py has its own
+    first_shot_pause = 0.011
+
     def _black_pair(self, name: str, first: bool) -> tuple[list[int], list[int]]:
         """Black level with all offsets at 0x80, then at 0xff."""
         short = session.CAL_PIXELS * 6
         self.codes(5, (afe.OFFSET_MIN_REF,) * 3)
         if first:  # the first scan after the register table
-            self.sleep(0.011)
-            self.text("00d=05", "00d=05", "00d=07")
+            self.sleep(self.first_shot_pause)
+            self.text(*self.first_shot)
         else:
             self.text(*["00d=07"] * 3)
         low = afe.black_level(self.scan_line(f"{name}, offsets 0x80", short))
@@ -356,7 +383,7 @@ class FrontEnd(Sequence):
 
     def _front_end(self) -> dict:
         self.where = "front end"
-        self.text(*session.CLOCK_BLOCK, *session.CAL_SHORT)
+        self.text(*self.shape.clock_block, *self.shape.cal_short)
         self.codes(2, (0, 0, 0))
         black_unit = self._black_pair("black at unit gain", first=True)
         pre_offsets, _ = afe.zero_offsets(*black_unit)
@@ -364,10 +391,10 @@ class FrontEnd(Sequence):
         self.expect(REG_STATUS, self.lit)
         self.expect(REG_STATUS, self.lit)
 
-        line, length = session.CAL_LINE, session.LINE_BYTES
+        line, length = self.shape.cal_line, session.LINE_BYTES
         if self.sensor_speed == 1:
             line, length = session.swapped(line, session.SPEED1_LINE), session.SPEED1_LINE_PIXELS * 6
-        self.text(*session.CLOCK_BLOCK, *line)
+        self.text(*self.shape.clock_block, *line)
         self.codes(2, (0, 0, 0))
         self.text("00d=07", "00d=07")
         white_line = self.scan_line("white line", length)
