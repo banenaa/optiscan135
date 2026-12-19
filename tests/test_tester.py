@@ -353,14 +353,14 @@ class TestInfrared(unittest.TestCase):
         self.assertFalse(seen["20261217-230706-plain"])
         self.assertEqual([k for k, v in seen.items() if v and k > "20261217-23"], ["20261217-230855-infrared"])   # the clean sitting
 
-    @unittest.skipUnless((ROOT / "local/owners/135i-schabert68").is_dir(), "an owner's recordings, which are not in the repository")
+    FIRST_RUN = ROOT / "local" / "owners" / "135i-schabert68" / "logs"   # the first archive of that owner, unpacked
+
+    @unittest.skipUnless(FIRST_RUN.is_dir(), "an owner's recordings, which are not in the repository")
     def test_a_scan_called_infrared_that_has_none(self):
-        archive = next((ROOT / "local/owners/135i-schabert68").glob("*.zip"))
-        with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as d:
-            for name in z.namelist():
-                if name.endswith(".log"):
-                    Path(d, "x.log").write_bytes(z.read(name))
-                    self.assertEqual(infrared.passes(Path(d, "x.log")), {"toggle": 0, "separate": 0}, name)
+        logs = sorted(self.FIRST_RUN.glob("usb-*.log"))
+        self.assertIn("usb-20261217-175840-infrared.log", [p.name for p in logs])
+        for path in logs:
+            self.assertEqual(infrared.passes(path), {"toggle": 0, "separate": 0}, path.name)
 
 
 class TestOurDriverOnA135i(TesterCase):

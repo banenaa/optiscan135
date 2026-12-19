@@ -107,8 +107,10 @@ def trials(m: Model) -> list[Step]:
     """The trials of OptiScan's own driver on a 135i, from the least to the most that is asked of the scanner. Every
     command is started by the person, and writes only when the scanner reads as it does in the recordings."""
     watch = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
-    start = "Take the holder out of the scanner and press Start the scanner. The lamp comes on."
-    load = "Press Take the holder in, then push the holder gently into the slot until the scanner pulls it in. You have a minute and a half."
+    # a start is on record from power-on, or with the holder left at the slot by a quit: not with it taken out since
+    start = ("Take the holder out, switch the scanner off, wait 30 seconds and switch it on again. "
+             "Then press Start the scanner. The lamp comes on.")
+    load = "Press Take the holder in and push the holder gently into the slot until the scanner pulls it in. You have a minute and a half."
     out = "Press {} and take the holder when it has come out."
     film = "Put a strip of colour negative film into the holder."
     return [

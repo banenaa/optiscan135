@@ -30,6 +30,7 @@ class Stage(unittest.TestCase):
             ({**AFTER_SCAN, "031": 0x77}, "warm, holder"),                # closed by the program, the holder at the slot
             ({**COLD, "037": 0x95, "031": 0x7F, "101": 0xD0}, "warm"),
             ({**LOADED, "031": 0xF7, "032": 0x1F, "101": 0xF8}, "started, holder"),
+            ({**LOADED, "gpio": 0x01, "032": 0x07}, "started, holder in"),  # pushed in before the load was asked for
         ):
             self.assertEqual(of135i.stage(state)[0], name, state)
 
@@ -144,6 +145,25 @@ class StepsOnRecordings(unittest.TestCase):
             self.assertEqual((report["step"], report["model"], report["before"]["101"]), ("load", "OpticFilm 135i", 0xD0))
             self.assertIn("NOTE step load", logs[0].read_text())
             self.assertEqual(len(Path(str(logs[0]) + ".bulk").read_bytes()), 4 * 512)  # the tables of the two moves
+
+    def test_the_holder_pushed_in_before_the_load_is_asked_for(self):
+        """An owner's scanner, 2026-12-19: the holder went in between the start and the load. The stage is read with
+        the holder at the slot, the signal waits on the endpoint, and the load is the recording's."""
+        with tempfile.TemporaryDirectory() as d:
+            io = StageIo(OPEN1, COLD)
+            run = of135i.Run(io, Path(d), io.sleep, io.clock, say=lambda text: None, environ=TRIAL)
+            run.start()
+            io.regs.update({**STARTED, "gpio": 0x01, "001": 0x22, "002": 0x78, "031": 0xF7, "032": 0x07, "101": 0xD8})
+            io.state_gpio = 1
+            self.assertEqual(of135i.stage(io.regs)[0], "started, holder in")
+            r = run.load(5)
+            self.assertIsNone(r["stopped"])
+            logs = sorted(Path(d).glob("usb-*.log"))
+            logged = outs(trace_io.load(logs[1])) + outs(trace_io.load(logs[0]))
+            recorded_items = trace_io.load(OPEN1)
+            quit_at = max(i for i, item in enumerate(recorded_items) if item[1:] == ("OUT", 0x83, 0, bytes([0x03, 0x00])))
+            self.assertEqual(logged, outs(recorded_items[:quit_at - 1]))
+            self.assertEqual(json.loads((Path(d) / "load.json").read_text())["before"]["101"], 0xD8)
 
     def test_a_state_no_recording_starts_from_sends_nothing(self):
         with tempfile.TemporaryDirectory() as d:

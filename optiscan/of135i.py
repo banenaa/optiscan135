@@ -39,7 +39,7 @@ REG32_AFTER_SCAN = quit_seq.REG32_135I_SCAN  # after a first scan of a session, 
 EJECT_BYTE = 0x44
 DPIS = (3600, 1200)
 # the stages each step starts from (`stage`); anywhere else it sends nothing
-STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder"), "scan": ("loaded",),
+STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan")}
 
 
@@ -56,8 +56,10 @@ def read_state(io) -> dict:
 def stage(state: dict) -> tuple[str, str]:
     """(name, why) from `read_state`. Names: "cold", "warm", "warm, holder" (a start is on record from there:
     start.start_kind_135i), "started" (after a start with no holder: push the holder in and load), "started,
-    holder" (after the start-up move: the same), "loaded", "after scan" (the holder home after a pass) and
-    "other", with the reason nothing starts from there."""
+    holder in" (the same start, the holder pushed in since and not taken in: what the load reads after the
+    scanner's signal, load.AFTER_START_135I), "started, holder" (after the start-up move: push the holder in and
+    load), "loaded", "after scan" (the holder home after a pass) and "other", with the reason nothing starts from
+    there."""
     gpio, reg37, reg31, reg32, reg100, reg101 = (state[k] for k in ("gpio", "037", "031", "032", "100", "101"))
     if reg101 & MOTORENB:
         return "other", "the motor is running (reg 0x101 bit 0)"
@@ -73,6 +75,9 @@ def stage(state: dict) -> tuple[str, str]:
     # after a start the program reads nothing until the holder is pushed in: only regs 0x32 and 0x101 are known
     if reg101 == start_seq.STATUS_NO_HOLDER and reg32 == start_seq.PINS_135I[False][1]:
         return "started", ""
+    # the holder pushed in before the load was asked for (an owner's scanner, 2026-12-19): the signal waits unread
+    if reg101 == STATUS_IDLE and (reg31, reg32) == start_seq.PINS_135I[True] and reg100 == 0xF0:
+        return "started, holder in", ""
     if reg101 == STATUS_IDLE | FEEDFSH and reg32 == load_seq.REG32_135I_WARM:
         return "started, holder", ""
     if (reg31, reg100) != (REG31_AWAKE, 0xF0):  # the idle reads of the program with a holder inside

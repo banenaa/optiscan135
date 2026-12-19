@@ -35,7 +35,8 @@ from .driver import Driver, Refused, Stopped, whole_pass
 from .sequence import LAMP, LOADER, MOTORENB, Aborted, Cancelled
 
 PIXELS = session.LINE_PIXELS  # of a stored line
-STAGES = {"cold": "cold", "warm": "cold", "warm, holder": "cold", "started": "started", "started, holder": "started",
+STAGES = {"cold": "cold", "warm": "cold", "warm, holder": "cold", "started": "started", "started, holder in": "started",
+          "started, holder": "started",
           "loaded": "loaded", "after scan": "after_pass", "other": "other"}
 ONE_RUN = "a 135i takes one run of passes a session: Eject, then push the holder in again"
 

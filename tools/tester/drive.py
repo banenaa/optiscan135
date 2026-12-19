@@ -16,9 +16,10 @@ GATE = {"start": "start", "load": "load", "scan:1200": "scan", "scan:3600": "sca
 NAMES = {"stage": "Read the state", "start": "Start the scanner", "load": "Take the holder in", "scan:1200": "Scan at 1200 dpi",
          "scan:3600": "Scan at 3600 dpi", "infrared": "Scan with infrared", "eject": "Eject the holder", "quit": "Bring the holder out"}
 STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", "warm, holder": "closed by a program, a holder in the slot",
-          "started": "started, waits for the holder", "started, holder": "started, a holder in the slot", "loaded": "holder inside, ready to scan",
+          "started": "started, waits for the holder", "started, holder in": "started, the holder pushed in but not taken in",
+          "started, holder": "started, a holder in the slot", "loaded": "holder inside, ready to scan",
           "after scan": "holder inside, a scan is done", "other": "a state no command starts from"}
-STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder"), "scan": ("loaded",),
+STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan")}
 WAIT_FOR_HOLDER = 90.0   # seconds the load waits for the holder to be pushed in
 SMALL = 12               # every twelfth line and pixel of a scan goes into the file to send

@@ -98,6 +98,11 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.6.1** (2026-12-19). After the first run of the driver's trials on a real 135i (start, load and the way out went
+  through; no scan was reached): "Take the holder in" also works when the holder was pushed in before the button was
+  pressed, which the driver refused as a state it did not know, and every trial now begins with the scanner switched
+  off and on, because a start with the holder taken out after "Bring the holder out" is on no recording and is
+  refused.
 - **0.6.0** (2026-12-19). A 135i on a Mac: besides the scanning programs, "OptiScan's own driver (trial)" can be
   chosen. Nothing is recorded then: the commands of our driver (`optiscan/of135i.py`) are sent one at a time, each
   when the owner presses its button: read the state (no write), start, take the holder in, bring it out, scan at

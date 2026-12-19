@@ -3695,7 +3695,9 @@ a 135i on USB `python -m optiscan` routes every command but `status` there:
 
 - `stage` reads the gpio and regs 0x37, 0x31, 0x32, 0x100, 0x101 (and writes down regs 0x01, 0x02, 0x03, 0x09,
   0x33, which no recording reads) and names where the scanner stands: cold, warm, "warm, holder", started,
-  "started, holder", loaded, "after scan", or other with the reason.
+  "started, holder in" (the holder pushed in after a start from power-on and not yet loaded: the state the load
+  reads after the scanner's signal; a real 135i stood there on 2026-12-19 and the load was refused for want of
+  this name), "started, holder", loaded, "after scan", or other with the reason.
 - `start`, `load`, `scan` (`--dpi 3600` or `1200`, then `quit` unless `--keep`), `eject`, `quit`, `session`: each
   is sent only from a stage a recording has it start from, and only if the step is allowed for the model.
 - **The gate** (`models.step_allowed`, `usbio.UsbIo.step`): a model that is not writable as a whole takes a
