@@ -51,10 +51,12 @@ async function look() {
 
 function list() {
   $("model").textContent = state.scanner ? state.scanner.name : "No scanner yet";
+  if ($("promise")) $("promise").textContent = state.own ? "In this test OptiScan's own driver sends commands to the scanner, each one when you press its button. Nothing goes over the internet."
+    : "The tester sends nothing to the scanner and nothing over the internet.";
   $("steps").replaceChildren(...state.steps.map((s, i) => {
     const status = result(s.id).status || "open";
     const mark = status === "done" ? "✓" : status === "skipped" ? "–" : ["empty", "check", "unread"].includes(status) ? "!" : i + 1;
-    const said = { done: "done", skipped: "skipped", empty: "nothing recorded", check: "needs an answer", unread: "not read yet", open: "not done" }[status];
+    const said = { done: "done", skipped: "skipped", empty: "nothing recorded", check: "needs an answer", unread: "not read yet", open: "not done", part: "begun" }[status];
     const b = el("button", { type: "button", class: status, disabled: !!state.busy || (!state.scanner && i > 0) || (!state.program && i > 1), onclick: () => show(s.id) },
       el("span", { class: "mark", "aria-hidden": "true" }, String(mark)), el("span", {}, s.title));
     b.setAttribute("aria-label", `${s.title}, ${said}`);
@@ -116,7 +118,9 @@ function programStep() {
   if (!seen.programs.length) return [el("p", {}, "No QuickScan Plus or VueScan was found. Install the one you use with this scanner, check that it scans, and look again."), noSilverFast, el("div", { class: "row" }, again)];
   return [el("p", {}, windows() ? "Choose the one you normally scan with." : "Choose the one you normally scan with. For each recording the tester makes a copy of it, records the copy and deletes it when the recording has ended. The installed program itself is not changed, but the copy may share its settings and licence."),
     el("div", { class: "choices" }, ...seen.programs.map((p) => el("button", { type: "button", class: "choice", onclick: () => act("program", { path: p.path }, goNext) },
-      el("b", {}, p.name), el("small", {}, p.version)))), noSilverFast, el("div", { class: "row" }, again)];
+      el("span", {}, el("b", {}, p.name), p.kind === "OptiScan driver" ? el("span", { class: "tag" }, "New") : null,
+        p.kind === "OptiScan driver" ? el("small", {}, el("br"), "Nothing is recorded: the commands of our own driver are sent to the scanner one at a time, each when you press its button. No scanner of this model has run them yet.") : null),
+      el("small", {}, p.version)))), noSilverFast, el("div", { class: "row" }, again)];
 }
 
 function cycleStep(step) {
@@ -170,6 +174,44 @@ function recordStep(step) {
   return [todo(step), el("div", { class: "row" }, start("Start recording", true), skip)];
 }
 
+// A trial of OptiScan's own driver: its commands one at a time, each started here. The one the scanner's state calls for is the main button.
+function driveStep(step) {
+  const r = result(step.id), runs = r.runs || [], seen = r.stage, name = (c) => state.command_names[c];
+  const warn = el("p", { class: "dim" }, "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button.");
+  if (state.busy === "drive") {
+    const c = state.command, scan = c.startsWith("scan") || c === "infrared";
+    return [el("div", { class: "live" }, el("b", {}, `${name(c)}…`),
+      c === "load" ? "Push the holder gently into the slot until the scanner pulls it in." : scan ? el("progress", { id: "progress", max: 1, value: state.progress, "aria-label": "Progress" }) : null),
+      c === "stage" ? null : warn, c === "load" ? el("div", { class: "row" }, button("Cancel the wait", () => act("stop"))) : null];
+  }
+  const send = (c, main) => button(name(c), () => act("drive", { step: step.id, command: c }), main);
+  const now = seen ? el("p", {}, el("b", {}, "The scanner now: "), seen.stage ? state.stages[seen.stage] : "could not be read", seen.why ? ` (${seen.why})` : "",
+    el("br"), el("small", { class: "dim" }, Object.entries(seen.registers || {}).map(([k, v]) => `${k}=${v}`).join(" "))) : null;
+  if (step.commands.length === 1) return [now || todo(step), el("div", { class: "row" }, seen ? button("Next step", () => show(nextOpen()), true) : null, send("stage", !seen))];
+  const fitting = seen && seen.stage ? step.commands.filter((c) => state.starts[c].includes(seen.stage)) : [];
+  const last = runs.at(-1);
+  const said = { done: "done", stopped: "stopped half-way", refused: "nothing sent" };
+  const table = runs.length ? el("table", {}, el("tbody", {}, ...runs.map((x) => el("tr", {}, el("td", {}, name(x.command)),
+    el("td", {}, `${said[x.result]}${x.lines ? `, ${x.lines} of ${x.of_lines} lines` : ""}, ${Math.round(x.seconds)} s`, x.text ? el("br") : null, x.text ? el("small", { class: "dim" }, x.text) : null))))) : null;
+  const notice = !last || last.result === "done" ? null : el("div", { class: "notice" }, last.result === "stopped"
+    ? el("p", {}, el("b", {}, `${name(last.command)} stopped half-way. `), "The scanner did not answer as in the recordings, so nothing more was sent. If the motor runs or the holder is stuck, switch the scanner off. Please write below what you saw and heard.")
+    : el("p", {}, el("b", {}, "Nothing was sent to the scanner. "), `${name(last.command)} does not start from where the scanner stands. Read the state again, or start this step afresh: switch the scanner off, wait half a minute and switch it on.`));
+  const buttons = el("div", { class: "row" }, ...step.commands.map((c) => send(c, c === fitting[0] && r.status !== "check")), send("stage", !fitting.length && r.status !== "check"), button("Skip", () => act("skip", { step: step.id }, goNext)));
+  const body = [todo(step), now, table, notice, buttons];
+  if (runs.length && ["check", "done"].includes(r.status)) {
+    const note = el("textarea", { id: "note", value: r.note || "", maxLength: 2000 });
+    const radio = (value, text) => el("label", {}, el("input", { type: "radio", name: "odd", value, checked: r.odd === (value === "yes") }), text);
+    body.push(el("fieldset", {}, el("legend", {}, "Did the scanner sound and move as it does with your scanning program?"), radio("no", "Yes, as usual"), radio("yes", "No, something was odd")),
+      el("label", {}, "What did you see and hear? (optional)", note),
+      el("div", { class: "row" }, button("Save and go on", () => {
+        const odd = document.querySelector("input[name=odd]:checked");
+        if (!odd) { problem = "Answer whether the scanner behaved as usual."; return draw(); }
+        act("answer", { step: step.id, odd: odd.value === "yes", note: note.value }, goNext);
+      }, r.status === "check")));
+  }
+  return body;
+}
+
 function packStep() {
   if (state.busy === "pack") return [el("div", { class: "live" }, el("b", {}, "Making the file…"), el("progress", { id: "progress", max: 1, value: state.progress, "aria-label": "Progress" }))];
   if (state.archive) return [el("p", {}, el("b", {}, state.archive.name), ` is on your Desktop (${size(state.archive.bytes)}). Thank you!`),
@@ -177,9 +219,9 @@ function packStep() {
       el("li", {}, "Send the link by e-mail or a private message to the person who asked you. Post it on GitHub only if you do not mind that anyone can then download the file with the pictures you scanned: what is written there is public.")),
     el("div", { class: "row" }, button("Show the file", () => act("reveal"), true), button("Open GitHub", () => act("tell"))),
     el("p", { class: "dim" }, windows() ? "After sending it you can delete the folder “OptiScan Scanner Tester” in your user folder. USBPcap can be uninstalled in Windows Settings." : "After sending it you can move the folder “OptiScan Scanner Tester” in your home folder to the Trash. The copy of your scanning program has already been deleted from it.")];
-  const recorded = state.steps.filter((s) => result(s.id).measured);
+  const recorded = state.steps.filter((s) => result(s.id).measured || result(s.id).runs || result(s.id).stage);
   if (!recorded.length) return [el("p", {}, "Nothing has been recorded yet. Go back to a scan in the list.")];
-  const open = state.steps.filter((s) => s.kind === "record" && !settled(s.id));
+  const open = state.steps.filter((s) => ["record", "drive"].includes(s.kind) && !settled(s.id));
   const pictures = state.pictures.length ? el("div", { class: "files" }, ...state.pictures.map((p) => el("label", {},
     el("input", { type: "checkbox", class: "picture", value: p.id }), `${p.name} (${size(p.bytes)})`))) : null;
   const every = state.earlier.files ? el("label", {}, el("input", { type: "checkbox", id: "every" }),
@@ -198,7 +240,7 @@ function draw(force = false) {
   $("error").hidden = !said;
   $("error").textContent = said;
   // redrawn only when something other than a running number changed: a half-written note must stay
-  const now = JSON.stringify([shown, state.busy, state.phase, state.results, state.scanner, state.program, state.archive, state.pictures, state.label, state.checks, state.ready, state.leftovers, state.notes, state.earlier, seen]);
+  const now = JSON.stringify([shown, state.busy, state.phase, state.command, state.results, state.scanner, state.program, state.archive, state.pictures, state.label, state.checks, state.ready, state.leftovers, state.notes, state.earlier, seen]);
   if (!force && now === drawn) {
     if ($("left")) $("left").textContent = state.left;
     if ($("recorded")) $("recorded").textContent = `${size(state.recorded)} so far`;
@@ -208,7 +250,7 @@ function draw(force = false) {
   drawn = now;
   list();
   const step = state.steps.find((s) => s.id === shown);
-  const body = { scanner: scannerStep, program: programStep, recorder: recorderStep, checks: checksStep, cycle: cycleStep, record: recordStep, pack: packStep }[step.kind](step);
+  const body = { scanner: scannerStep, program: programStep, recorder: recorderStep, checks: checksStep, cycle: cycleStep, record: recordStep, drive: driveStep, pack: packStep }[step.kind](step);
   const first = ["scanner", "program"].includes(step.kind) ? [leftovers(), ...state.notes.map((n) => el("p", { class: "dim" }, n))] : [];
   $("card").replaceChildren(el("h2", {}, step.title), el("p", { class: "why" }, step.why), ...[...first, ...body].filter(Boolean));
 }

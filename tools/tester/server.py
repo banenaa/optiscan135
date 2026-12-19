@@ -86,6 +86,7 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/reread": lambda: run.reread(body["step"]),
                 "/api/leftovers": run.remove_leftovers,
                 "/api/reveal": run.reveal, "/api/tell": run.tell,
+                "/api/drive": lambda: run.drive(str(body["step"]), str(body["command"])),
             }
             if self.path not in actions:
                 return self._json({"error": "not found"}, 404)

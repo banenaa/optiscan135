@@ -78,7 +78,7 @@ paper scanner; such a device is tested as unknown.
 ## Files
 
 `plan.py` models, programs and the texts of the steps; `run.py` the state of a test, the check of a recording, the archive;
-`infrared.py` whether a 135i's recording holds infrared;
+`infrared.py` whether a 135i's recording holds infrared; `drive.py` the trials of OptiScan's own driver on a 135i;
 `mac.py` USB list, program copy and start; `windows.py` and `pcap.py` the same for Windows; `server.py` requests; `static/` the page; `entry.py` the window.
 Tests: `tests/test_tester.py`.
 
@@ -97,6 +97,14 @@ not proved. SilverFast is no longer offered on any system, and since 0.5.0 a cop
 the start. VueScan may refuse to run as a copy too, or ask for its licence again.
 
 ## Versions
+
+- **0.6.0** (2026-12-19). A 135i on a Mac: besides the scanning programs, "OptiScan's own driver (trial)" can be
+  chosen. Nothing is recorded then: the commands of our driver (`optiscan/of135i.py`) are sent one at a time, each
+  when the owner presses its button: read the state (no write), start, take the holder in, bring it out, scan at
+  1200 and at 3600, eject, scan with infrared. A command writes only when the scanner reads as in the recordings
+  it was written from; one that stops half-way sends nothing more and asks what the owner saw. The file holds the
+  logs, the reports and small copies of the scans. `drive.py`; the application now carries libusb and the driver.
+  Run only on the made-up scanner: no real 135i has had these commands.
 
 - **0.5.1** (2026-12-19). The 135i: the checks ticked from the start are the recordings nobody has sent yet with
   that program. QuickScan Plus: 7200 dpi, the other resolutions, a cancelled scan, an empty holder, a preview with

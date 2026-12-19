@@ -12,10 +12,10 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import infrared, plan
+from . import drive, infrared, plan
 from .mac import Problem, Unread
 
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 END_SECONDS = 20                            # a program that was asked to quit and has not is stopped after this long
 FREE_GB = 10
 OFF_SECONDS = 30
@@ -71,8 +71,9 @@ def _holes(lost: dict) -> str:
 
 
 class Run:
-    def __init__(self, system, home: Path, desktop: Path, off_seconds: float = OFF_SECONDS):
+    def __init__(self, system, home: Path, desktop: Path, off_seconds: float = OFF_SECONDS, driver=None):
         self.system, self.home, self.desktop, self.off_seconds = system, home, desktop, off_seconds
+        self.driver = driver or getattr(system, "driver", None) or drive.Real()   # OptiScan's own driver, for the trials of its commands
         self.lock = threading.RLock()
         self.folder: Path | None = None
         self.data = self._blank()
@@ -88,6 +89,7 @@ class Run:
         self.copies = home / "programs"  # where the Mac's copy of the scanning program is while it is recorded
         self.leftovers: list[dict] = []  # copies found there at the start
         self.notes: list[str] = []       # what the tester did by itself, for the first page
+        self.command = ""                # the command of OptiScan's own driver that is running
 
     @staticmethod
     def _blank() -> dict:
@@ -162,6 +164,12 @@ class Run:
                     paths.append(path)
         return paths
 
+    def _own(self) -> list[Path]:
+        """What the trials of OptiScan's own driver left, without the scans themselves (their small copies go)."""
+        folders = {r["folder"] for result in self.data["results"].values() for r in result.get("runs", []) if r.get("folder")}
+        return [p for name in sorted(folders) for p in sorted((self.folder / name).glob("*"))
+                if p.is_file() and p.name not in ("pass.raw", "toggle.raw", "infrared.raw")]
+
     def snapshot(self) -> dict:
         with self.lock:
             recorded = 0
@@ -178,6 +186,8 @@ class Run:
                     "left": max(0, round(self.until - time.time())) if self.phase == "wait" else 0, "error": self.error,
                     "recorded": recorded, "progress": self.progress, "folder": str(self.folder or ""),
                     "leftovers": self.leftovers, "notes": self.notes, "copies": str(self.copies),
+                    "own": self._program() == plan.OWN, "command": self.command, "stages": drive.STAGES, "command_names": drive.NAMES,
+                    "starts": {c: drive.STARTS_FROM[s] for c, s in drive.GATE.items()},
                     "earlier": {"files": len(more), "bytes": sum(p.stat().st_size for p in more)},
                     "steps": [s._asdict() for s in self.steps()],
                     "pictures": [{"id": i, "name": p.name, "bytes": p.stat().st_size if p.exists() else 0}
@@ -189,7 +199,16 @@ class Run:
         for d in devices:
             m = plan.model(d["product"], d["version"])
             d.update(name=m.name, known=m.known, wanted=m.wanted, paper=d["product"] in plan.PAPER)
-        return {"devices": devices, "programs": self.system.programs(), "models": plan.catalogue()}
+        programs = self.system.programs()
+        if self._drivable(devices):
+            programs.append(dict(plan.OWN_PROGRAM))
+        return {"devices": devices, "programs": programs, "models": plan.catalogue()}
+
+    def _drivable(self, devices: list | None = None) -> bool:
+        """Whether OptiScan's own driver is offered: a model it has untried commands for, on a Mac, with libusb there."""
+        products = {d["product"] for d in (self.system.devices() if devices is None else devices)}
+        chosen = (self.data["scanner"] or {}).get("product")
+        return self.system.name == "mac" and bool(products & plan.DRIVEN) and chosen in (None, *plan.DRIVEN) and not self.driver.available()
 
     def _idle(self) -> None:
         if self.busy:
@@ -242,6 +261,8 @@ class Run:
             self._idle()
             self._has_scanner()
             program = next((p for p in self.system.programs() if p["path"] == path), None)
+            if path == plan.OWN_PROGRAM["path"] and self._drivable():
+                program = {**plan.OWN_PROGRAM, "version": VERSION}
             if not program:
                 raise Problem("This program is not there any more.")
             if self.data["program"] and self.data["program"]["kind"] != program["kind"]:   # it offers other checks
@@ -272,7 +293,7 @@ class Run:
         with self.lock:
             self._idle()
             self._has_scanner()
-            if self.step(name).kind not in ("cycle", "record"):
+            if self.step(name).kind not in ("cycle", "record", "drive"):
                 raise Problem("This step cannot be skipped.")
             old = self.data["results"].get(name, {})
             self.data["results"][name] = {**old, "status": "skipped"}
@@ -281,10 +302,12 @@ class Run:
     def answer(self, name: str, odd: bool, note: str) -> None:
         with self.lock:
             self._idle()
-            self.step(name, "record")
+            kind = self.step(name).kind
+            if kind not in ("record", "drive"):
+                raise Problem("There is no such step.")
             result = self.data["results"].get(name)
-            if not result or "measured" not in result:
-                raise Problem("Record this step first.")
+            if not result or ("measured" not in result if kind == "record" else not result.get("runs")):
+                raise Problem("Record this step first." if kind == "record" else "Run a command of this step first.")
             result.update(odd=bool(odd), note=str(note)[:2000], status="done")
             self.save()
 
@@ -441,9 +464,68 @@ class Run:
             self._work("read", lambda: self._read(step, self.folder / result["raw"], result.get("how", {})))
 
     def stop(self) -> None:
-        """Ends the wait for the power switch, or the program that is being recorded. Nothing else can be stopped."""
-        if self.busy in ("cycle", "prepare", "record"):
+        """Ends the wait for the power switch, the program that is being recorded, or the wait for the holder. Nothing
+        else can be stopped."""
+        if self.busy in ("cycle", "prepare", "record") or (self.busy == "drive" and self.command == "load"):
             self.cancel.set()
+
+    # ---- OptiScan's own driver ----
+
+    def drive(self, name: str, command: str) -> None:
+        """One command of the driver, started by the person. Reading the state writes nothing to the scanner."""
+        with self.lock:
+            self._idle()
+            self._has_scanner()
+            step = self.step(name, "drive")
+            if command != "stage" and command not in step.commands:
+                raise Problem("This step has no such command.")
+            open_now = self.system.running()
+            if open_now:
+                raise Problem(f"{' and '.join(open_now)} is open. Quit it with Cmd+Q: two programs cannot drive the scanner at once.")
+            if not self._there():
+                raise Problem("The scanner is not connected. Check its cable and its power.")
+            if command != "stage" and shutil.disk_usage(self.folder).free < FREE_GB * 1e9:
+                raise Problem(f"A scan needs {FREE_GB} GB of free disk space. Free some and try again.")
+            self.command, self.progress = command, 0.0
+            self._work("drive", lambda: self._drive(step, command))
+
+    def _drive(self, step: plan.Step, command: str) -> None:
+        def note(**more) -> None:
+            with self.lock:
+                result = self.data["results"].setdefault(step.id, {})
+                result.update(more)
+                self.save()
+        try:
+            if command == "stage":
+                seen = self.driver.look()
+                note(stage=seen, status="done" if step.commands == ("stage",) else self.data["results"].get(step.id, {}).get("status", "part"))
+                return
+            folder = f"own-{step.id}-{time.strftime('%Y%m%d-%H%M%S')}-{drive.GATE[command]}"
+
+            def progress(part: float) -> None:
+                self.progress = part
+            got = self.driver.run(command, self.folder / folder, progress, self.cancel.is_set)
+            if (self.folder / folder).is_dir():
+                got["folder"] = folder
+                got["small"] = drive.smalls(self.folder / folder)
+            with self.lock:
+                result = self.data["results"].setdefault(step.id, {})
+                runs = [*result.get("runs", []), {"command": command, "at": time.time(), **got}]
+                done = {r["command"] for r in runs if r["result"] == "done"}
+                whole = step.commands[-1] in done and all(c in done for c in step.commands if c != "start")
+                status = "check" if whole or got["result"] == "stopped" else "part"
+                result.update(runs=runs, status=status)
+                self.save()
+            try:
+                note(stage=self.driver.look())
+            except Exception as e:   # the command's own result stands
+                note(stage={"stage": None, "why": f"{type(e).__name__}: {e}", "registers": {}})
+        except Problem:
+            raise
+        except Exception as e:
+            raise Problem(f"The scanner could not be reached ({type(e).__name__}: {e}). Check that it is on and that no scanning program is open, and try again.")
+        finally:
+            self.command = ""
 
     # ---- the archive ----
 
@@ -477,13 +559,24 @@ class Run:
             notes += [f"- {step.title}, the tester: {w}" for w in r.get("warnings", [])]
             if len(r.get("files", [])) > 1:
                 notes.append(f"- {step.title}: recorded {len(r['files'])} times; whole: {r.get('kept', 'none')}")
-        return "\n".join(lines + (["", "## Notes", "", *notes] if notes else [])) + "\n"
+        tried = []
+        for step in every:
+            r = self.data["results"].get(step.id, {})
+            if r.get("stage") and step.kind == "drive":
+                seen = r["stage"]
+                tried.append(f"- {step.title}: the scanner reads as \"{seen.get('stage')}\" {seen.get('why') or ''} "
+                             + " ".join(f"{k}={v}" for k, v in seen.get("registers", {}).items()))
+            for run in r.get("runs", []):
+                tried.append(f"- {step.title}, {run['command']}: {run['result']}, {run.get('seconds', 0):.1f} s, then \"{run.get('after')}\""
+                             + (f", {run['lines']} lines of {run['of_lines']}" if "lines" in run else "") + (f": {run['text']}" if run.get("text") else "")
+                             + (f" ({run['folder']})" if run.get("folder") else ""))
+        return "\n".join(lines + (["", "## OptiScan's own driver", "", *tried] if tried else []) + (["", "## Notes", "", *notes] if notes else [])) + "\n"
 
     def pack(self, pictures: list[int], every: bool = False) -> None:
         with self.lock:
             self._idle()
             self._has_scanner()
-            if not any("measured" in r for r in self.data["results"].values()):
+            if not any("measured" in r or r.get("runs") or r.get("stage") for r in self.data["results"].values()):
                 raise Problem("Nothing has been recorded yet.")
             chosen = [self.found[i] for i in pictures if isinstance(i, int) and 0 <= i < len(self.found)]
             self.progress = 0.0
@@ -494,7 +587,8 @@ class Run:
         one, unless `every`. The person's home folder and e-mail addresses are taken out of the texts."""
         name = f"scanner-test-{self.data['scanner']['product']:04x}-{time.strftime('%Y%m%d-%H%M%S')}"
         files = self._attempts(every)
-        total = sum(p.stat().st_size for p in files + pictures) or 1
+        own = self._own()
+        total = sum(p.stat().st_size for p in files + own + pictures) or 1
         if shutil.disk_usage(self.desktop).free < total + 1e9:
             raise Problem("There is not enough free disk space for the file. Free some and try again.")
         target, part = self.desktop / f"{name}.zip", self.desktop / f"{name}.zip.part"
@@ -504,8 +598,8 @@ class Run:
                 z.writestr(f"{name}/report.md", self._private(self.report(), words=False))
                 z.writestr(f"{name}/state.json", self._private(json.dumps(self.data, indent=1), words=False))
                 taken = set()
-                for path in files + pictures:
-                    inside = path.name
+                for path in files + own + pictures:
+                    inside = f"{path.parent.name}/{path.name}" if path in own else path.name
                     if path in pictures:
                         n = 2
                         while inside in taken:

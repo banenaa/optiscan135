@@ -14,11 +14,16 @@ mkdir -p "$B"
 clang -arch x86_64 -arch arm64 -mmacosx-version-min=10.13 -dynamiclib -O1 \
     -o "$B/libusbtrace-universal.dylib" tools/usbtrace/usbtrace.c -framework IOKit -framework CoreFoundation
 codesign --force -s - "$B/libusbtrace-universal.dylib"
+# libusb for the trials of OptiScan's own driver (tools/tester/drive.py): the one of the Python package libusb-package
+LIBUSB=${LIBUSB:-$($PY -c "import libusb_package; print(libusb_package.get_library_path())")}
+[[ " $(/usr/bin/lipo -archs "$LIBUSB") " == *" $ARCH "* ]] || { echo "libusb is of the wrong kind for $ARCH: $LIBUSB" >&2; exit 1; }
+cp "$LIBUSB" "$B/libusb-1.0.dylib"
 $PY packaging/notices.py "$B/THIRD-PARTY-NOTICES.txt"
 $PY -m PyInstaller --noconfirm --clean --windowed --target-arch "$ARCH" --name "$NAME" \
     --icon "$ROOT/packaging/macos/OptiScan.icns" --osx-bundle-identifier com.nordiclab.optiscan.tester \
     --paths "$ROOT" --add-data "$ROOT/tools/tester/static:static" --add-data "$B/THIRD-PARTY-NOTICES.txt:." \
-    --add-data "$B/libusbtrace-universal.dylib:." \
+    --add-data "$B/libusbtrace-universal.dylib:." --add-binary "$B/libusb-1.0.dylib:." \
+    --hidden-import usb.backend.libusb1 --hidden-import optiscan.of135i --hidden-import optiscan.toggle \
     --exclude-module numpy --exclude-module PIL --exclude-module onnxruntime --exclude-module tkinter \
     --distpath "$B/dist" --workpath "$B/work" --specpath "$B" tools/tester/entry.py >"$B/build.log" 2>&1 ||
     { tail -20 "$B/build.log"; exit 1; }

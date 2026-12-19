@@ -13,7 +13,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from tools.tester import entry, infrared, pcap, plan, server, windows
+from optiscan import models
+from tools.tester import drive, entry, infrared, pcap, plan, server, windows
 from tools.tester import run as run_module
 from tools.tester.mac import Mac, Pretend, Problem, Unread, devices_of
 from tools.tester.run import Run, measure
@@ -360,6 +361,100 @@ class TestInfrared(unittest.TestCase):
                 if name.endswith(".log"):
                     Path(d, "x.log").write_bytes(z.read(name))
                     self.assertEqual(infrared.passes(Path(d, "x.log")), {"toggle": 0, "separate": 0}, name)
+
+
+class TestOurDriverOnA135i(TesterCase):
+    """The trials of OptiScan's own driver (tools/tester/drive.py) on a made-up 135i."""
+
+    def setUp(self):
+        super().setUp()
+        self.system = Pretend(0x1436, seconds=0.05)
+        self.run_ = self.fresh()
+        self.run_.choose_scanner(0x1436)
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+
+    def drive(self, step, command):
+        self.run_.drive(step, command)
+        self.wait(self.run_)
+        self.assertEqual(self.run_.error, "")
+        return self.run_.data["results"][step]
+
+    def test_it_is_offered_for_a_135i_on_a_mac_only(self):
+        self.assertIn(plan.OWN, [p["kind"] for p in self.run_.look()["programs"]])
+        other = Run(Pretend(0x181F), self.home, self.home)
+        self.assertNotIn(plan.OWN, [p["kind"] for p in other.look()["programs"]])
+        windows = Run(Pretend(0x1436, windows=True), self.home, self.home)
+        self.assertNotIn(plan.OWN, [p["kind"] for p in windows.look()["programs"]])
+        with self.assertRaises(Problem):
+            windows.choose_scanner(0x1436) or windows.choose_program(plan.OWN_PROGRAM["path"])
+
+    def test_the_steps(self):
+        steps = self.run_.steps()
+        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "low", "plain", "infrared", "pack"])
+        commands = {s.id: s.commands for s in steps if s.kind == "drive"}
+        self.assertEqual(commands["state"], ("stage",))
+        self.assertEqual(commands["infrared"], ("start", "load", "infrared", "quit"))
+        for names in commands.values():   # every command is one the driver has, behind a step of its lock
+            self.assertTrue(all(c == "stage" or drive.GATE[c] in models.STEPS for c in names))
+        from optiscan import of135i
+        self.assertEqual(drive.STARTS_FROM, of135i.STARTS_FROM)
+        self.assertEqual(self.run_.snapshot()["own"], True)
+
+    def test_reading_the_state_sends_nothing(self):
+        result = self.drive("state", "stage")
+        self.assertEqual((result["status"], result["stage"]["stage"]), ("done", "cold"))
+        self.assertNotIn("runs", result)
+        self.assertEqual(list(self.run_.folder.glob("own-*")), [])
+
+    def test_a_round_of_commands(self):
+        self.drive("low", "stage")
+        self.assertEqual(self.run_.data["results"]["low"]["status"], "part")
+        for command, after in (("start", "started"), ("load", "loaded"), ("scan:1200", "after scan")):
+            result = self.drive("low", command)
+            self.assertEqual((result["runs"][-1]["result"], result["stage"]["stage"], result["status"]), ("done", after, "part"))
+        self.assertEqual(result["runs"][-1]["small"][0]["lines"], 2)
+        result = self.drive("low", "quit")
+        self.assertEqual((result["status"], result["stage"]["stage"]), ("check", "warm"))
+        with self.assertRaises(Problem):
+            self.run_.drive("low", "infrared")   # not a command of this step
+        self.run_.answer("low", False, "as usual")
+        self.assertEqual(self.run_.data["results"]["low"]["status"], "done")
+        self.assertIn("Scan at 1200 dpi, scan:1200: done", self.run_.report())
+
+    def test_a_command_from_the_wrong_place_sends_nothing(self):
+        result = self.drive("moves", "load")   # the scanner is cold
+        self.assertEqual((result["runs"][-1]["result"], result["status"]), ("refused", "part"))
+        self.assertEqual(list(self.run_.folder.glob("own-*")), [])
+
+    def test_a_command_that_stops_asks_for_an_answer(self):
+        self.system.driver.stops = {"load"}
+        self.drive("moves", "start")
+        result = self.drive("moves", "load")
+        self.assertEqual((result["runs"][-1]["result"], result["status"], result["stage"]["stage"]), ("stopped", "check", "other"))
+        self.run_.answer("moves", True, "the holder went in and came out again")
+
+    def test_the_file_holds_the_logs_and_small_copies_not_the_scans(self):
+        for command in ("start", "load", "infrared", "quit"):
+            self.drive("infrared", command)
+        self.run_.pack([])
+        self.wait(self.run_)
+        self.assertEqual(self.run_.error, "")
+        with zipfile.ZipFile(self.run_.data["archive"]["path"]) as z:
+            names = [n.split("/", 1)[1] for n in z.namelist()]
+        self.assertTrue(any(n.endswith("-infrared/small-infrared.raw") for n in names))
+        self.assertTrue(any(n.endswith("-infrared/small-colour.raw") for n in names))
+        self.assertTrue(any(n.endswith("-start/start.json") for n in names))
+        self.assertEqual(sum(n.endswith(".log") for n in names), 4)
+        self.assertFalse(any(n.endswith(("toggle.raw", "pass.raw")) for n in names))
+
+    def test_the_small_copy(self):
+        raw = self.home / "pass.raw"
+        raw.write_bytes(b"".join(struct.pack("<3H", line, pixel, 7) for line in range(30) for pixel in range(26)))
+        about = drive.small(raw, 26, self.home / "small.raw", first=1)
+        self.assertEqual((about["pixels"], about["lines"], about["of_lines"]), (3, 3, 30))
+        got = struct.unpack("<27H", (self.home / "small.raw").read_bytes())
+        self.assertEqual(got[:9], (1, 0, 7, 1, 12, 7, 1, 24, 7))
+        self.assertEqual(got[9], 13)
 
 
 class TestThe135i(TesterCase):

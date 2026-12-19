@@ -16,7 +16,7 @@ if not getattr(sys, "frozen", False):
 from tools.tester import server  # noqa: E402
 
 NAME = "OptiScan Scanner Tester"
-BUSY = ("prepare", "record", "read", "pack")   # the tester must not be closed now
+BUSY = ("prepare", "record", "read", "pack", "drive")   # the tester must not be closed now
 
 
 def unblock(folder: Path) -> None:
@@ -45,6 +45,13 @@ def smoke(url: str) -> int:
     """The check of a build: the page, the state and what is on USB, without a window."""
     good = all(urllib.request.urlopen(url + p).read() for p in ("", "tester.js", "tester.css", "api/state", "api/look"))
     good = good and (sys.platform == "win32" or (BUNDLE / "libusbtrace-universal.dylib").is_file())
+    if sys.platform == "darwin":   # OptiScan's own driver and its libusb, for the trials of its commands
+        from optiscan import of135i, toggle  # noqa: F401
+        from tools.tester import drive
+        why = drive.Real().available()
+        if why and sys.stdout:
+            print(f"SMOKE driver: {why}", flush=True)
+        good = good and not why
     if sys.platform == "win32":
         import webview.platforms.winforms  # noqa: F401  (loads .NET, which fails when its libraries are blocked)
     if sys.stdout:
@@ -59,6 +66,9 @@ def main() -> int:
     frozen = getattr(sys, "frozen", False)
     if frozen and sys.platform == "win32":
         unblock(BUNDLE)
+    if frozen and (BUNDLE / "libusb-1.0.dylib").is_file():   # for the trials of OptiScan's own driver: the copy inside the application
+        from optiscan import usbio
+        usbio._LIBUSB_CANDIDATES = (str(BUNDLE / "libusb-1.0.dylib"), *usbio._LIBUSB_CANDIDATES)
     run = server.here(BUNDLE / "libusbtrace-universal.dylib" if frozen else server.RECORDER)
     httpd = server.make(run, static=BUNDLE / "static" if frozen else server.STATIC)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

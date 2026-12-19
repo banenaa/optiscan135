@@ -94,11 +94,45 @@ class Step(NamedTuple):
     usual: bool = True          # ticked in the choice of checks from the start
     infrared: bool | None = None   # whether the recording must hold an infrared scan; None: the tester cannot tell
     hint: str = ""              # what to try when it does not
+    commands: tuple = ()        # kind "drive": the commands of OptiScan's own driver, in order (tools/tester/drive.py)
+
+
+# OptiScan's own driver as the "program" of a test: nothing is recorded, the driver's commands are tried one at a time
+OWN = "OptiScan driver"
+OWN_PROGRAM = {"path": "optiscan:driver", "name": "OptiScan's own driver (trial)", "kind": OWN, "version": ""}
+DRIVEN = {0x1436}   # the models it has commands for that no scanner has run yet
+
+
+def trials(m: Model) -> list[Step]:
+    """The trials of OptiScan's own driver on a 135i, from the least to the most that is asked of the scanner. Every
+    command is started by the person, and writes only when the scanner reads as it does in the recordings."""
+    watch = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
+    start = "Take the holder out of the scanner and press Start the scanner. The lamp comes on."
+    load = "Press Take the holder in, then push the holder gently into the slot until the scanner pulls it in. You have a minute and a half."
+    out = "Press {} and take the holder when it has come out."
+    film = "Put a strip of colour negative film into the holder."
+    return [
+        Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing: it tells whether the scanner answers our driver at all and where it stands.",
+             ("Press Read the state.",), commands=("stage",)),
+        Step("moves", "Start, take the holder in, bring it out", "drive", "The three moves around every scan, without a scan: the start-up, the load of the holder and its way out.",
+             (start, load, out.format("Bring the holder out"), watch), commands=("start", "load", "quit")),
+        Step("low", "Scan at 1200 dpi", "drive", "The shortest scan: calibration, one pass over the strip (about two minutes) and the way back.",
+             (film, start, load, "Press Scan at 1200 dpi and wait. Do not touch the holder.", out.format("Bring the holder out"), watch),
+             commands=("start", "load", "scan:1200", "quit")),
+        Step("plain", "Scan at 3600 dpi", "drive", "The full scan (about four minutes, 1.1 GB on disk), then the eject as the scanner's button does it.",
+             (film, start, load, "Press Scan at 3600 dpi and wait. Do not touch the holder.", out.format("Eject the holder"), watch),
+             commands=("start", "load", "scan:3600", "eject")),
+        Step("infrared", "Scan with infrared", "drive", "The scan with an infrared line after every colour line (about six minutes, 2.3 GB on disk): what dust removal needs.",
+             (film, start, load, "Press Scan with infrared and wait. Do not touch the holder.", out.format("Bring the holder out"), watch),
+             commands=("start", "load", "infrared", "quit")),
+    ]
 
 
 def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
     """The recordings that make sense for a model with the chosen program, in the order they are made. `by_hand`: the
     person opens and closes the program and ends the recording (Windows)."""
+    if program == OWN:
+        return trials(m)
     quit_it = f"Quit {program} with Cmd+Q. Closing its window is not enough."
     opens = f"Press Start recording. {program} opens by itself; do not open it yourself."
     if by_hand:
@@ -248,6 +282,16 @@ _WANTED_135I = {"QuickScan Plus": {"open", "plain", "irpreview", "top", "panoram
 
 def steps(m: Model, program: str = "the scanning program", chosen: list | None = None, by_hand: bool = False) -> list[Step]:
     """The checklist for a model. `chosen` holds the ids of the checks to make; None stands for the usual ones."""
+    if program == OWN:
+        return [
+            Step("scanner", "Find the scanner", "scanner", "Reads the model from the USB bus. Nothing is sent to the scanner."),
+            Step("program", "Choose the scanning program", "program", "The tester listens while a program that already works with your scanner drives it, or tries OptiScan's own driver on it."),
+            Step("cycle", "Start the scanner afresh", "cycle", "The driver's start is on record from a scanner that was just switched on.",
+                 ("Quit every scanning program.", "Take the film holder out of the scanner.", "Switch the scanner off with its button or unplug its power.",
+                  "Wait until this page tells you to switch it on again.")),
+            *[s for s in trials(m) if chosen is None or s.id in chosen],
+            Step("pack", "Make the file to send", "pack", "Puts the logs of every command and your answers into one file."),
+        ]
     return [
         Step("scanner", "Find the scanner", "scanner", "Reads the model from the USB bus. Nothing is sent to the scanner."),
         Step("program", "Choose the scanning program", "program", "The tester listens while a program that already works with your scanner drives it."),
