@@ -139,6 +139,31 @@ $("sc-preview").onclick = (e) => {
   resetLive();
   press("scan", { dpi: 300, exposure: 1, mirror: mirror() });  // one row of the sensor
 };
+// ---------- an OpticFilm 8200i: the holder pushed by hand, a frame at a time (Station.frame) ----------
+// Preview: the frame in the window at 600 dpi, a scan of its own. Scan frame: the frame at the resolution and exposure
+// chosen, added to the scan of this film. While a pass runs, the button that started it is its Stop.
+let handStarter = null;
+function frame(dpi, exposure, id) {
+  if (snap?.busy === "scan") { stopNow(); return; }
+  handStarter = id;
+  press("frame", { dpi, exposure, mirror: mirror() });
+}
+$("sc-hand-preview").onclick = () => frame(600, 1, "sc-hand-preview");
+$("sc-hand-scan").onclick = () => frame(+$("sc-hand-dpi").value, +$("sc-hand-exp").value, "sc-hand-scan");
+// What an 8200i has not: Eject, the 135's preview of a strip, its frames and its resolutions; what it has: the Frame section
+function applyHand(s) {
+  const hand = !!s.by_hand;
+  $("app").classList.toggle("by-hand", hand);  // style.css hides the 135's controls and shows #sc-hand
+  if (!hand) return;
+  const busy = s.busy, ready = !!s.connected && s.holder === true;
+  if (!busy) handStarter = null;
+  for (const [id, word] of [["sc-hand-preview", "Preview"], ["sc-hand-scan", "Scan frame"]]) {
+    const b = $(id), stop = busy === "scan" && handStarter === id, text = stop ? "Stop" : word;
+    if (b.textContent !== text) b.textContent = text;
+    b.disabled = busy ? !stop : !ready;
+  }
+  for (const id of ["sc-hand-dpi", "sc-hand-exp"]) $(id).disabled = !!busy;
+}
 // ---------- frame by frame: after a preview, an exposure for each frame it found ----------
 // A row per frame: whether it is scanned, its exposure (a number, tenths allowed) and OptiScan: after the pass at
 // that exposure, which is as long as red can take, the frame is passed again at the longer exposures green and blue
@@ -153,8 +178,11 @@ const wanted = () => frameRows().map((r) => ({
 // frames are found, then Scan
 function nextStep() {
   const ready = !!snap?.connected && snap?.holder === true;
+  if (snap?.by_hand) {  // an 8200i: Connect, then Scan frame for every frame the holder is pushed to
+    for (const id of ["sc-connect", "sc-preview", "sc-frames-go", "sc-hand-scan"]) $(id).classList.toggle("primary", id === (ready ? "sc-hand-scan" : "sc-connect"));
+  }
   const next = !ready ? "sc-connect" : !plan ? "sc-preview" : "sc-frames-go";
-  for (const id of ["sc-connect", "sc-preview", "sc-frames-go"]) $(id).classList.toggle("primary", id === next);
+  if (!snap?.by_hand) for (const id of ["sc-connect", "sc-preview", "sc-frames-go"]) $(id).classList.toggle("primary", id === next);
   const connect = $("sc-connect"), word = ready ? "Connected" : "Connect";
   connect.classList.toggle("ready", ready);
   if (connect.textContent !== word) {
@@ -405,6 +433,7 @@ function apply(s) {
   const stop = STOPPABLE.includes(busy), eject = $("sc-eject"), word = stop && busy !== "scan" ? "Stop" : "Eject";
   eject.disabled = !!busy && !stop;
   if (eject.textContent !== word) eject.textContent = word;
+  applyHand(s);
   nextStep();
   paintButtons();
   for (const id of ["sc-dpi", "sc-side"]) $(id).disabled = !!busy;

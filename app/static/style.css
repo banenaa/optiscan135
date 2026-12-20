@@ -198,8 +198,8 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #app.tab-cut #filmstrip { grid-column: 2; display: flex !important; }
 #app.tab-scan .win, #app.tab-scan #filmstrip { display: none !important; }
 #app:is(.tab-scan, .tab-cut) :is(#editor, #frame-section, #detail-section, #steps-section) { display: none !important; }
-#app.tab-scan #frames-cut, #app.tab-cut :is(#scanner, #quality, #sc-frames, #calibration) { display: none !important; }
-#app.tab-edit :is(#scanner, #quality, #sc-frames, #calibration, #frames-cut) { display: none !important; }
+#app.tab-scan #frames-cut, #app.tab-cut :is(#scanner, #quality, #sc-frames, #sc-hand, #calibration) { display: none !important; }
+#app.tab-edit :is(#scanner, #quality, #sc-frames, #sc-hand, #calibration, #frames-cut) { display: none !important; }
 /* The frames of a preview as a table: tick, number, exposure, OptiScan, time, and a button that scans the frame alone */
 #sc-frame-list { margin: 6px 0; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; background: var(--panel2); }
 .frame-head, .frame-row { display: grid; grid-template-columns: 16px 16px minmax(56px, 1fr) 54px 32px 26px; align-items: center; column-gap: 6px; padding: 0 6px; }
@@ -282,14 +282,14 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #app.tab-scan #side-tabs { display: flex; }
 #side-tabs button { flex: 1; }
 #app.tab-scan:not(.side-calibration) #calibration, #app.tab-scan:not(.side-scans) #scans { display: none !important; }
-#app.tab-scan:is(.side-scans, .side-calibration) :is(#scanner, #quality, #sc-frames) { display: none !important; }
+#app.tab-scan:is(.side-scans, .side-calibration) :is(#scanner, #quality, #sc-frames, #sc-hand) { display: none !important; }
 /* a heading that only repeats the side tab or the tab above says nothing, and folding the one panel shown leaves it empty */
 #scans[hidden] { display: none !important; }  /* opening other scans is put away (2026-12-11); scanner.js still binds its controls */
 #app.tab-scan :is(#scanner, #scans, #calibration) > h2, #app.tab-export #export-section > h2 { display: none; }
 #app.tab-scan #scans, #app.tab-scan #calibration { border-bottom: 0; padding-top: 8px; }
 /* Connect once the scanner is ready with a holder in: it says so, quietly; a press reads the scanner again */
 #sc-connect.ready { font-weight: 500; color: #9ad09a; }
-#scanner h3.step, #sc-frames h3.step { margin-top: 9px; color: var(--text); }
+#scanner h3.step, #sc-frames h3.step, #sc-hand h3.step { margin-top: 9px; color: var(--text); }
 #sc-where a { color: var(--accent); text-decoration: none; }
 /* What the scanner does or did last (the message, the activity of a job, the question after Eject): a card over the
    bottom of the pass, beside the column, so that nothing in the column moves when it comes or goes */
@@ -325,6 +325,12 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-options .wide { grid-column: 1 / -1; }
 #sc-options .seg { display: flex; }
 #sc-options .seg button { flex: 1 1 0; min-width: 0; height: 26px; justify-content: center; text-align: center; }
+/* an 8200i (scanner.js applyHand): the frame in the window */
+#app:not(.by-hand) #sc-hand, #app.by-hand :is(#sc-eject, #sc-frames, #sc-dpi-label, #sc-preview-head, #sc-preview-row) { display: none !important; }
+#sc-hand-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 2px; }
+#sc-hand-options > label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#sc-hand-options > label > span:first-child { font-size: 11px; color: var(--dim); }
+#sc-hand-options select { width: 100%; min-width: 0; height: 26px; padding: 0 4px; }
 /* the footer says whether the corrections are saved: of no use where none are made */
 #app:is(.tab-scan, .tab-cut, .tab-export) footer { display: none; }
 /* the fill of every frame, two to a line */

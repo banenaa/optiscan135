@@ -510,6 +510,17 @@ class Scan:
             return None
         return n if isinstance(n, (int, float)) and not isinstance(n, bool) and n > 0 else None
 
+    def _own_dpi(self) -> int | None:
+        """The dpi pass.json gives for a scan of an OpticFilm 8200i (scan.json "model"), whose frames are not a 135's
+        whole pass that the line count tells the dpi of (app/scanner.py Station._frame); None for any other scan."""
+        try:
+            if json.loads((self.dir / "scan.json").read_text()).get("model") != "8200i":
+                return None
+            dpi = json.loads((self.dir / "pass.json").read_text()).get("dpi")
+        except (OSError, ValueError, AttributeError):
+            return None
+        return dpi if isinstance(dpi, int) and not isinstance(dpi, bool) and dpi > 0 else None
+
     def _listed(self) -> list:
         """The frames scan.json lists (a scan made frame by frame), [] when it lists none."""
         try:
@@ -852,7 +863,7 @@ class Scan:
         fresh, linked = {}, {}  # the previews made here: not yet in the cache; those read from another cut's file
         if not meta:
             self.stage = "finding the frames"
-            dpi = frames.dpi_of(samples, self.width)
+            dpi = self._own_dpi() or frames.dpi_of(samples, self.width)
             about = None
             if self.cut:
                 windows = self.cut
@@ -2247,6 +2258,12 @@ class Handler(BaseHTTPRequestHandler):
                     found = handover.side(station.scans / options["name"])  # the frames lie as on their preview
                     options["mirror"] = handover.last_side(station.scans) if found is None else found
                 accepted = station.scan_frames(options)
+            elif parts[0] == "frame":  # an 8200i: the frame the holder was pushed to (Station.frame)
+                options = self.body()
+                if not isinstance(options, dict):
+                    return self.json({"error": "Which resolution?"}, 400)
+                options.setdefault("mirror", handover.last_side(station.scans))
+                accepted = station.frame(options)
             elif parts[0] in jobs:
                 accepted = jobs[parts[0]]()
             else:
@@ -2669,6 +2686,8 @@ def main(argv=None) -> int:
     parser.add_argument("--mirror", action="store_true", help="the film lay the other side up (for a scan without scan.json)")
     parser.add_argument("--port", type=int, default=8135)
     parser.add_argument("--simulate", type=Path, metavar="PASS_RAW", help="no scanner: replay this stored pass instead")
+    parser.add_argument("--simulate-model", choices=("135", "8200i"), default="135",
+                        help="with --simulate: the scanner simulated; 8200i takes its frames from the stored pass")
     parser.add_argument("--simulate-preview", type=Path, metavar="PASS_RAW", help="with --simulate: the stored 300 dpi pass that a Preview replays")
     parser.add_argument("--scans", type=Path, metavar="DIR", help="keep and list the scans in this folder instead of the default scans folder (scanner.SCANS, OPTISCAN_SCANS) (for a simulation: its scans are copies)")
     args = parser.parse_args(argv)
@@ -2685,6 +2704,8 @@ def main(argv=None) -> int:
             print(f"no such file: {args.simulate}", file=sys.stderr)
             return 2
         def make(report):
+            if args.simulate_model == "8200i":
+                return scanner.SimulatedDriver8200i(args.simulate, report=report)
             driver = scanner.SimulatedDriver(args.simulate, report=report, preview_raw=args.simulate_preview)
             driver.return_seconds = 8.0
             return driver

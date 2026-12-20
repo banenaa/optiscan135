@@ -220,6 +220,12 @@ class Driver:
 
             self.__class__ = Driver135i
             self._adopt()
+        elif self._model() is models.OF8200I and type(self) is Driver:
+            # opened only where the caller looks for it (editor8200i.known_models): the editor's frame by frame calls
+            from .editor8200i import Driver8200i
+
+            self.__class__ = Driver8200i
+            self._adopt()
         return self.status()
 
     def close(self) -> None:

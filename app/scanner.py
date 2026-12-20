@@ -29,7 +29,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import framefind, frames, framescan, load as load_seq, meter, models, scan as scan_seq, session  # noqa: E402
 from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
-from optiscan.usbio import ScannerNotFound  # noqa: E402
+from optiscan.usbio import ScannerNotFound, UsbIo  # noqa: E402
+from optiscan import editor8200i  # noqa: E402
 from optiscan.picture import defects, fill, infrared, wide  # noqa: E402  (numpy, like the rest of the station)
 
 SCANS = ROOT / "local" / "scans"
@@ -156,7 +157,7 @@ class Station:
         before. The default makes the real Driver, which opens USB only in
         connect()."""
         def make(report):
-            driver = Driver(report=report)
+            driver = Driver(report=report, open_io=lambda: UsbIo.open(editor8200i.known_models()))  # an 8200i too
             driver.eject_button = True  # the Eject button of the scanner ends a pass, and the holder comes out
             return driver
 
@@ -208,6 +209,7 @@ class Station:
         # left it ("Every scan from where the holder stands"). False: as before, the holder home after the preview.
         self.one_way = True
         self._strip_since = None  # when a preview or a scan left the holder away from the home sensor (time.monotonic)
+        self._film = None  # an 8200i: (folder, dpi) of the scan of this film its next frame adds to (Station.frame)
 
     # ---- what the page asks ----
     def snapshot(self) -> dict:
@@ -243,6 +245,7 @@ class Station:
                     "message": self._message, "error": self._error, "log": list(self._log), "pass": p,
                     "activity": activity, "last_scan": self._last_scan, "holder": self._holder, "loads": self._loads, "button": dict(self._button),
                     "scanned": {str(d): list(n) for d, n in self._scanned.items()},
+                    "by_hand": bool(getattr(self._driver, "by_hand", False)),  # an 8200i: a frame at a time (Station.frame)
                     "folder": str(self._folder) if self._folder else None, "folder_text": home_text(self._folder) if self._folder else None}
 
     def raw_pass(self) -> dict | None:
@@ -445,6 +448,7 @@ class Station:
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass, self._error, self._folder, self._raw = None, None, None, None
             self._message = "New strip: Preview finds its frames."
+            self._film = None
         return True
 
     def set_scans(self, folder: Path) -> bool:
@@ -888,7 +892,8 @@ class Station:
                 self._connected = False
             self._problem(e)
             return
-        driver.log_dir = self.scans / "135i-logs"  # a 135i's driver logs every step there (optiscan/driver135i.py)
+        # a 135i's or an 8200i's driver logs every step there (optiscan/driver135i.py, optiscan/editor8200i.py)
+        driver.log_dir = self.scans / ("8200i-logs" if getattr(driver, "by_hand", False) else "135i-logs")
         with self._lock:
             self._connected, self._status = True, status
         self._say("Connected.")
@@ -901,6 +906,9 @@ class Station:
             return
         if self._cancelled():
             self._say("Cancelled.")
+            return
+        if getattr(driver, "by_hand", False):
+            self._prepare_by_hand(driver)
             return
         if self._strip_open():
             self._say("Ready: the holder waits inside for the scan.")
@@ -929,6 +937,102 @@ class Station:
             self._say("Ready.")
         else:
             self._fail("refused", "Not a state to start from. Off 10 s, on, then Connect.")
+
+    def _prepare_by_hand(self, driver) -> None:
+        """An 8200i: started once; then it is ready for a frame wherever the holder was pushed to."""
+        try:
+            stage = driver.stage()["stage"]
+        except Exception as e:
+            self._problem(e)
+            return
+        if stage == "cold":
+            self._stage("starting", "Starting the scanner")
+            if self._call("start", lambda d: d.start(), "Started.") is None:
+                return
+            stage = driver.stage()["stage"]
+        if stage == "ready":
+            self._holder = True
+            self._say("Ready: push the holder to a frame, then Preview or Scan.")
+        elif stage == "away":
+            self._holder = None
+            self._fail("refused", editor8200i.AWAY)
+        else:
+            self._holder = None
+            self._fail("refused", "Not a state to start from. Off 30 s, on, then Connect.")
+
+    # ---- an 8200i: a frame at a time, wherever the holder was pushed to ----
+    def frame(self, options: dict) -> bool:
+        """An 8200i: the frame in the window. {"dpi": 600 (the preview) or 1200, 3600, 7200; "exposure": 1 or 2;
+        "mirror"}. The preview is a scan of its own; a frame is added to the scan of this film at that dpi (a new one
+        after New strip or at another dpi). False while a job runs."""
+        with self._lock:
+            if self._busy:
+                return False
+        dpi, exposure, mirror = options.get("dpi"), options.get("exposure", 1), options.get("mirror", False)
+        problem = ("Not an 8200i." if not getattr(self._driver, "by_hand", False) else
+                   f"The resolution must be one of {', '.join(map(str, (editor8200i.PREVIEW_DPI, *editor8200i.FRAME_DPIS)))} dpi."
+                   if dpi != editor8200i.PREVIEW_DPI and dpi not in editor8200i.FRAME_DPIS else
+                   f"The exposure must be one of {', '.join(map(str, editor8200i.EXPOSURES))}." if exposure not in editor8200i.EXPOSURES
+                   or isinstance(exposure, bool) else
+                   "The preview has exposure 1." if dpi == editor8200i.PREVIEW_DPI and exposure != 1 else
+                   "Film side must be true or false." if not isinstance(mirror, bool) else None)
+        if problem:
+            with self._lock:
+                self._error, self._message = {"kind": "refused", "text": problem}, problem
+            return True
+        return self._submit("scan", lambda: self._frame(dpi, exposure, mirror))
+
+    def _new_folder(self) -> Path:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out, n = self.scans / stamp, 1
+        while out.exists():
+            n += 1
+            out = self.scans / f"{stamp}-{n}"
+        return out
+
+    def _frame(self, dpi: int, exposure: int, mirror: bool) -> None:
+        preview = dpi == editor8200i.PREVIEW_DPI
+        what = "Preview of the frame" if preview else f"Frame at {dpi} dpi, exposure {exposure}"
+        self._stage("calibrating", "Calibrating before the pass")
+
+        def progress(part: float) -> None:
+            self._stage("pass", f"{what}: {round(100 * part)} %", exposure=exposure)
+
+        result = self._call("scan", lambda d: d.frame(dpi, exposure, progress), "Preview done." if preview else "Frame scanned.")
+        if result is None:
+            return
+        block, window = editor8200i.as_pass(result["frame"], dpi)  # turned, as the editor reads a 135's pass
+        pixels = block.shape[1]
+        with self._lock:
+            film = self._film
+        if preview or film is None or film[1] != dpi or not (film[0] / "pass.raw").exists():
+            out = self._new_folder()
+            out.mkdir(parents=True)
+            windows, listed, first = [], [], 0
+        else:
+            out = film[0]
+            first = (out / "pass.raw").stat().st_size // (pixels * 6)
+            windows = json.loads((out / CUT_FILE).read_text())["windows"]
+            listed = json.loads((out / "scan.json").read_text()).get("frames", [])
+        with open(out / "pass.raw", "ab") as f:
+            f.write(block.astype("<u2").tobytes())
+        windows.append([first + window[0], first + window[1], window[2], window[3]])  # lines along, pixels across
+        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": [exposure]})
+        write_atomic(out / "pass.json", json.dumps({"line_pixels": pixels, "dpi": dpi, "lines": first + len(block)}, indent=1))
+        write_atomic(out / CUT_FILE, json.dumps({"windows": windows}))
+        write_atomic(out / "scan.json", json.dumps({"dpi": dpi, "exposure": exposure, "mirror": mirror, "model": "8200i",
+                                                    **({} if preview else {"frames": listed})}, indent=1))
+        with self._lock:
+            if not preview:
+                self._film = (out, dpi)
+            self._folder, self._last_scan = out, str(out)
+            self._message = ("Preview done: push the holder on, or Scan this frame." if preview else
+                             f"Frame {len(listed)} scanned at {dpi} dpi: push the holder to the next frame, then Scan.")
+        if self.on_lines_in:
+            try:
+                self.on_lines_in(out)
+            except Exception:
+                pass  # only a head start: the page opens the scan as before
 
     def _call(self, name: str, fn, done: str):
         driver = self._driver
@@ -2763,3 +2867,96 @@ class SimulatedDriver:
         if self.state == "loaded":  # as the vendor's eject button: right after the load too
             self.state = "scanned"
         return self.quit(standby=False)
+
+
+class SimulatedDriver8200i:
+    """An OpticFilm 8200i on a stored pass of the 135, for demos and tests: each frame is a part of that strip, turned
+    across as an 8200i sees a frame (its long side across) and brought to the frame's size at the dpi asked for. A
+    Scan takes the frame the holder stands at and the holder then goes on to the next (as if pushed); a preview
+    leaves it where it is."""
+
+    MODEL = "OpticFilm 8200i Ai (simulated)"
+    by_hand = True
+    log_dir = None
+    FRAME_LINES = 5100  # lines of the stored 3600 dpi pass a frame takes (36 mm and its gap)
+
+    def __init__(self, pass_raw: Path, report=None, seconds: float = 6.0):
+        self.pass_raw, self.seconds, self._report = Path(pass_raw), seconds, report
+        self.io, self.state, self.at = None, "off", 0
+        self._lock, self._cancel = threading.Lock(), threading.Event()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
+    def reset_cancel(self) -> None:
+        self._cancel.clear()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def connect(self) -> dict:
+        self.io = True
+        return self.status()
+
+    def close(self) -> None:
+        self.io, self.state = None, "off"
+
+    def button(self, timeout_ms: int = 200):
+        return None
+
+    def status(self, brequest: int = 0x04) -> dict:
+        if self.io is None:
+            raise Refused("not connected", "state")
+        return {"usb": {"id": "07b3:1825", "model": self.MODEL}, "stage": "ready" if self.state == "started" else "not started",
+                "why": "", "registers": {}, "simulated_state": self.state}
+
+    def stage(self) -> dict:
+        if self.io is None:
+            raise Refused("not connected", "state")
+        return {"stage": "ready" if self.state == "started" else "cold", "why": "", "registers": {}}
+
+    def start(self) -> dict:
+        with self._lock:
+            if self.state != "off":
+                raise Refused('the scanner reads as "ready"; this starts from not started', "state")
+            time.sleep(min(0.3, self.seconds / 10))
+            self.state = "started"
+        return {}
+
+    def _strip_frame(self, index: int) -> np.ndarray:
+        width = frames.pass_width(self.pass_raw)
+        data = np.memmap(self.pass_raw, dtype="<u2", mode="r")
+        lines = data.size // (width * 3)
+        data = data[: lines * width * 3].reshape(lines, width, 3)
+        count = max(1, lines // self.FRAME_LINES)
+        first = (index % count) * self.FRAME_LINES
+        return np.asarray(data[first: first + min(self.FRAME_LINES, lines)]).transpose(1, 0, 2)  # the long side across
+
+    def frame(self, dpi: int, exposure: int = 1, progress=None) -> dict:
+        if dpi != editor8200i.PREVIEW_DPI and dpi not in editor8200i.FRAME_DPIS:
+            raise Refused(f"{dpi} dpi: not an 8200i's", "state")
+        with self._lock:
+            if self.state != "started":
+                raise Refused("not started", "state")
+            window = editor8200i.d8.WINDOWS[dpi]
+            n = window.lines - 2 * editor8200i.rows_apart(dpi)
+            source = self._strip_frame(self.at)
+            rows = (np.arange(n) * source.shape[0] // n)
+            cols = (np.arange(window.pixels) * source.shape[1] // window.pixels)
+            picture = np.ascontiguousarray(source[rows][:, cols])
+            seconds = self.seconds * (dpi / 3600) * exposure
+            steps = 20
+            for i in range(steps):
+                if self._cancel.is_set():
+                    raise Stopped("cancelled in the pass", cancelled=True, home=True, lines=i * window.lines // steps,
+                                  of_lines=window.lines)
+                time.sleep(seconds / steps)
+                if progress:
+                    progress((i + 1) / steps)
+            if dpi != editor8200i.PREVIEW_DPI:
+                self.at += 1  # the holder pushed on to the next frame
+            return {"frame": picture, "dpi": dpi, "exposure": exposure, "folder": ""}
+
+    def quit(self, standby: bool = True) -> dict:
+        return {}

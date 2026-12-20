@@ -235,7 +235,28 @@ Walked through by the author on a real strip, start to export; each point is "as
 - **The OpticFilm 8200i Ai** (one owner, issue 15; no scanner at hand): its scan is written and rebuilds the owner's
   recordings, and its driver runs on a made-up scanner (`optiscan/of8200i.py`, `optiscan/driver8200i.py`;
   `docs/protocol.md`, "The OpticFilm 8200i Ai"). On the owner's scanner the start and the dark lines have run
-  (2026-12-20). Left: the trials from the preview on (Scanner Tester 0.7.1), then the editor's side.
+  (2026-12-20). On a second unit, an 8200i SE (issue 16), whole scans at 600 to 7200, infrared and two exposures ran
+  on Windows from a checkout. Left: the trials from the preview on with banenaa (Scanner Tester 0.7.1), then the
+  editor's side, as follows (the author, 2026-12-20: "let's make our software support it").
+  - **First version**: a Mac trial build, a frame at a time, no infrared dust. The editor connects to an 8200i
+    through `optiscan/editor8200i.py` (the editor's calls over `driver8200i.Run`); the Scan tab shows Connect, Preview
+    (600 dpi of the frame in the window), Scan (1200, 3600, 7200; exposure 1 or 2) and asks to push the holder to the
+    next frame between scans; there is no Load, Eject or strip. Each scan is a frame of the same film, kept in the
+    film's scan folder as the 135's frames are, so Cut, Edit, Dust and Export open it unchanged. A frame is put
+    together from `pass.raw`: the colour rows laid over each other (red row i is green row i + k, blue row i is
+    green row i - k, k = 24 x dpi / 7200; on banenaa's VueScan passes at 600, 1200 and 3600 and AlLaguna's own
+    at 600 to 7200), at 3600 and 7200 the line as it comes. A simulated 8200i for the page. Done when: in the
+    simulation a film of three frames goes from Connect to Export, and the trial build runs on banenaa's Mac.
+    **Written 2026-12-20** (`optiscan/editor8200i.py`, `Station.frame`, `/api/scanner/frame`, the Frame section of
+    the Scan tab, `SimulatedDriver8200i` and `--simulate-model 8200i`, `tests/test_editor8200i.py`): in the
+    simulation Connect, Preview and three frames at 3600 open in Cut and Edit and export as TIFFs of 4980 x 3415 at 3600 dpi. A frame is stored as the editor reads a 135's
+    pass (`as_pass`: turned so that its lines run along the long side, 3600 dpi across in 5184 pixels, 10368 at
+    7200, each colour laid where the 135's row lag puts it), so nothing of Cut, Edit, Dust and Export changed; the
+    server takes such a scan's dpi from pass.json (scan.json "model": "8200i"). Not run with a scanner; no trial
+    build made. Left: the trial build (`TRIAL=8200i-start,8200i-scan`) at the
+    author's word.
+  - **Then**: infrared laid over colour (1 line and 2 px, from AlLaguna's logs) for the Dust tab; refusing a scanner
+    another program left started; windows other than the recorded frame (crop, slides holder); Windows builds.
 
 ### 5.4 Not fixed, to weigh before the trials
 
