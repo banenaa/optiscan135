@@ -388,6 +388,22 @@ class Served(unittest.TestCase):
             self.assertEqual(self.j("/api/scans/folder", {"path": str(other)})[0], 409)
         self.assertEqual(server.SCANS, default.resolve())
 
+    def test_a_scan_folder_swapped_for_a_link_is_not_deleted_through_the_link(self):
+        p = mock.patch.object(server, "SETTINGS_FILE", self.dir / "support" / "settings.json")
+        p.start()
+        self.addCleanup(p.stop)
+        keep = self.dir.resolve() / "documents" / "keep"
+        keep.mkdir(parents=True)
+        (keep / "note.txt").write_text("KEEP")
+        self.assertEqual(self.j("/api/open-folder", {"path": str(self.folder)})[0], 200)
+        self.ready()
+        self.folder.rename(self.dir / "moved")
+        self.folder.symlink_to(keep, target_is_directory=True)  # where the scan was opened, a link to a folder of the person's
+        self.assertEqual(self.j("/api/scans/folder", {"path": str(keep.parent)})[0], 200)
+        code, d = self.j("/api/project/delete", {"confirm": "keep"})
+        self.assertEqual(code, 400, d)
+        self.assertEqual((keep / "note.txt").read_text(), "KEEP")
+
     def test_cut_through_the_api_and_back(self):
         self.j("/api/open", {"path": str(self.folder)})
         self.ready()

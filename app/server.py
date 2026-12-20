@@ -1873,12 +1873,16 @@ def project_info(folder: Path, scans: Path) -> dict:
 
 def delete_project(folder: Path | None, confirm, scans: Path, busy) -> tuple[int, dict]:
     """Removes the scan folder for good (shutil.rmtree): (status, document). Only the scan open, named by `confirm`, in a
-    folder directly inside the scans folder, with the scanner idle, and no exported files inside it."""
+    folder directly inside the scans folder, with the scanner idle, and no exported files inside it. `folder` is the
+    scan's folder as it was opened (Scan.dir, kept resolved): when it leads somewhere else by now, because a link took
+    its place or the place of a folder above it, nothing is deleted. Looking it up again here would delete that other
+    folder."""
     if folder is None:
         return 400, {"error": "No scan is open."}
     if busy:
         return 409, {"error": "The scanner is busy: delete the project when it is done."}
-    folder = folder.resolve()
+    if folder.resolve() != folder:
+        return 400, {"error": "This scan's folder is a link now, or lies behind one. It is not deleted."}
     if confirm != folder.name:
         return 400, {"error": "The name does not match the scan open."}
     if folder.parent != scans.resolve() or folder.is_symlink():

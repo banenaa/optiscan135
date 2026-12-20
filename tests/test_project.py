@@ -16,7 +16,7 @@ server.BACKGROUND = False  # and without work done ahead in a thread
 class Project(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.scans = Path(self.tmp.name) / "scans"
+        self.scans = Path(self.tmp.name).resolve() / "scans"  # resolved, as the folder of a scan open is kept (a Mac's temporary folder lies behind a link)
         self.open = self.make(self.scans / "20261212-100000")
         self.other = self.make(self.scans / "20261212-110000")
 
@@ -59,6 +59,17 @@ class Project(unittest.TestCase):
         link.symlink_to(elsewhere, target_is_directory=True)  # a link into another folder is not a scan of this one
         self.assertEqual(server.delete_project(link, link.name, self.scans, None)[0], 400)
         self.assertTrue((elsewhere / "pass.raw").exists())
+
+    def test_a_scan_folder_that_became_a_link_after_it_was_opened_deletes_nothing(self):
+        mine = Path(self.tmp.name).resolve() / "documents" / "keep"
+        mine.mkdir(parents=True)
+        (mine / "note.txt").write_text("KEEP")
+        self.open.rename(self.scans / "moved")
+        self.open.symlink_to(mine, target_is_directory=True)  # the folder that was opened now leads somewhere else
+        status, doc = server.delete_project(self.open, mine.name, mine.parent, None)
+        self.assertEqual(status, 400)
+        self.assertIn("link", doc["error"])
+        self.assertEqual((mine / "note.txt").read_text(), "KEEP")
 
     def test_a_busy_scanner_is_refused(self):
         status, doc = server.delete_project(self.open, self.open.name, self.scans, "scan")
