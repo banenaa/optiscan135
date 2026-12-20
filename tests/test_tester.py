@@ -1,6 +1,7 @@
 """The scanner tester (tools/tester) on its made-up scanner: the steps, the recordings, the archive, the server."""
 
 import json
+import os
 import struct
 import sys
 import tempfile
@@ -648,13 +649,13 @@ class TestCopies(unittest.TestCase):
         old = self.copies.parent / "recorder" / recorder.name   # an older tester's, perhaps still in use
         old.parent.mkdir(parents=True, exist_ok=True)
         old.write_bytes(b"an older recorder")
-        in_use = old.open("rb")
-        self.addCleanup(in_use.close)
+        in_use = self.home / "in use"   # a second name of the same file: Windows deletes no file that is open
+        os.link(old, in_use)
         with mock.patch("tools.tester.mac._run", side_effect=ran):
             binary = mac.prepare({"path": str(app), "kind": "VueScan", "version": "9"}, self.copies)
             self.assertTrue(binary.is_file() and self.copies in binary.parents)
             self.assertEqual(mac.injected, self.copies.parent / "recorder" / recorder.name)   # outside the downloaded application
-            self.assertEqual((old.read_bytes(), in_use.read()), (b"recorder", b"an older recorder"))   # a new file, not written over
+            self.assertEqual((old.read_bytes(), in_use.read_bytes()), (b"recorder", b"an older recorder"))   # a new file, not written over
             self.assertEqual(len(list(self.copies.iterdir())), 3)   # the leftovers wait for the person's word
             mac.discard(self.copies)
         self.assertEqual(sorted(p.name for p in self.copies.iterdir()), ["aaa", "bbb"])
