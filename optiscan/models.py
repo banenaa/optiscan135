@@ -113,7 +113,7 @@ def by_product(product_id: int) -> Model:
 
 def has_infrared(name: str | None) -> bool:
     """Whether the model of this name (as `status` gives it) has the infrared light."""
-    return any(m.infrared for m in MODELS.values() if m.name == name)
+    return any(m.infrared for m in {**MODELS, **TRIAL_MODELS}.values() if m.name == name)
 
 
 class Settings(NamedTuple):

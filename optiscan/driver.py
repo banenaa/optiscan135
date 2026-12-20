@@ -81,7 +81,11 @@ class Stopped(Exception):
 
 
 class VendorAppRunning(Exception):
-    pass
+    """Another scanning program runs; `program` names it."""
+
+    def __init__(self, reason: str, program: str = "QuickScan Plus"):
+        super().__init__(reason)
+        self.program = program
 
 
 def develop_whole(out: Path) -> list:
@@ -114,13 +118,29 @@ class Busy(Exception):
 
 def vendor_app_running() -> bool:
     """True when QuickScan Plus runs, and also when `ps` cannot say (the check fails closed)."""
+    return scan_app_running(("quickscan",)) != ""
+
+
+# Programs that drive these scanners: one of them running holds the scanner, and one that ran before may have left it
+# started (docs/protocol.md, "The OpticFilm 8200i Ai": a scanner SilverFast left reads as ready, the lamp on)
+SCAN_APPS = {"quickscan": "QuickScan Plus", "vuescan": "VueScan", "silverfast": "SilverFast"}
+
+
+def scan_app_running(names=tuple(SCAN_APPS)) -> str:
+    """The name of a scanning program that runs (SCAN_APPS), "" when none does; when `ps` cannot say, a name too
+    (the check fails closed)."""
     try:
         out = subprocess.run(
             ["ps", "-axo", "comm="], capture_output=True, text=True, check=True
         ).stdout
     except (OSError, subprocess.CalledProcessError):
-        return True  # fail closed: if the process list cannot be read, QuickScan may be running
-    return any("quickscan" in line.lower() for line in out.splitlines())
+        return "a scanning program"  # fail closed: if the process list cannot be read, one may be running
+    for line in out.splitlines():
+        low = line.lower()
+        for key in names:
+            if key in low:
+                return SCAN_APPS[key]
+    return ""
 
 
 def collect(io, brequest: int) -> dict:
@@ -182,7 +202,7 @@ def whole_pass(raw: Path, preview: dict) -> None:
 
 
 class Driver:
-    def __init__(self, report=None, open_io=UsbIo.open, app_running=vendor_app_running, sleep=time.sleep,
+    def __init__(self, report=None, open_io=UsbIo.open, app_running=scan_app_running, sleep=time.sleep,
                  clock=time.monotonic):
         self._report = report
         self._open_io, self._app_running = open_io, app_running
@@ -210,8 +230,10 @@ class Driver:
 
     def connect(self) -> dict:
         if self.io is None:
-            if self._app_running():
-                raise VendorAppRunning("QuickScan Plus is running; quit it first.")
+            running = self._app_running()
+            if running:
+                program = running if isinstance(running, str) else "QuickScan Plus"
+                raise VendorAppRunning(f"{program} is running; quit it first.", program)
             self.io = self._open_io()
             self._owns = True
         if self._model() is models.OF135I and type(self) is Driver:

@@ -35,6 +35,11 @@ EXPOSURES = m.EXPOSURES
 # the driver's stages as the editor names them: "ready" is a scanner the next frame can be scanned from
 STAGES = {"not started": "cold", "ready": "ready", "away": "away", "moving": "moving"}
 AWAY = "The carriage is not at home. Switch the scanner off for 30 s, on, then Connect."
+# A scanner that reads as started before this driver started it was started by another program, or by an earlier run of
+# this one: what that left in it is not known (SilverFast leaves the lamp on, 0x101 = ec; issue 16), so nothing is
+# scanned until it was switched off and on. Our own start leaves 0x101 = d8.
+STARTED_ELSEWHERE = ("The scanner was started by another program (or before this one was opened). "
+                     "Switch it off for 30 s, on, then Connect.")
 
 
 def rows_apart(dpi: int) -> int:
@@ -56,6 +61,30 @@ def aligned(data: np.ndarray, dpi: int) -> np.ndarray:
 
 
 HOLDER = 620  # what a 135 reads through its holder (frames.THRESHOLD): the pass around an 8200i's frame
+BAR = 128  # lines of holder before and after a frame, as the bars between a 135's frames: what reads a frame and the
+           # lines around it (the dust mask from infrared: picture.infrared.window_mask) finds the film's edge there
+
+
+def _lay(turned: np.ndarray, dpi: int, lag) -> tuple[np.ndarray, list]:
+    """`turned` (lines along the frame's long side, pixels across at dpi; with or without colours) in the 135's width,
+    each colour `lag[c]` lines later (see as_pass)."""
+    if dpi < frames.DPI:
+        turned = np.repeat(turned, frames.DPI // dpi, axis=1)
+    k = 2 if dpi > frames.DPI else 1
+    width, middle = frames.WIDTH * k, k * (frames.ACROSS[0] + frames.ACROSS[1]) // 2
+    lines, pixels = turned.shape[:2]
+    if pixels > width:
+        cut = (pixels - width) // 2
+        turned, pixels = turned[:, cut: cut + width], width
+    first = min(max(0, middle - pixels // 2), width - pixels)
+    flat = turned.ndim == 2
+    planes = turned[..., None] if flat else turned
+    out = np.full((BAR + lines + max(frames.shift(dpi)) + BAR, width, planes.shape[2]), HOLDER, dtype=turned.dtype)
+    across = slice(first, first + pixels)
+    for c in range(planes.shape[2]):
+        s = BAR + lag[c]
+        out[s: s + lines, across, c] = planes[:, :, c]
+    return (out[..., 0] if flat else out), [BAR, BAR + lines, first, first + pixels]
 
 
 def as_pass(frame: np.ndarray, dpi: int) -> tuple[np.ndarray, list]:
@@ -67,26 +96,35 @@ def as_pass(frame: np.ndarray, dpi: int) -> tuple[np.ndarray, list]:
     along the frame's short side and a scan has the same dpi both ways. So the frame is turned (its pixels become the
     lines), its pixels across repeated up to 3600 dpi below that, and laid in the middle of the 135's film; around it
     the level of the 135's holder. The editor then reads colour c of line x at line x + frames.shift(dpi)[c] (the
-    135's rows lag behind each other): each colour is laid that much later here, the lines a colour has none for
-    repeating its edge."""
-    turned = frame.transpose(1, 0, 2)
-    if dpi < frames.DPI:
-        turned = np.repeat(turned, frames.DPI // dpi, axis=1)
-    k = 2 if dpi > frames.DPI else 1
-    width, middle = frames.WIDTH * k, k * (frames.ACROSS[0] + frames.ACROSS[1]) // 2
-    lines, pixels = turned.shape[:2]
-    if pixels > width:
-        cut = (pixels - width) // 2
-        turned, pixels = turned[:, cut: cut + width], width
-    first = min(max(0, middle - pixels // 2), width - pixels)
-    lag = frames.shift(dpi)
-    out = np.full((lines + max(lag), width, 3), HOLDER, dtype=frame.dtype)
-    across = slice(first, first + pixels)
-    for c, s in enumerate(lag):
-        out[:s, across, c] = turned[0, :, c]
-        out[s: s + lines, across, c] = turned[:, :, c]
-        out[s + lines:, across, c] = turned[-1, :, c]
-    return out, [0, lines, first, first + pixels]
+    135's rows lag behind each other): each colour is laid that much later here. BAR lines of holder come before and
+    after the frame, as the bars between a 135's frames."""
+    return _lay(frame.transpose(1, 0, 2), dpi, frames.shift(dpi))
+
+
+def infrared_layer(infra: np.ndarray, colour: np.ndarray) -> tuple[np.ndarray, tuple]:
+    """The infrared pass of a frame (aligned, lines x pixels x 3) as one value a pixel on the colour pass of the same
+    frame (aligned): the mean of its three rows, moved by the shift picture.infrared.aligned finds between the dark
+    places of both (the median of its blocks; on banenaa's VueScan pass at 3600 the infrared lay 1 to 2 lines early
+    and 0 to 1 pixel across, issue 15; AlLaguna's own pass 1 line and 2 pixels, issue 16). Returns (layer uint16,
+    (lines, pixels) moved)."""
+    from .picture import infrared
+
+    ir = infra.astype(np.float32).mean(axis=2)
+    n = min(len(ir), len(colour))
+    _, found = infrared.aligned(ir[:n], colour[:n].astype(np.float32), reach=(12, 6))
+    dy, dx = (int(v) for v in np.median(found, axis=0)) if len(found) else (0, 0)
+    rows = np.clip(np.arange(len(ir)) + dy, 0, len(ir) - 1)
+    cols = np.clip(np.arange(ir.shape[1]) + dx, 0, ir.shape[1] - 1)
+    moved = ir[rows][:, cols]  # moved[y, x] = ir[y + dy, x + dx], the place of colour[y, x]; the edge repeats
+    if len(moved) < len(colour):
+        moved = np.vstack([moved, np.repeat(moved[-1:], len(colour) - len(moved), axis=0)])
+    return np.clip(moved[: len(colour)], 0, 65535).astype("<u2"), (dy, dx)
+
+
+def as_infrared(layer: np.ndarray, dpi: int) -> np.ndarray:
+    """The infrared layer of a frame laid as as_pass lays its colours, on the lines of the picture (picture.infrared,
+    "The stored format": line y is the place the colour picture has on line y, that is no lag)."""
+    return _lay(layer.T, dpi, (0,))[0]
 
 
 def read_pass(path: Path, pixels: int) -> np.ndarray:
@@ -102,8 +140,15 @@ class Driver8200i(Driver):
     log_dir: Path | None = None  # the application sets it; every step's folder (log, reports, the pass) lies there
     environ = None               # for driver8200i.Run: None reads os.environ (OPTISCAN_TRIAL of a trial build)
 
+    started_here = False  # this driver started the scanner since it was opened (Driver8200i.start)
+
     def _adopt(self) -> None:
         """After Driver.connect made this a Driver8200i."""
+        self.started_here = False
+
+    def close(self) -> None:
+        self.started_here = False  # opened again, the scanner may have been switched off and on, or taken by another
+        super().close()
 
     def _enter(self, write: bool) -> None:  # the gate is per step, in driver8200i.Run
         if self.io is None:
@@ -159,25 +204,31 @@ class Driver8200i(Driver):
     # the calls
 
     def start(self) -> dict:
-        return self._run("start", lambda run: run.start())[1]
+        report = self._run("start", lambda run: run.start())[1]
+        self.started_here = True
+        return report
 
-    def frame(self, dpi: int, exposure: int = 1, progress=None) -> dict:
+    def frame(self, dpi: int, exposure: int = 1, progress=None, infrared: bool = False) -> dict:
         """The frame in the window at `dpi` (PREVIEW_DPI or one of FRAME_DPIS), its colour rows laid over each other.
         Returns {"frame": array (lines, pixels, 3) uint16, "dpi", "exposure", "folder": where the step's files are}.
-        `progress(part)` as the lines come; Driver.cancel() ends the pass the way the recorded cancel does."""
+        `progress(part)` as the lines come; Driver.cancel() ends the pass the way the recorded cancel does.
+        `infrared`: the infrared pass of the same window instead (exposure 1; the holder must not have moved)."""
         if dpi != PREVIEW_DPI and dpi not in FRAME_DPIS:
             raise Refused(f"{dpi} dpi: an 8200i scans at {', '.join(map(str, (PREVIEW_DPI, *FRAME_DPIS)))}", "state")
         if exposure not in EXPOSURES:
             raise Refused(f"exposure {exposure}: an 8200i scans at {', '.join(map(str, EXPOSURES))}", "state")
-        run, report = self._run("preview" if dpi == PREVIEW_DPI else f"{dpi}dpi",
-                                lambda run: run.scan(dpi, progress=progress, cancelled=lambda: self.cancelled, exposure=exposure))
+        if not self.started_here:
+            raise Refused(STARTED_ELSEWHERE, "state")
+        what = "preview" if dpi == PREVIEW_DPI else f"{dpi}dpi" + ("-infrared" if infrared else "")
+        run, report = self._run(what, lambda run: run.scan(dpi, infrared=infrared, progress=progress,
+                                                           cancelled=lambda: self.cancelled, exposure=exposure))
         if report.get("cancelled"):
             raise Stopped(report["cancelled"], after=report.get("after"), cancelled=True, home=True,
                           lines=report.get("lines"), of_lines=report.get("of_lines"))
         window = d8.WINDOWS[dpi]
         data = read_pass(run.out / "pass.raw", window.pixels)
         (run.out / "pass.raw").unlink(missing_ok=True)  # the frame goes where the Station puts it; the log and reports stay
-        return {"frame": aligned(data, dpi), "dpi": dpi, "exposure": exposure, "folder": str(run.out)}
+        return {"frame": aligned(data, dpi), "dpi": dpi, "exposure": exposure, "infrared": infrared, "folder": str(run.out)}
 
     # nothing of the 135's mechanics
 

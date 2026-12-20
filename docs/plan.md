@@ -255,8 +255,16 @@ Walked through by the author on a real strip, start to export; each point is "as
     server takes such a scan's dpi from pass.json (scan.json "model": "8200i"). Not run with a scanner; no trial
     build made. Left: the trial build (`TRIAL=8200i-start,8200i-scan`) at the
     author's word.
-  - **Then**: infrared laid over colour (1 line and 2 px, from AlLaguna's logs) for the Dust tab; refusing a scanner
-    another program left started; windows other than the recorded frame (crop, slides holder); Windows builds.
+    **Written 2026-12-21**, all without the scanner: banenaa's own frame from VueScan's recorded passes laid through
+    `aligned` and `as_pass` opens upright with its colour rows met (mirror not told from it); the infrared pass of a
+    frame (Settings, Infrared capture) is laid beside it in `infrared.raw`, moved by the shift `infrared_layer`
+    finds between the dark places of both (-1 line, 0 px on that frame), and the Dust tab put 81 dust marks and 3
+    scratches on it from infrared (with `BAR` lines of holder before and after a frame: without them five
+    scratches ran along its edges); Connect is refused while VueScan, SilverFast or QuickScan Plus runs
+    (`driver.scan_app_running`), and an 8200i that reads as started before this driver started it is not scanned
+    (`editor8200i.STARTED_ELSEWHERE`). The trial build and the message to banenaa: `journal/2026-12-21/`.
+  - **Then**: windows other than the recorded frame (crop, slides holder); Windows builds; the infrared shift
+    checked on AlLaguna's logs (1 line and 2 px on his unit).
 
 ### 5.4 Not fixed, to weigh before the trials
 

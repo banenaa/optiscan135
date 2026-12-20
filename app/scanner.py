@@ -868,7 +868,7 @@ class Station:
         elif isinstance(e, Busy):
             self._fail("busy", "Busy.")
         elif isinstance(e, VendorAppRunning):
-            self._fail("vendor_app", "Quit QuickScan Plus.")
+            self._fail("vendor_app", f"Quit {getattr(e, 'program', 'QuickScan Plus')}.")
         elif isinstance(e, ScannerNotFound):
             self._fail("not_found", "Scanner not found.")
         else:
@@ -950,7 +950,10 @@ class Station:
             if self._call("start", lambda d: d.start(), "Started.") is None:
                 return
             stage = driver.stage()["stage"]
-        if stage == "ready":
+        if stage == "ready" and not getattr(driver, "started_here", True):
+            self._holder = None
+            self._fail("refused", editor8200i.STARTED_ELSEWHERE)
+        elif stage == "ready":
             self._holder = True
             self._say("Ready: push the holder to a frame, then Preview or Scan.")
         elif stage == "away":
@@ -1001,6 +1004,15 @@ class Station:
         result = self._call("scan", lambda d: d.frame(dpi, exposure, progress), "Preview done." if preview else "Frame scanned.")
         if result is None:
             return
+        layer, moved = None, None
+        if not preview and infrared_choice(self.scans, models.OF8200I.name)["capture"]:
+            # the infrared pass of the same window (Settings, "Infrared capture"): a second pass, the holder where it is
+            what = f"Infrared of the frame at {dpi} dpi"
+            self._stage("calibrating", "Calibrating before the infrared pass")
+            infra = self._call("scan", lambda d: d.frame(dpi, 1, progress, infrared=True), "Infrared scanned.")
+            if infra is None:
+                return  # nothing of the frame is kept: Scan it again
+            layer, moved = editor8200i.infrared_layer(infra["frame"], result["frame"])
         block, window = editor8200i.as_pass(result["frame"], dpi)  # turned, as the editor reads a 135's pass
         pixels = block.shape[1]
         with self._lock:
@@ -1014,10 +1026,21 @@ class Station:
             first = (out / "pass.raw").stat().st_size // (pixels * 6)
             windows = json.loads((out / CUT_FILE).read_text())["windows"]
             listed = json.loads((out / "scan.json").read_text()).get("frames", [])
+        ir_path = out / infrared.FILE
+        if layer is not None or ir_path.exists():
+            # infrared.raw as long as pass.raw (picture.infrared.stored): a frame without one is clear film there
+            ir_block = (editor8200i.as_infrared(layer, dpi) if layer is not None
+                        else np.full(block.shape[:2], 65535, dtype="<u2"))
+            have = ir_path.stat().st_size // (pixels * 2) if ir_path.exists() else 0
+            with open(ir_path, "ab") as f:
+                if have < first:
+                    f.write(np.full((first - have, pixels), 65535, dtype="<u2").tobytes())
+                f.write(ir_block.astype("<u2").tobytes())
         with open(out / "pass.raw", "ab") as f:
             f.write(block.astype("<u2").tobytes())
         windows.append([first + window[0], first + window[1], window[2], window[3]])  # lines along, pixels across
-        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": [exposure]})
+        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": [exposure],
+                       **({"infrared_moved": list(moved)} if moved is not None else {})})
         write_atomic(out / "pass.json", json.dumps({"line_pixels": pixels, "dpi": dpi, "lines": first + len(block)}, indent=1))
         write_atomic(out / CUT_FILE, json.dumps({"windows": windows}))
         write_atomic(out / "scan.json", json.dumps({"dpi": dpi, "exposure": exposure, "mirror": mirror, "model": "8200i",
@@ -2933,7 +2956,8 @@ class SimulatedDriver8200i:
         first = (index % count) * self.FRAME_LINES
         return np.asarray(data[first: first + min(self.FRAME_LINES, lines)]).transpose(1, 0, 2)  # the long side across
 
-    def frame(self, dpi: int, exposure: int = 1, progress=None) -> dict:
+    def frame(self, dpi: int, exposure: int = 1, progress=None, infrared: bool = False) -> dict:
+        """As Driver8200i.frame; `infrared`: clear film with a few dark specks where the frame has its darkest places."""
         if dpi != editor8200i.PREVIEW_DPI and dpi not in editor8200i.FRAME_DPIS:
             raise Refused(f"{dpi} dpi: not an 8200i's", "state")
         with self._lock:
@@ -2941,7 +2965,9 @@ class SimulatedDriver8200i:
                 raise Refused("not started", "state")
             window = editor8200i.d8.WINDOWS[dpi]
             n = window.lines - 2 * editor8200i.rows_apart(dpi)
-            source = self._strip_frame(self.at)
+            # the frame the holder stands at: a colour scan takes it and then the holder is pushed on; its infrared,
+            # which comes after, is of the frame scanned last
+            source = self._strip_frame(self.at - 1 if infrared else self.at)
             rows = (np.arange(n) * source.shape[0] // n)
             cols = (np.arange(window.pixels) * source.shape[1] // window.pixels)
             picture = np.ascontiguousarray(source[rows][:, cols])
@@ -2954,6 +2980,10 @@ class SimulatedDriver8200i:
                 time.sleep(seconds / steps)
                 if progress:
                     progress((i + 1) / steps)
+            if infrared:
+                specks = picture.min(axis=2) < np.percentile(picture.min(axis=2), 0.05)
+                ir = np.where(specks, 20000, 62000).astype("<u2")
+                return {"frame": np.repeat(ir[..., None], 3, axis=2), "dpi": dpi, "exposure": 1, "infrared": True, "folder": ""}
             if dpi != editor8200i.PREVIEW_DPI:
                 self.at += 1  # the holder pushed on to the next frame
             return {"frame": picture, "dpi": dpi, "exposure": exposure, "folder": ""}

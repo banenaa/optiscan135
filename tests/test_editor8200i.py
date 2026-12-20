@@ -62,6 +62,30 @@ class AsPass(unittest.TestCase):
         self.assertLessEqual(y1, frames.ACROSS[1])
 
 
+class Infrared(unittest.TestCase):
+    def test_the_shift_between_the_dark_places(self):
+        """ir[y + dy, x + dx] is the place of colour[y, x]: found from the specks of dust both show."""
+        rng = np.random.default_rng(3)
+        colour = (30000 + rng.normal(0, 300, (1200, 900, 3))).astype("<u2")  # grain: the threshold is set on it
+        ys, xs = rng.integers(20, 1170, 400), rng.integers(20, 870, 400)
+        colour[ys, xs] = 2000
+        infra = (62000 + rng.normal(0, 300, (1200, 900, 3))).astype("<u2")
+        infra[ys + 2, xs + 1] = 8000
+        layer, moved = e.infrared_layer(infra, colour)
+        self.assertEqual(moved, (2, 1))
+        self.assertTrue((layer[ys, xs] == 8000).all())
+
+    def test_on_the_lines_of_the_picture(self):
+        for dpi in (1200, 3600, 7200):
+            with self.subTest(dpi=dpi):
+                frame, layer = film(300, 500), film(300, 500, 2)[..., 0]
+                block, (x0, x1, y0, y1) = e.as_pass(frame, dpi)
+                stored = e.as_infrared(layer, dpi)
+                self.assertEqual(stored.shape, block.shape[:2])
+                across = 3600 // dpi if dpi < 3600 else 1
+                np.testing.assert_array_equal(stored[x0:x1, y0:y1].T[::across], layer)
+
+
 class OnTheMadeUpScanner(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -93,6 +117,13 @@ class OnTheMadeUpScanner(unittest.TestCase):
         self.assertTrue(list(Path(got["folder"]).glob("usb-*.log")))
         self.assertEqual(drv.stage()["stage"], "ready")
 
+    def test_an_infrared_frame(self):
+        drv = self.connect(FakeScanner())
+        drv.start()
+        got = drv.frame(600, infrared=True)
+        self.assertTrue(got["infrared"])
+        self.assertEqual(got["frame"].shape, (FRAME - 2 * e.rows_apart(600), m.PREVIEW.pixels, 3))
+
     def test_no_trial_no_writes(self):
         io = FakeScanner()
         drv = self.connect(io)
@@ -102,6 +133,18 @@ class OnTheMadeUpScanner(unittest.TestCase):
         self.assertEqual(caught.exception.kind, "model")
         self.assertEqual([op for op in io.sent if op[0] == 0x83], [])
 
+    def test_started_by_another_program(self):
+        """Ready before this driver started it: nothing is scanned until the scanner was switched off and on."""
+        io = FakeScanner(started=True)
+        drv = self.connect(io)
+        self.assertEqual(drv.stage()["stage"], "ready")
+        with self.assertRaises(driver.Refused) as caught:
+            drv.frame(600)
+        self.assertIn("another program", str(caught.exception))
+        self.assertEqual(io.sent, [])
+        drv.close()
+        self.assertFalse(drv.started_here)
+
     def test_refused(self):
         drv = self.connect(FakeScanner(started=True))
         for call in (lambda: drv.frame(2400), lambda: drv.frame(1200, exposure=3), lambda: drv.load(10), drv.eject):
@@ -109,7 +152,8 @@ class OnTheMadeUpScanner(unittest.TestCase):
                 call()
 
     def test_cancelled(self):
-        drv = self.connect(FakeScanner(started=True))
+        drv = self.connect(FakeScanner())
+        drv.start()
         drv.cancel()
         with self.assertRaises(driver.Stopped) as caught:
             drv.frame(600)
@@ -130,6 +174,8 @@ class AFilmThroughTheStation(unittest.TestCase):
         return wait(self.station)
 
     def test_connect_preview_and_three_frames(self):
+        (self.dir / "scans").mkdir()
+        (self.dir / "scans" / scanner.PREFS_FILE).write_text(json.dumps({"infrared": False}))
         self.station.prepare()
         s = wait(self.station)
         self.assertTrue(s["by_hand"])
@@ -154,6 +200,25 @@ class AFilmThroughTheStation(unittest.TestCase):
         self.station.new_strip()
         self.assertNotEqual(Path(self.scan(1200)["last_scan"]), out)
 
+    def test_infrared_beside_the_frames(self):
+        """Infrared capture on (the setting's default): infrared.raw as long as pass.raw; off: none, and a frame without
+        one in a scan that has it is clear film there."""
+        (self.dir / "scans").mkdir()
+        prefs = self.dir / "scans" / scanner.PREFS_FILE
+        self.station.prepare()
+        wait(self.station)
+        out = Path(self.scan(1200)["last_scan"])
+        ir = out / "infrared.raw"
+        self.assertEqual(ir.stat().st_size, (out / "pass.raw").stat().st_size // 3)
+        self.assertIn("infrared_moved", json.loads((out / "scan.json").read_text())["frames"][0])
+        prefs.write_text(json.dumps({"infrared": False}))
+        self.scan(1200)
+        self.assertEqual(ir.stat().st_size, (out / "pass.raw").stat().st_size // 3)
+        about = json.loads((out / "pass.json").read_text())
+        stored = np.fromfile(ir, dtype="<u2").reshape(about["lines"], frames.WIDTH)
+        second = json.loads((out / "cut.json").read_text())["windows"][1]
+        self.assertTrue((stored[second[0]:second[1]] == 65535).all())
+
     def test_refused_options(self):
         self.station.prepare()
         wait(self.station)
@@ -162,6 +227,34 @@ class AFilmThroughTheStation(unittest.TestCase):
                 self.assertTrue(self.station.frame(options))
                 self.assertEqual(self.station.snapshot()["error"]["kind"], "refused")
         self.assertFalse((self.dir / "scans").exists() and any((self.dir / "scans").iterdir()))
+
+    def test_a_scanner_started_elsewhere_is_not_scanned(self):
+        class Elsewhere(scanner.SimulatedDriver8200i):
+            started_here = False
+
+            def connect(self):
+                self.state = "started"  # as another program left it
+                return super().connect()
+        station = scanner.Station(lambda report: Elsewhere(self.dir / "stored.raw", report, 0.05), self.dir / "s3")
+        station.prepare()
+        s = wait(station)
+        self.assertIn("another program", s["error"]["text"])
+        self.assertIsNot(s["holder"], True)
+
+    def test_another_scanning_program_runs(self):
+        for program in ("VueScan", "SilverFast", "QuickScan Plus"):
+            with self.subTest(program):
+                d = driver.Driver(open_io=lambda: self.fail("opened"), app_running=lambda p=program: p)
+                with self.assertRaises(driver.VendorAppRunning) as caught:
+                    d.connect()
+                self.assertEqual(caught.exception.program, program)
+
+    def test_process_names(self):
+        from unittest import mock
+        for output, want in (("launchd\nVueScan\n", "VueScan"), ("/Applications/SilverFast 9/SilverFast 9.app/x\n", "SilverFast"),
+                             ("QuickScan Plus\n", "QuickScan Plus"), ("launchd\nPython\n", "")):
+            with self.subTest(output), mock.patch.object(driver.subprocess, "run", return_value=mock.Mock(stdout=output)):
+                self.assertEqual(driver.scan_app_running(), want)
 
     def test_not_an_8200i(self):
         station = scanner.Station(lambda report: scanner.SimulatedDriver(self.dir / "stored.raw", report, 0.05, 0.01), self.dir / "s2")
