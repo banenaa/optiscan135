@@ -34,6 +34,7 @@ class FakeScanner:
         self.no_signal = self.early = self.stuck = self.dead_lamp = self.no_home = False
         self.cut_after, self.gone_after = None, None    # bytes of the pass after which the data stops, the scanner goes
         self.furthest, self.passed, self.lamp = 0.0, 0, False
+        self.sensor = 20    # steps from home at which the home sensor goes out
         if started:
             for op in m.power_on():
                 self.control_out(op.value, op.index, op.data)
@@ -88,7 +89,7 @@ class FakeScanner:
 
     def status(self):
         s = 0xD0 & ~0x40 | (0 if self.bytes_due else 0x40)
-        return s | (0x08 if self.at < 20 else 0) | (0x04 if self.lamp else 0) | (0x01 if self.run else 0) | (0x20 if not self.run else 0)
+        return s | (0x08 if self.at < self.sensor else 0) | (0x04 if self.lamp else 0) | (0x01 if self.run else 0) | (0x20 if not self.run else 0)
 
     def _line(self):
         """One line of the light: full at code-dependent gain; black moves 30 counts a code."""
@@ -192,14 +193,13 @@ class OnAMadeUpScanner(unittest.TestCase):
         self.assertEqual(self.drive(io).start()["stage_after"], "ready")
         self.assertEqual(self.moves(io), [])
 
-    def test_dark_stays_at_home(self):
+    def test_the_one_step_may_take_it_off_the_home_sensor(self):
+        """An owner's scanner, 2026-12-20, and 2 of the program's 22 recorded starts."""
         io = FakeScanner(started=True)
-        r = self.drive(io).dark()
-        self.assertEqual((r["stage_after"], r["lines"]), ("ready", 0))
-        self.assertLessEqual(io.furthest, 1)
-        self.assertFalse(io.lamp)
-        self.assertEqual(json.loads((self.out / "pass.json").read_text())["blocks"], 6)
-        self.assertNotIn(0x10, [op[2][1] for op in io.sent if op[0] == 0x83 and op[2][0] == 0x02])
+        io.sensor = 1
+        r = self.drive(io).scan(600)
+        self.assertEqual((r["lines"], r["stage_after"]), (FRAME, "ready"))
+        self.assertFalse([s for what, s in r["status"] if what == m.LINES_END][0] & 0x08)
 
     def test_scans(self):
         for infrared in (False, True):
@@ -273,8 +273,10 @@ class OnAMadeUpScanner(unittest.TestCase):
         self.assertLess(r["lines"], FRAME)
         io = FakeScanner(started=True)
         r = self.drive(io).scan(600, cancelled=lambda: True)
-        self.assertIn("before the carriage left home", r["cancelled"])
-        self.assertLessEqual(io.furthest, 1)
+        self.assertEqual((r["cancelled"], r["stage_after"], io.sent), ("cancelled before anything was sent", "ready", []))
+        io, asked = FakeScanner(started=True), []
+        r = self.drive(io).scan(600, cancelled=lambda: asked.append(1) or len(asked) > 1)   # pressed in the calibration
+        self.assertEqual((r["cancelled"], r["stage_after"]), ("cancelled in the pass", "ready"))
 
     def test_the_data_stops(self):
         io = FakeScanner(started=True)

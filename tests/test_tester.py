@@ -390,7 +390,7 @@ class TestOurDriverOnA135i(TesterCase):
 
     def test_the_steps(self):
         steps = self.run_.steps()
-        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "low", "plain", "infrared", "pack"])
+        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "low", "plain", "infrared", "stuck", "pack"])
         commands = {s.id: s.commands for s in steps if s.kind == "drive"}
         self.assertEqual(commands["state"], ("stage",))
         self.assertEqual(commands["infrared"], ("start", "load", "infrared", "quit"))
@@ -433,6 +433,11 @@ class TestOurDriverOnA135i(TesterCase):
 
     def test_a_command_that_stops_asks_for_an_answer(self):
         self.system.driver.stops = {"load"}
+        self.assertEqual(self.drive("stuck", "out")["runs"][-1]["result"], "refused")   # no holder was left inside
+        self.system.driver.stage = "cold, holder"
+        for _ in range(2):   # an inch each time
+            self.assertEqual(self.drive("stuck", "out")["runs"][-1]["after"], "brought out")
+        self.system.driver.stage = "cold"
         self.drive("moves", "start")
         result = self.drive("moves", "load")
         self.assertEqual((result["runs"][-1]["result"], result["status"], result["stage"]["stage"]), ("stopped", "check", "other"))
@@ -480,7 +485,7 @@ class TestThe8200i(TesterCase):
     def test_the_trials(self):
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
         steps = [s for s in self.run_.steps() if s.kind == "drive"]
-        self.assertEqual([s.id for s in steps], ["state", "dark", "preview", "low", "cancel", "plain", "infrared", "empty"])
+        self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared"])
         for s in steps:
             for c in s.commands:
                 self.assertTrue(c == "stage" or ("8200" in c and c in drive.NAMES and drive.GATE[c] in models.STEPS), c)
@@ -640,10 +645,16 @@ class TestCopies(unittest.TestCase):
                 (Path(command[2]) / "Contents/MacOS/VueScan").write_text("program")
             return mock.Mock(returncode=0, stderr=b"")
         mac = Mac(recorder)
+        old = self.copies.parent / "recorder" / recorder.name   # an older tester's, perhaps still in use
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_bytes(b"an older recorder")
+        in_use = old.open("rb")
+        self.addCleanup(in_use.close)
         with mock.patch("tools.tester.mac._run", side_effect=ran):
             binary = mac.prepare({"path": str(app), "kind": "VueScan", "version": "9"}, self.copies)
             self.assertTrue(binary.is_file() and self.copies in binary.parents)
             self.assertEqual(mac.injected, self.copies.parent / "recorder" / recorder.name)   # outside the downloaded application
+            self.assertEqual((old.read_bytes(), in_use.read()), (b"recorder", b"an older recorder"))   # a new file, not written over
             self.assertEqual(len(list(self.copies.iterdir())), 3)   # the leftovers wait for the person's word
             mac.discard(self.copies)
         self.assertEqual(sorted(p.name for p in self.copies.iterdir()), ["aaa", "bbb"])

@@ -234,8 +234,8 @@ Walked through by the author on a real strip, start to export; each point is "as
 
 - **The OpticFilm 8200i Ai** (one owner, issue 15; no scanner at hand): its scan is written and rebuilds the owner's
   recordings, and its driver runs on a made-up scanner (`optiscan/of8200i.py`, `optiscan/driver8200i.py`;
-  `docs/protocol.md`, "The OpticFilm 8200i Ai"). Scanner Tester 0.7.0 holds the trials with the owner and the recordings
-  still missing. Left: the trials themselves, then the editor's side.
+  `docs/protocol.md`, "The OpticFilm 8200i Ai"). On the owner's scanner the start and the dark lines have run
+  (2026-12-20). Left: the trials from the preview on (Scanner Tester 0.7.1), then the editor's side.
 
 ### 5.4 Not fixed, to weigh before the trials
 

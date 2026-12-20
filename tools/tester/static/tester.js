@@ -187,7 +187,7 @@ function driveStep(step) {
   const send = (c, main) => button(name(c), () => act("drive", { step: step.id, command: c }), main);
   const now = seen ? el("p", {}, el("b", {}, "The scanner now: "), seen.stage ? state.stages[seen.stage] : "could not be read", seen.why ? ` (${seen.why})` : "",
     el("br"), el("small", { class: "dim" }, Object.entries(seen.registers || {}).map(([k, v]) => `${k}=${v}`).join(" "))) : null;
-  if (step.commands.length === 1) return [now || todo(step), el("div", { class: "row" }, seen ? button("Next step", () => show(nextOpen()), true) : null, send("stage", !seen))];
+  if (step.commands.length === 1 && step.commands[0] === "stage") return [now || todo(step), el("div", { class: "row" }, seen ? button("Next step", () => show(nextOpen()), true) : null, send("stage", !seen))];
   const fitting = seen && seen.stage ? step.commands.filter((c) => state.starts[c].includes(seen.stage)) : [];
   const last = runs.at(-1);
   const said = { done: "done", stopped: "stopped half-way", refused: "nothing sent", ended: "ended early by you" };

@@ -49,8 +49,8 @@ import re
 import time
 
 from . import afe, models, motor_tables, moves, session, shading
-from .calibrate import PAUSE_SETTLE, STATUS_IDLE, FrontEnd
-from .sequence import FEEDFSH, REG_STATUS, SCANFSH, Aborted, Cancelled, Write
+from .calibrate import PAUSE_SETTLE, SCAN_STOP_SECONDS, STATUS_IDLE, FrontEnd
+from .sequence import FEEDFSH, MOTORENB, REG_STATUS, SCANFSH, Aborted, Cancelled, Write
 
 LINEDARK = 0x300   # config: black level asked for the dark lines
 PIXELDARK = 0x200  # and added for the white lines and the pass
@@ -396,12 +396,26 @@ class Scan(FrontEnd):
             self.sleep(PAUSE_AFTER_WHITE)
         finally:
             self.text("001=22")
-        self.expect(0x100, 0xF0)
-        self.expect(REG_STATUS, self.lit)
+        self._white_lines_end()
         white = shading.level(samples(data, line_pixels))
         self._upload_shading(shading.final_entries(darks.get(self.exposure, dark), white, self.pixel_gain))
         return {"dark_offsets": dark_offsets, "scan_offsets": scan_offsets, "dark": dark, "white_lines": white,
                 "dark_by_exposure": darks, "dark_seconds": seconds, **other_light}
+
+    def _white_lines_end(self) -> None:
+        """The scan bit is cleared: the chip has stopped, as the recordings read it. One that is still at it (reg 0x100
+        = f1, 0x101 = dd on an owner's 135i, 2026-12-20, 2 ms after the last line) is given SCAN_STOP_SECONDS."""
+        t0 = self.clock()
+        while (stopped := self.read(0x100)) & 0x03:
+            if self.clock() - t0 > SCAN_STOP_SECONDS:
+                raise Aborted("white lines: the scan does not stop (reg 0x100)")
+        if stopped != 0xF0:
+            raise Aborted(f"white lines: reg 0x100 reads {stopped:02x}, the vendor traces have f0")
+        while (status := self.read(REG_STATUS)) & MOTORENB:
+            if self.clock() - t0 > SCAN_STOP_SECONDS:
+                raise Aborted("white lines: the motor bit stays up (reg 0x101)")
+        if status != self.lit:
+            raise Aborted(f"white lines: reg 0x101 reads {status:02x}, the vendor traces have {self.lit:02x}")
 
     def _other_light(self, dark_offsets, dark) -> dict:
         """What a run takes, with the lamp off after the dark lines, for a light of its own (framescan.FramePasses:

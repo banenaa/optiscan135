@@ -112,8 +112,6 @@ def _trials_8200i() -> list[Step]:
     return [
         Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing. What a scanner says right after it is switched on is on no recording yet.",
              ("Do not open VueScan.", "Press Read the state."), commands=("stage",)),
-        Step("dark", "Start and read the dark", "drive", "The start-up and the first part of the calibration. The light comes on; the carriage inside stays where it is.",
-             (holder, start, "Press Read the dark lines. It takes a few seconds and should be silent.", watch), commands=("start8200", "dark8200")),
         Step("preview", "Scan a preview", "drive", "The first move of the carriage: to its reference, over the frame at 600 dpi and back. It sounds like a preview of VueScan.",
              (holder, start, quiet.format("Scan a preview"), watch), commands=("start8200", "scan8200:600")),
         Step("low", "Scan at 1200 dpi", "drive", "The frame at 1200 dpi, about 15 seconds.",
@@ -124,8 +122,6 @@ def _trials_8200i() -> list[Step]:
              (holder, start, quiet.format("Scan at 3600 dpi"), "Leave the holder where it is for the next step.", watch), commands=("start8200", "scan8200:3600")),
         Step("infrared", "Scan with infrared", "drive", "The same frame by infrared light, which dust removal needs. It shows how exactly the two scans lie on each other.",
              ("Leave the holder as it was in the scan at 3600 dpi.", start, quiet.format("Scan with infrared"), watch), commands=("start8200", "scan8200:infrared")),
-        Step("empty", "Scan with no holder", "drive", "The light alone over the whole width: how even it is and where the edges of the picture are.",
-             ("Take the holder out of the scanner.", start, "Press Scan at 1200 dpi and wait.", watch), commands=("start8200", "scan8200:1200")),
     ]
 
 
@@ -177,6 +173,11 @@ def trials(m: Model) -> list[Step]:
         Step("infrared", "Scan with infrared", "drive", "The scan with an infrared line after every colour line (about six minutes, 2.3 GB on disk): what dust removal needs.",
              (film, start, load, "Press Scan with infrared and wait. Do not touch the holder.", out.format("Bring the holder out"), watch),
              commands=("start", "load", "infrared", "quit")),
+        Step("stuck", "Only if the holder stays inside", "drive", "Skip this step when the holder has come out. It moves a holder that a stopped command left inside an inch outwards at a time. No 135i has had this command yet.",
+             ("Do not pull the holder by force.", "Switch the scanner off, wait 30 seconds and switch it on again, with the holder as it is.",
+              "Press Read the state. If Move the holder an inch out is highlighted then, press it.",
+              "Take the holder if it comes easily. If not, press the button again, up to ten times.",
+              "When it is out, switch the scanner off, wait 30 seconds and switch it on.", watch), usual=False, commands=("out",)),
     ]
 
 

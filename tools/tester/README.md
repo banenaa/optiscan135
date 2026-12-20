@@ -98,6 +98,13 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.7.1** (2026-12-20). After the first answers of two owners on 2026-12-20. The 135i, whose scans at 1200 and 3600 went
+  through on a real scanner: the scan with infrared waits for the chip to stop after the white lines (it gave up there);
+  a load that stopped on its way is no longer read as "holder inside"; a new step, not ticked, moves a holder left
+  inside an inch out at a time (`start.BringOut135i`: on no recording, never run). The 8200i: the step of the dark lines
+  is gone, because the carriage may stand just off its sensor after it and no command goes on from there; so is the scan
+  with no holder, which VueScan's recording has answered; Stop the scan takes effect in the pass only, where the way home
+  is on record. Mac: the recorder is a new file every time: macOS killed VueScan when an older tester's had been written over.
 - **0.7.0** (2026-12-20). The OpticFilm 8200i with USB id 1825, after its first owner's recordings. On a Mac
   "OptiScan's own driver (trial)" can be chosen: read the state, the dark lines with the carriage at home, a preview,
   1200 dpi, a scan ended early, 3600 dpi, infrared, no holder (`optiscan/driver8200i.py`). A scan can be ended with Stop

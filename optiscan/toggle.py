@@ -29,7 +29,7 @@ import time
 
 from . import afe, models, session, shading
 from .calibrate import PAUSE_SETTLE, pixels
-from .scan import LINEDARK, PAUSE_AFTER_WHITE, Scan, samples
+from .scan import LINEDARK, Scan, samples
 from .sequence import REG_STATUS, STATUS_IDLE, Aborted
 
 IRMASK, CNT0_EN = 0x20, 0x08
@@ -101,8 +101,7 @@ class ToggleScan(Scan):
                 raise Aborted(f"white lines: the read answered {reply.hex()}")
         finally:
             self.text("001=22")
-        self.expect(0x100, 0xF0)
-        self.expect(REG_STATUS, self.lit)
+        self._white_lines_end()  # waits: the recording has no pause here, and an owner's 135i was still at it (2026-12-20)
         white = self._levels("white lines", block, line_pixels)
         self._upload_shading(shading.final_entries(dark[0], white[0], shading.PIXELGAIN_INFRARED))
         self.expect(0x100, 0xF0)

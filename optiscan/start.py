@@ -278,16 +278,7 @@ class ColdStart135i(ColdStart):
         self.holder = self.kind == "warm, holder"
         self.idle_status = STATUS_HOLDER if self.holder else STATUS_NO_HOLDER
         self.sleep(PAUSE_135I_BEFORE_WRITES)
-        self.where = "start-up registers"
-        self.write(*((reg, reg37 if reg == 0x37 else value) for reg, value in self.profile.base_regs), *self.profile.ext_regs)
-        self.end_access()
-        self.sleep(PAUSE_135I_AFTER_RESET)
-        self.expect(REG_STATUS, self.idle_status)
-        self.expect(REG_STATUS, self.idle_status)
-        self.write((0x03, 0x00))  # lamp off
-        self.front_end()
-        self.buffer_state()
-        self.where = "sensors"
+        self._to_the_sensors(reg37)
         reg31, reg32 = (PINS_135I_WARM if self.holder else PINS_135I)[self.holder]
         self.set_bit(STANDBY, False, reg31)
         self.set_bit(STANDBY, True, reg31 & ~STANDBY[1])
@@ -303,6 +294,18 @@ class ColdStart135i(ColdStart):
         return {"holder": self.holder, "kind": self.kind, "beyond_home": False, "move_seconds": self.move_seconds,
                 "status": self.status}
 
+    def _to_the_sensors(self, reg37: int) -> None:
+        self.where = "start-up registers"
+        self.write(*((reg, reg37 if reg == 0x37 else value) for reg, value in self.profile.base_regs), *self.profile.ext_regs)
+        self.end_access()
+        self.sleep(PAUSE_135I_AFTER_RESET)
+        self.expect(REG_STATUS, self.idle_status)
+        self.expect(REG_STATUS, self.idle_status)
+        self.write((0x03, 0x00))  # lamp off
+        self.front_end()
+        self.buffer_state()
+        self.where = "sensors"
+
     def _startup_move(self) -> None:
         self.where = "start-up move"
         table = motor_tables.pack(self.profile.start_table)
@@ -317,6 +320,59 @@ class ColdStart135i(ColdStart):
             raise Aborted("start-up move: the motor stopped before the feed was finished")
         self.sleep(PAUSE_AFTER_STOP)
         self.write((0x09, 0x00))
+
+
+class BringOut135i(ColdStart135i):
+    """A holder left inside a 135i, an inch out (FEED_STEPS): for a scan or a load that stopped on its way, after the
+    scanner was switched off and on (reg 0x101 = 48: an owner's scanner, 2026-12-20). On no recording, never run. It is
+    put together from recorded parts: the writes of the start from power-on, then the start-up move of a start with the
+    holder at the slot. The vendor's driver makes that move whenever its loader sensor sees a holder (decompiled,
+    `CScanApi::Register`), and a 135's holder comes out the same way (`python -m optiscan eject`).
+
+    `again`: one inch more from the state this leaves (of135i.stage: "brought out"): the move alone."""
+
+    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, again: bool = False):
+        super().__init__(io, sleep, clock)
+        self.again = again
+
+    def _pins(self, reg32: int) -> tuple:
+        """What reg 0x32 may read for `reg32`: its bit 2 follows the sensors, and goes out for a holder deep inside."""
+        return reg32, reg32 & ~0x04
+
+    def _bit(self, reg_mask: tuple, on: bool, *known: int) -> None:
+        reg, mask = reg_mask
+        value = self.expect(reg, *known)
+        self.write((reg, value | mask if on else value & ~mask))
+
+    def steps(self) -> dict:
+        self.where = BEFORE_ANY_WRITE
+        self.holder, self.idle_status, self.kind = True, STATUS_HOLDER, "brought out" if self.again else "cold, holder"
+        reg31, reg32 = PINS_135I[True]
+        if self.again:
+            self.expect(0x31, reg31)
+            self.expect(0x32, *self._pins(reg32))
+            self.expect(REG_STATUS, STATUS_HOLDER | FEEDFSH)
+        else:
+            gpio = self.io.read_gpio(BREQUEST)
+            self.sleep(PAUSE_135I_AFTER_GPIO)
+            reg37, reg101 = self.read(0x37), self.read(REG_STATUS)
+            if gpio not in (0x00, 0x01) or (reg37, reg101) != (COLD_135I[0x37], COLD_135I[REG_STATUS] | LOADER):
+                raise Aborted(BEFORE_ANY_WRITE + ": gpio %02x, reg 0x37 = %02x, 0x101 = %02x: not a scanner just switched "
+                              "on with a holder in it" % (gpio, reg37, reg101))
+            self.sleep(PAUSE_135I_BEFORE_WRITES)
+            self._to_the_sensors(reg37)
+            self._bit(STANDBY, False, reg31)
+            self._bit(STANDBY, True, reg31 & ~STANDBY[1])
+            self._bit(HOME_SENSOR, False, *self._pins(reg32))
+            self.beyond_home = self.expect(REG_STATUS, STATUS_HOLDER, STATUS_NO_HOLDER) == STATUS_NO_HOLDER
+            self.write((0x36, 0xFC))
+            self.write((0x33, 0x8E))
+            self._bit(HOME_SENSOR, True, *self._pins(reg32 & ~HOME_SENSOR[1]))
+            self.expect(REG_STATUS, STATUS_HOLDER)
+        self._startup_move()
+        self._bit(LOADER_INTERRUPT, True, *self._pins(reg32))
+        return {"holder": bool(self.read(REG_STATUS) & LOADER), "kind": self.kind, "beyond_home": self.beyond_home,
+                "move_seconds": self.move_seconds, "status": self.status}
 
 
 def cold_start(io, sleep=time.sleep, clock=time.monotonic) -> dict:

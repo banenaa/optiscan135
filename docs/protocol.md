@@ -3632,6 +3632,15 @@ No scanner was asked; the one frame of the section above is all the real data. *
 
 ### The 135i's own sequences (written 2026-12-19)
 
+**On an owner's scanner** (2026-12-20, Scanner Tester 0.6.1; `local/owners/135i-schabert68/run4`): whole scans at 1200
+(12073 lines, pass 45.1 s, way home 15.3 s) and 3600 (36219 lines, 135.2 s, 15.3 s), then the quit and the eject (0.88 s
+each). The load took the holder in 3 times of 5; twice reg 0x101 read f8 for f0 after the way in (the holder still on the
+home sensor), as in "Two loads that failed"; cause not known. The scan with infrared came as far as the white lines (infrared
+48300, 34100, 37900; colour 50800, 51300, 51500) and gave up there: reg 0x100 read f1 and 0x101 dd 0.5 ms after the scan bit was
+cleared, where the recording has f0. It now waits for the chip (`Scan._white_lines_end`). A scan given up there leaves the
+holder inside; `start.BringOut135i` (`out`) is written for it from recorded parts, for a scanner switched off and on with
+the holder in it (gpio 01, reg 0x101 = 48, 0x32 = c6): never run.
+
 The vendor's sequences for a 135i, written next to the 135's from the recordings of the first owner (QuickScan Plus
 2.8.8.1 and 2.8.8.2, the same scanner, 2026-12-17 and 2026-12-18) and replayed against them transfer for transfer
 (`tests/test_135i.py`; the logs are in `local/owners/135i-schabert68`, not in the repository, and the replays are
@@ -5163,17 +5172,29 @@ calibration.
   count in 0x25-0x27 and reads two rows a line: 6866 rows of 4980 pixels at 3600 in 28.8 s, against 3439 in 19.3 s.
   Its second exposure is 56000, the Windows one's 28000.
 
-**The driver** (`optiscan/driver8200i.py`, written 2026-12-20, run on no scanner) sends those lists, works the
+**The driver** (`optiscan/driver8200i.py`, written 2026-12-20; on an owner's scanner only its start and the first part
+of a scan have run) sends those lists, works the
 calibration out on the way and starts only from a scanner at rest at home. Its limits: the reference has to report
 between 0.6 and 1.6 s (recorded: 0.93 to 1.00), a feed may take half as long again as recorded, the way home 8 s. A pass
 that goes wrong ends as the cancelled one and the chip brings the carriage home; any other move is stopped with the
 program's own motor stop, and the carriage then stands away from home: no recording shows the way back from there, so
 nothing starts until the scanner was switched off and on. On the made-up scanner of `tests/test_driver8200i.py`, given
 the lines of a recorded colour and a recorded infrared scan, it sends what the program sent, but for the smoothed dark
-levels. Scanner Tester 0.7.0 offers it to an owner on a Mac, a command at a time.
+levels. The scanner tester offers it to an owner on a Mac, a command at a time.
 
-**Missing.** From an owner: those trials; what the scanner says right after it is switched on and after a program that
-died in a scan, and how VueScan recovers; the light with no holder (all in Scanner Tester 0.7.0); their leave to keep the
-logs in the repository. Then the editor's side: one frame at a time, the rows of the three colours laid over each other,
+**The owner's second answer** (2026-12-20, Scanner Tester 0.7.0 on a Mac; `local/owners/8200i-banenaa/own-driver`, `mac2`;
+the logs may be kept in the repository, without pictures):
+
+- Just switched on: reg 0x101 = 4c, 0x01 = 00, 0x03 = 8f, 0x0b = 21, 0x32 = df, 0x37 = 30. Our start took it to d8.
+- Our first part of a scan read the dark lines whole, and the one step before them took the carriage off the home
+  sensor (0x101 = f4). So it does in 2 of the 22 recorded starts of VueScan under Windows, which then scan as usual.
+- VueScan ended by force 15 s into a pass at 3600 (2612 rows read): the motor ran on for 2 to 3 s, the carriage stayed
+  away, the light stayed on. Switching off and on brought the carriage home (0x101 = 4c, then d8 from VueScan's own
+  start; only reg 0x37 read 70 for 30), and VueScan then started as ever. The way back without switching off is on no
+  recording read here.
+- With no holder, at Crop size Maximum (pixels 242 to 10610 at 7200, 2418 rows at 1200): every value is 65535. The light
+  reaches the whole window and no edge shows, but its evenness cannot be read: white is set to 1.02 of full scale.
+
+**Missing.** From an owner: the trials from the preview on (Scanner Tester 0.7.1). Then the editor's side: one frame at a time, the rows of the three colours laid over each other,
 infrared over colour. Unknown: the travel outside the recorded windows, exposures other than 1, 2 and 4, and whether
 another unit behaves alike.

@@ -15,7 +15,7 @@ from pathlib import Path
 from . import drive, infrared, plan
 from .mac import Problem, Unread
 
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 END_SECONDS = 20                            # a program that was asked to quit and has not is stopped after this long
 FREE_GB = 10
 OFF_SECONDS = 30

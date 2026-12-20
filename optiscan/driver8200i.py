@@ -1,19 +1,21 @@
 """The driver of the OpticFilm 8200i Ai (07b3:1825): sends the scan of optiscan/of8200i.py, works out the calibration on the
 way, and stops the scanner when it does not answer as in the owner's recordings.
 
-Written from recordings, never run on a scanner. Every command is a trial: it is sent only where the environment names its
+Written from recordings. On an owner's scanner the start and the first part of a scan, up to the dark lines, have run
+(2026-12-20); no pass yet. Every command is a trial: it is sent only where the environment names its
 step (models.step_allowed, OPTISCAN_TRIAL), which the scanner tester does for the one command the owner started
 (tools/tester/drive.py).
 
     look     reads registers, writes nothing
     start    the block a program sends first; nothing moves
-    dark     the start of a scan up to the 128 dark lines: the carriage stays at home (but for the one step)
     scan     a whole scan; `stop_at` ends the pass early the way the recorded cancel does
 
 When something is wrong:
 - in a pass, the pass is ended as the recorded cancel ends it and the chip brings the carriage home;
 - in another move, the motor is stopped the way the program stops it at the reference (reg 0x02 = 08, a feed of one
-  step). The carriage then stands away from home and nothing here moves it: no recording shows a way back from there;
+  step). The carriage then stands away from home and nothing here moves it: no recording shows a way back from there.
+  Switching the scanner off and on does it (an owner's, 2026-12-20). The one step at the start of a scan is enough to take
+  it off the home sensor now and then, in the program's recordings as in the first trial, so nothing ends on purpose there;
 - after a USB failure the same is tried once; a scanner that is gone takes nothing more.
 """
 
@@ -31,8 +33,8 @@ from .sequence import (BREQUEST, BUFEMPTY, LOADER as HOME, MOTORENB, REG_STATUS,
                        emergency_stop)
 from .session import BulkIn, Wait, _w
 
-STEP = {"start": "8200i-start", "dark": "8200i-dark", "scan": "8200i-scan", "infrared": "8200i-infrared"}
-STARTS_FROM = {"8200i-start": ("not started",), "8200i-dark": ("ready",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
+STEP = {"start": "8200i-start", "scan": "8200i-scan", "infrared": "8200i-infrared"}
+STARTS_FROM = {"8200i-start": ("not started",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
 # registers that hold these values once `start` was sent, and through every scan
 STARTED = {0x0B: 0x4C, 0x16: 0x27, 0x17: 0x0C, 0x30: 0x6F, 0x34: 0x80}
 READ = (*STARTED, 0x01, 0x02, 0x03, 0x06, 0x31, 0x32, 0x33, 0x37, 0x100, 0x101)
@@ -295,17 +297,15 @@ class Run:
             return {}
         return self._run(STEP["start"], work)
 
-    def dark(self) -> dict:
-        return self._scan(STEP["dark"], m.PREVIEW, False, dark_only=True)
-
     def scan(self, dpi: int, infrared: bool = False, progress=None, cancelled=None, stop_at: float | None = None) -> dict:
         """The recorded window at `dpi` into pass.raw. `stop_at`: the part of the pass after which it is cancelled;
-        `cancelled()`: asked before the carriage leaves home and during the pass."""
+        `cancelled()`: asked before the first write and during the pass: in between the
+        carriage may stand just off its sensor, where only the end of a pass brings it home from."""
         if dpi not in WINDOWS:
             raise Refused(f"no window is set for {dpi} dpi: {', '.join(map(str, WINDOWS))} are")
         return self._scan(STEP["infrared" if infrared else "scan"], WINDOWS[dpi], infrared, progress, cancelled, stop_at)
 
-    def _scan(self, step, window, infrared, progress=None, cancelled=None, stop_at=None, dark_only=False) -> dict:
+    def _scan(self, step, window, infrared, progress=None, cancelled=None, stop_at=None) -> dict:
         m.check(window)
         measured, total, got = Measured(window, infrared), window.lines * window.line_bytes, [0]
         files: list = []
@@ -328,6 +328,7 @@ class Run:
 
         def work(sender, before):
             io = sender.io
+            ask("cancelled before anything was sent")
             io.join()
             if before["037"] & 0x04 and not infrared:  # the infrared light of a scan that did not end
                 sender.write(_w("037=%02x" % (before["037"] & ~0x04)))
@@ -351,16 +352,9 @@ class Run:
                         (self.out / ("lines-%d.bin" % (len(measured.blocks) + 1))).write_bytes(block)
                         measured.add(bytes(block))
                         ops = m.scan(window, measured.cal, infrared=infrared)  # the same transfers, with what is known now
-                        if len(measured.blocks) == 6:  # the last moment with the carriage at home
-                            if dark_only:
-                                break
-                            ask("cancelled before the carriage left home")
                     else:
                         sender.send(op, image, window.feed, last_upload=not isinstance(following, Bulk))
                     i += 1
-                if dark_only:
-                    for line in ("003=10", "003=00"):
-                        sender.write(_w(line))
             except BaseException as e:
                 sender.where, at = "the stop after: " + sender.where, sender.where
                 try:
@@ -374,8 +368,7 @@ class Run:
                     raise Aborted("%s; and the stop failed: %s" % (e, worse)) from e
                 raise
             else:
-                if not dark_only:
-                    sender.write(_w("037=%02x" % (sender.read(0x37) & ~0x04)))
+                sender.write(_w("037=%02x" % (sender.read(0x37) & ~0x04)))
             return {}
 
         try:
@@ -390,7 +383,7 @@ class Run:
                     "window": window._asdict(), "infrared": infrared, "blocks": len(measured.blocks), "gains": cal.gains,
                     "pass_gains": cal.pass_gains, "offsets": cal.offsets, "dark_offsets": cal.dark_offsets, "white_offsets": cal.white_offsets,
                     "spans": measured.spans}, indent=1))
-        return {**result, "lines": got[0] // window.line_bytes, "of_lines": 0 if dark_only else window.lines}
+        return {**result, "lines": got[0] // window.line_bytes, "of_lines": window.lines}
 
     @staticmethod
     def _rest(sender) -> None:

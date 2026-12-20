@@ -81,9 +81,9 @@ NOT_WRITABLE = (
 # of that model. Until then a step is sent only by a build made for that trial, which names it in the
 # environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build. Nothing is proven on a 135i yet.
 # "preview" and "frames" are not the vendor's: the 135's passes of a strip (optiscan/framescan.py) on that model
-# "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
-STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "preview", "frames",
-         "8200i-start", "8200i-dark", "8200i-scan", "8200i-infrared")  # names of their own: a 135i's trial must not open them
+# "out": a holder left inside, an inch out (start.BringOut135i); "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
+STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "out", "preview", "frames",
+         "8200i-start", "8200i-scan", "8200i-infrared")  # names of their own: a 135i's trial must not open them
 PROVEN: dict = {0x1436: frozenset()}
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"
 STEP_REFUSED = (

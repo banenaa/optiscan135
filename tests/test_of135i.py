@@ -30,6 +30,9 @@ class Stage(unittest.TestCase):
             ({**AFTER_SCAN, "031": 0x77}, "warm, holder"),                # closed by the program, the holder at the slot
             ({**COLD, "037": 0x95, "031": 0x7F, "101": 0xD0}, "warm"),
             ({**LOADED, "031": 0xF7, "032": 0x1F, "101": 0xF8}, "started, holder"),
+            ({**LOADED, "032": 0x1D, "033": 0x0E}, "loaded"),
+            ({**COLD, "gpio": 0x01, "032": 0xC6, "100": 0xF0, "101": 0x48}, "cold, holder"),  # an owner's, 2026-12-20
+            ({**LOADED, "032": 0x07, "101": 0xF8, "033": 0x8E}, "brought out"),
             ({**LOADED, "gpio": 0x01, "032": 0x07}, "started, holder in"),  # pushed in before the load was asked for
         ):
             self.assertEqual(of135i.stage(state)[0], name, state)
@@ -37,7 +40,7 @@ class Stage(unittest.TestCase):
     def test_other(self):
         for state, words in (
             ({**LOADED, "101": 0xD9}, "motor is running"),
-            ({**COLD, "101": 0x48}, "pull the holder out"),
+            ({**LOADED, "032": 0x1D, "033": 0x8E}, "the load of the holder stopped"),
             ({**LOADED, "100": 0xF3}, "idle scanner"),
             ({**LOADED, "032": 0x9D}, "on no recording"),
             ({**AFTER_SCAN, "031": 0x7F}, "not as the quit leaves"),
@@ -192,6 +195,132 @@ class StepsOnRecordings(unittest.TestCase):
             self.assertTrue((Path(d) / "white-lines.bin").exists())
             log = trace_io.load(next(Path(d).glob("usb-*-scan.log")))
             self.assertEqual(sum(item[2] for item in log if item[1] == "BULKIN"), 36219 * 5256 * 6 + 2 * 128 * 5256 * 6 + 4 * 3072 + 31104)
+
+
+class WhiteLinesEnd(unittest.TestCase):
+    """scan.Scan._white_lines_end, which the scan with infrared uses too: the chip may still be at it (an owner's 135i)."""
+
+    def end(self, reads, statuses):
+        from optiscan import scan
+        now = [0.0]
+
+        def read(reg):
+            now[0] += 0.001
+            left = reads if reg == 0x100 else statuses
+            return left.pop(0) if len(left) > 1 else left[0]
+        scan.Scan._white_lines_end(SimpleNamespace(read=read, clock=lambda: now[0], lit=0xDC))
+
+    def test_it_waits(self):
+        self.end([0xF0], [0xDC])
+        self.end([0xF1] * 40 + [0xF0], [0xDD, 0xDD, 0xDC])
+
+    def test_it_gives_up(self):
+        for reads, statuses in (([0xF1], [0xDC]), ([0xF0], [0xDD]), ([0x70], [0xDC]), ([0xF0], [0xD4])):
+            with self.assertRaises(of135i.Aborted):
+                self.end(list(reads), list(statuses))
+
+
+class Left:
+    """A made-up 135i just switched on with a holder left inside it, `deep` steps past the home sensor."""
+
+    model = models.OF135I
+
+    def __init__(self, deep=0):
+        self.now, self.deep, self.step, self.sent, self.motor_until, self.feeds = 0.0, deep, None, [], None, 0
+        self.regs = {0x01: 0x00, 0x03: 0x8F, 0x31: 0xFF, 0x32: 0xC6, 0x33: 0x06, 0x37: 0x15, 0x100: 0xF0}
+        self.up = self.fed = self.stuck = False
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def open_like_vendor(self): pass
+    join = open_like_vendor
+
+    def read_gpio(self, brequest=0): return 0x01
+
+    def read_reg(self, reg, brequest=0):
+        self.now += 0.0003
+        if reg == 0x101:
+            if not self.up:
+                return 0x48
+            running = self.motor_until is not None and (self.stuck or self.now < self.motor_until)
+            if self.motor_until is not None and not running:
+                self.motor_until, self.fed = None, True
+                self.deep -= 6690
+            home = not self.regs[0x32] & 0x02
+            seen = self.deep <= 0 if home else True
+            return 0xD0 | (0x08 if seen else 0) | (0x01 if running else 0) | (0x20 if self.fed else 0)
+        if reg == 0x32 and self.up:
+            return self.regs[reg] & ~0x04 | (0x04 if self.deep <= 0 or self.regs[reg] & 0x02 else 0)
+        return self.regs.get(reg, 0)
+
+    def control_in(self, value, index, length, brequest=0):
+        self.now += 0.0003
+        if value & 0xFF == 0x8E and index & 0xFF == 0x22:
+            return bytes([self.read_reg((index >> 8) | (value & 0x100)), 0x55])[:length]
+        return b"\x02" if index == 0x0018 else b"\x00"
+
+    def control_out(self, value, index, data, allow_motor_start=False, allow_scan_start=False):
+        self.sent.append((value, index, bytes(data)))
+        if value not in (0x83, 0x183):
+            return
+        for reg, v in zip(data[::2], data[1::2]):
+            if reg == 0x0F:
+                assert allow_motor_start
+                self.feeds, self.motor_until, self.fed = self.feeds + 1, self.now + 1.6, False
+            elif value == 0x83:
+                self.regs[reg] = v & 0x07 if reg == 0x32 else 0xF7 if reg == 0x31 and v & 0x80 else v
+                self.up = self.up or reg == 0x01
+
+    def bulk_out(self, data):
+        self.sent.append(("BULK", len(data)))
+
+
+class BringOut(unittest.TestCase):
+    """start.BringOut135i on a made-up scanner: on no recording."""
+
+    def drive(self, io, d):
+        return of135i.Run(io, Path(d), io.sleep, io.clock, say=lambda text: None, environ={models.TRIAL_VARIABLE: "out"}).out_()
+
+    def test_an_inch_at_a_time(self):
+        for deep in (0, 9000):
+            with self.subTest(deep=deep), tempfile.TemporaryDirectory() as d:
+                io = Left(deep)
+                r = self.drive(io, d)
+                self.assertEqual((r["stage_after"], r["beyond_home"], io.feeds), ("brought out", deep > 0, 1))
+                first = len(io.sent)
+                r = self.drive(io, d)
+                self.assertEqual((r["stage_after"], io.feeds), ("brought out", 2))
+                self.assertLess(len(io.sent) - first, 20)   # the move alone, no start-up table again
+
+    def test_its_writes_are_the_recorded_starts(self):
+        """The registers up to the sensors are the start from power-on's, the move is the one of the warm start."""
+        with tempfile.TemporaryDirectory() as d:
+            io = Left()
+            self.drive(io, d)
+            feed = [data for value, _, data in (s for s in io.sent if s[0] == 0x83) if data[:2] == b"\x02\x18"]
+            self.assertEqual(feed, [bytes([0x02, 0x18, 0xAE, 0x00, 0xAF, 0xFF, 0x3D, 0x00, 0x3E, 0x1A, 0x3F, 0x22])])
+
+    def test_a_motor_that_does_not_end_is_stopped(self):
+        with tempfile.TemporaryDirectory() as d:
+            io = Left()
+            io.stuck = True
+            with self.assertRaises(of135i.Stopped):
+                self.drive(io, d)
+            self.assertEqual(io.regs[0x02] & 0x10, 0)   # no motor power
+            self.assertLess(io.now, 6)
+
+    def test_sends_nothing_from_elsewhere(self):
+        for change in ({0x101: 0x40}, {0x37: 0x35}):
+            with tempfile.TemporaryDirectory() as d:
+                io, real = Left(), Left.read_reg
+                io.read_reg = lambda reg, rq=0: change.get(reg, real(io, reg))
+                with self.assertRaises(of135i.Refused):
+                    self.drive(io, d)
+                self.assertEqual(io.sent, [])
 
 
 class CommandLine(unittest.TestCase):

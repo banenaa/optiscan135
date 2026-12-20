@@ -14,7 +14,8 @@ run's directory, with a .json of what was read before and after and what the ste
 of a trial is that directory. A step that stops (optiscan/sequence.py: the motor stop is sent when a move or a
 pass goes wrong) leaves the same files, with the reason.
 
-Nothing of this was ever sent to a scanner.
+On an owner's 135i start, load, scan at 1200 and 3600, eject and quit have run (2026-12-20, journal of that day);
+the scan with infrared stopped in its calibration, and `out` was never sent.
 """
 
 from __future__ import annotations
@@ -40,7 +41,8 @@ EJECT_BYTE = 0x44
 DPIS = (3600, 1200)
 # the stages each step starts from (`stage`); anywhere else it sends nothing
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
-               "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan")}
+               "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan"),
+               "out": ("cold, holder", "brought out")}
 
 
 class Refused(Exception):
@@ -57,13 +59,19 @@ def stage(state: dict) -> tuple[str, str]:
     """(name, why) from `read_state`. Names: "cold", "warm", "warm, holder" (a start is on record from there:
     start.start_kind_135i), "started" (after a start with no holder: push the holder in and load), "started,
     holder in" (the same start, the holder pushed in since and not taken in: what the load reads after the
-    scanner's signal, load.AFTER_START_135I), "started, holder" (after the start-up move: push the holder in and
+    scanner's signal, load.AFTER_START_135I), "cold, holder" (just switched on with a holder in it) and "brought
+    out" (an inch out from there): only `out` starts from these two; "started, holder" (after the start-up move: push the holder in and
     load), "loaded", "after scan" (the holder home after a pass) and "other", with the reason nothing starts from
     there."""
     gpio, reg37, reg31, reg32, reg100, reg101 = (state[k] for k in ("gpio", "037", "031", "032", "100", "101"))
     if reg101 & MOTORENB:
         return "other", "the motor is running (reg 0x101 bit 0)"
     asleep = not reg31 & 0x80  # the standby bit low: just switched on, or closed by the program
+    if state.get("033", 0) & 0x80 and (reg101 & ~LAMP, reg31) == (STATUS_IDLE, REG31_AWAKE) and reg32 in REG32_LOADED:
+        # the load writes reg 0x33 = 0e as its last step and the start 8e: an owner's 135i, 2026-12-20
+        return "other", "the load of the holder stopped on its way; switch the scanner off, wait 30 seconds and switch it on"
+    if (gpio in (0x00, 0x01) and reg37 == start_seq.COLD_135I[0x37] and reg101 == start_seq.COLD_135I[0x101] | LOADER):
+        return "cold, holder", "no recording of a 135i starts with a holder in it: take it out, or bring it out"
     if asleep or reg101 & ~LOADER == start_seq.COLD_135I[0x101]:
         try:
             kind = start_seq.start_kind_135i(gpio, reg37, reg101)
@@ -78,6 +86,8 @@ def stage(state: dict) -> tuple[str, str]:
     # the holder pushed in before the load was asked for (an owner's scanner, 2026-12-19): the signal waits unread
     if reg101 == STATUS_IDLE and (reg31, reg32) == start_seq.PINS_135I[True] and reg100 == 0xF0:
         return "started, holder in", ""
+    if reg101 == STATUS_IDLE | FEEDFSH and (reg31, reg32 | 0x04) == start_seq.PINS_135I[True]:
+        return "brought out", ""
     if reg101 == STATUS_IDLE | FEEDFSH and reg32 == load_seq.REG32_135I_WARM:
         return "started, holder", ""
     if (reg31, reg100) != (REG31_AWAKE, 0xF0):  # the idle reads of the program with a holder inside
@@ -153,6 +163,18 @@ class Run:
         r = self._run("start", STARTS_FROM["start"],
                       lambda io, name: start_seq.ColdStart135i(io, self.sleep, self.clock), prepare)
         return r
+
+    def out_(self) -> dict:
+        """A holder left inside, an inch out (start.BringOut135i): from power-on, then again from where that leaves it."""
+        def prepare(io, name):
+            if name == "brought out":
+                io.join()
+            else:
+                io.open_like_vendor()
+                self.sleep(start_seq.PAUSE_AFTER_OPEN)
+
+        return self._run("out", STARTS_FROM["out"], lambda io, name: start_seq.BringOut135i(
+            io, self.sleep, self.clock, again=name == "brought out"), prepare)
 
     def load(self, wait_seconds: float, wait=None) -> dict:
         """`wait(io, seconds)`: another wait for the insert signal than load.wait_for_insert (one that can be
@@ -310,8 +332,8 @@ def command(io, args, say=print, sleep=time.sleep, clock=time.monotonic) -> int:
         say(_hx(state))
         say(f"stage: {name}" + (f" ({why})" if why else ""))
         return 0
-    if cmd not in ("start", "load", "scan", "eject", "quit", "session", "infrared"):
-        say(f"`{cmd}` is not written for an {io.model.name}: start, load, scan, infrared, eject, quit, session and stage are")
+    if cmd not in ("start", "load", "scan", "eject", "quit", "out", "session", "infrared"):
+        say(f"`{cmd}` is not written for an {io.model.name}: start, load, scan, infrared, eject, quit, out, session and stage are")
         return 7
     out = getattr(args, "out", None) or Path("local/scans") / time.strftime("%Y%m%d-%H%M%S-135i")
     if cmd == "infrared":
@@ -327,7 +349,7 @@ def command(io, args, say=print, sleep=time.sleep, clock=time.monotonic) -> int:
     steps = {
         "start": run.start, "load": lambda: run.load(getattr(args, "wait", 60.0)),
         "scan": lambda: run.scan(getattr(args, "dpi", 3600), progress, bool(getattr(args, "infrared", False))),
-        "eject": run.eject, "quit": run.quit,
+        "eject": run.eject, "quit": run.quit, "out": run.out_,
     }
     order = ("start", "load", "scan", "quit") if cmd == "session" else (cmd,)
     if cmd == "scan" and not getattr(args, "keep", False):

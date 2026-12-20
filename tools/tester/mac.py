@@ -201,6 +201,7 @@ class Mac:
         try:
             folder.mkdir(parents=True, exist_ok=True)
             own = folder / self.recorder.name
+            own.unlink(missing_ok=True)   # a new file: macOS kills a program whose signed library was written over in place
             shutil.copyfile(self.recorder, own)
             _run("/usr/bin/xattr", "-d", "com.apple.quarantine", own)
             return own

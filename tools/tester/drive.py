@@ -12,22 +12,24 @@ from array import array
 from pathlib import Path
 
 # command of a trial -> the driver's step it stands for (optiscan/models.py: STEPS)
-GATE = {"start": "start", "load": "load", "scan:1200": "scan", "scan:3600": "scan", "infrared": "infrared", "eject": "eject", "quit": "quit",
-        "start8200": "8200i-start", "dark8200": "8200i-dark", "scan8200:600": "8200i-scan", "scan8200:1200": "8200i-scan",
+GATE = {"start": "start", "load": "load", "scan:1200": "scan", "scan:3600": "scan", "infrared": "infrared", "eject": "eject", "quit": "quit", "out": "out",
+        "start8200": "8200i-start", "scan8200:600": "8200i-scan", "scan8200:1200": "8200i-scan",
         "scan8200:3600": "8200i-scan", "scan8200:cancel": "8200i-scan", "scan8200:infrared": "8200i-infrared"}
 NAMES = {"stage": "Read the state", "start": "Start the scanner", "load": "Take the holder in", "scan:1200": "Scan at 1200 dpi",
-         "scan:3600": "Scan at 3600 dpi", "infrared": "Scan with infrared", "eject": "Eject the holder", "quit": "Bring the holder out",
-         "start8200": "Start the scanner", "dark8200": "Read the dark lines", "scan8200:600": "Scan a preview", "scan8200:1200": "Scan at 1200 dpi",
+         "scan:3600": "Scan at 3600 dpi", "infrared": "Scan with infrared", "eject": "Eject the holder", "quit": "Bring the holder out", "out": "Move the holder an inch out",
+         "start8200": "Start the scanner", "scan8200:600": "Scan a preview", "scan8200:1200": "Scan at 1200 dpi",
          "scan8200:3600": "Scan at 3600 dpi", "scan8200:cancel": "Scan and stop early", "scan8200:infrared": "Scan with infrared"}
 STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", "warm, holder": "closed by a program, a holder in the slot",
           "started": "started, waits for the holder", "started, holder in": "started, the holder pushed in but not taken in",
           "started, holder": "started, a holder in the slot", "loaded": "holder inside, ready to scan",
-          "after scan": "holder inside, a scan is done", "other": "a state no command starts from",
+          "after scan": "holder inside, a scan is done", "cold, holder": "just switched on, with a holder in it",
+          "brought out": "the holder was moved an inch outwards. Take it if it comes easily, else move it an inch more", "other": "a state no command starts from",
           "not started": "on, not started by our driver yet", "ready": "started, at rest, ready to scan", "moving": "the motor is running",
-          "away": "stopped with its carriage away from home. Switch it off, wait 30 seconds, switch it on and press Start the scanner. If that does not help, make one preview in VueScan, quit VueScan and switch the scanner off and on again"}
+          "away": "stopped with its carriage away from home. Switch it off, wait 30 seconds, switch it on and press Start the scanner"}
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan"),
-               "8200i-start": ("not started",), "8200i-dark": ("ready",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
+               "out": ("cold, holder", "brought out"),
+               "8200i-start": ("not started",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
 STOPPABLE = ("load", "scan8200")   # commands the person can end: how each begins
 STOP_AT = 0.25           # the part of the pass after which "Scan and stop early" ends it
 WHOLE = 16_000_000       # a scan of an 8200i up to this size goes into the file as it is, a larger one by every third pixel
@@ -143,7 +145,7 @@ class Real:
                 if progress:
                     progress(got / total)
             steps = {"start": run.start, "load": lambda: run.load(WAIT_FOR_HOLDER, wait), "scan:1200": lambda: run.scan(1200, data),
-                     "scan:3600": lambda: run.scan(3600, data), "infrared": lambda: run.scan(3600, data, True), "eject": run.eject, "quit": run.quit}
+                     "scan:3600": lambda: run.scan(3600, data), "infrared": lambda: run.scan(3600, data, True), "eject": run.eject, "quit": run.quit, "out": run.out_}
             try:
                 r = steps[command]()
             except of135i.Refused as e:
@@ -170,8 +172,6 @@ class Real:
         try:
             if command == "start8200":
                 r = run.start()
-            elif command == "dark8200":
-                r = run.dark()
             else:
                 r = run.scan(int(what) if what.isdigit() else 3600, what == "infrared", progress, cancelled, STOP_AT if what == "cancel" else None)
         except of135i.Refused as e:
@@ -187,7 +187,7 @@ class Pretend:
     """A made-up 135i or 8200i that goes from stage to stage as the commands say."""
 
     AFTER = {"start": "started", "load": "loaded", "scan:1200": "after scan", "scan:3600": "after scan", "infrared": "after scan",
-             "eject": "started", "quit": "warm", "start8200": "ready", "dark8200": "ready"}
+             "eject": "started", "quit": "warm", "out": "brought out", "start8200": "ready"}
 
     def __init__(self, seconds: float = 0.0, product: int = 0x1436):
         self.stage, self.seconds, self.stops = "not started" if product == 0x1825 else "cold", seconds, set()   # `stops`: commands that stop half-way
