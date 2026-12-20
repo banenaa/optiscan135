@@ -1,6 +1,6 @@
-"""The scanner tester's trials of OptiScan's own driver on an OpticFilm 135i: one command of optiscan/of135i.py at a time,
-each started by the owner. `Real` opens the scanner over libusb; `Pretend` is a made-up scanner for the tests and the page.
-A command writes to the scanner only from the stage it is on record from (of135i.STARTS_FROM); its log and reports go
+"""The scanner tester's trials of OptiScan's own driver on an OpticFilm 135i (optiscan/of135i.py) and an OpticFilm 8200i Ai
+(optiscan/driver8200i.py): one command at a time, each started by the owner. `Real` opens the scanner over libusb; `Pretend` is a made-up scanner for the tests and the page.
+A command writes to the scanner only from the stage it is on record from (STARTS_FROM); its log and reports go
 into the folder it is given."""
 
 from __future__ import annotations
@@ -12,15 +12,25 @@ from array import array
 from pathlib import Path
 
 # command of a trial -> the driver's step it stands for (optiscan/models.py: STEPS)
-GATE = {"start": "start", "load": "load", "scan:1200": "scan", "scan:3600": "scan", "infrared": "infrared", "eject": "eject", "quit": "quit"}
+GATE = {"start": "start", "load": "load", "scan:1200": "scan", "scan:3600": "scan", "infrared": "infrared", "eject": "eject", "quit": "quit",
+        "start8200": "8200i-start", "dark8200": "8200i-dark", "scan8200:600": "8200i-scan", "scan8200:1200": "8200i-scan",
+        "scan8200:3600": "8200i-scan", "scan8200:cancel": "8200i-scan", "scan8200:infrared": "8200i-infrared"}
 NAMES = {"stage": "Read the state", "start": "Start the scanner", "load": "Take the holder in", "scan:1200": "Scan at 1200 dpi",
-         "scan:3600": "Scan at 3600 dpi", "infrared": "Scan with infrared", "eject": "Eject the holder", "quit": "Bring the holder out"}
+         "scan:3600": "Scan at 3600 dpi", "infrared": "Scan with infrared", "eject": "Eject the holder", "quit": "Bring the holder out",
+         "start8200": "Start the scanner", "dark8200": "Read the dark lines", "scan8200:600": "Scan a preview", "scan8200:1200": "Scan at 1200 dpi",
+         "scan8200:3600": "Scan at 3600 dpi", "scan8200:cancel": "Scan and stop early", "scan8200:infrared": "Scan with infrared"}
 STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", "warm, holder": "closed by a program, a holder in the slot",
           "started": "started, waits for the holder", "started, holder in": "started, the holder pushed in but not taken in",
           "started, holder": "started, a holder in the slot", "loaded": "holder inside, ready to scan",
-          "after scan": "holder inside, a scan is done", "other": "a state no command starts from"}
+          "after scan": "holder inside, a scan is done", "other": "a state no command starts from",
+          "not started": "on, not started by our driver yet", "ready": "started, at rest, ready to scan", "moving": "the motor is running",
+          "away": "stopped with its carriage away from home. Switch it off, wait 30 seconds, switch it on and press Start the scanner. If that does not help, make one preview in VueScan, quit VueScan and switch the scanner off and on again"}
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
-               "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan")}
+               "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan"),
+               "8200i-start": ("not started",), "8200i-dark": ("ready",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
+STOPPABLE = ("load", "scan8200")   # commands the person can end: how each begins
+STOP_AT = 0.25           # the part of the pass after which "Scan and stop early" ends it
+WHOLE = 16_000_000       # a scan of an 8200i up to this size goes into the file as it is, a larger one by every third pixel
 WAIT_FOR_HOLDER = 90.0   # seconds the load waits for the holder to be pushed in
 SMALL = 12               # every twelfth line and pixel of a scan goes into the file to send
 
@@ -56,6 +66,13 @@ def smalls(folder: Path) -> list[dict]:
     except (OSError, ValueError):
         return []
     pixels, out = about["line_pixels"], []
+    if about.get("window"):   # an 8200i's scan: one frame
+        raw = folder / "pass.raw"
+        if raw.is_file():
+            every = 1 if raw.stat().st_size <= WHOLE else 3
+            out.append(small(raw, pixels, folder / "small-colour.raw", 0, every, every))
+        (folder / "small.json").write_text(json.dumps(out, indent=1))
+        return out
     if (folder / "toggle.raw").is_file():   # an infrared and a colour line in turn
         out.append(small(folder / "toggle.raw", pixels, folder / "small-infrared.raw", 0))
         out.append(small(folder / "toggle.raw", pixels, folder / "small-colour.raw", 1))
@@ -78,18 +95,19 @@ class Real:
         return ""
 
     def _open(self):
-        from optiscan import usbio
-        return usbio.UsbIo.open()
+        from optiscan import models, usbio
+        return usbio.UsbIo.open({**models.MODELS, **models.TRIAL_MODELS})
 
     def look(self) -> dict:
         """Reads the registers that tell where the scanner stands. Nothing is written."""
-        from optiscan import of135i
+        from optiscan import driver8200i, models, of135i
         io = self._open()
         try:
-            state = of135i.read_state(io)
+            driver = driver8200i if io.model is models.OF8200I else of135i
+            state = driver.read_state(io)
         finally:
             io.close()
-        name, why = of135i.stage(state)
+        name, why = driver.stage(state)
         return {"stage": name, "why": why, "registers": {k: f"{v:02x}" for k, v in state.items()}}
 
     def run(self, command: str, out: Path, progress=None, cancelled=None) -> dict:
@@ -98,10 +116,15 @@ class Real:
         from optiscan import load as load_seq, models, of135i
         from optiscan.sequence import Aborted
         io = self._open()
+        if (io.model is models.OF8200I) != ("8200" in command):
+            io.close()
+            return {"result": "refused", "text": f"this command is not for an {io.model.name}", "seconds": 0.0}
         said: list[str] = []
         before, t0 = os.environ.get(models.TRIAL_VARIABLE), time.time()
         os.environ[models.TRIAL_VARIABLE] = GATE[command]
         try:
+            if io.model is models.OF8200I:
+                return self._run_8200i(io, command, out, progress, cancelled)
             run = of135i.Run(io, out, say=said.append)
 
             def wait(io, seconds):
@@ -139,14 +162,35 @@ class Real:
             io.close()
 
 
+    @staticmethod
+    def _run_8200i(io, command: str, out: Path, progress, cancelled) -> dict:
+        from optiscan import driver8200i, of135i
+        run, t0 = driver8200i.Run(io, out), time.time()
+        what = command.partition(":")[2]
+        try:
+            if command == "start8200":
+                r = run.start()
+            elif command == "dark8200":
+                r = run.dark()
+            else:
+                r = run.scan(int(what) if what.isdigit() else 3600, what == "infrared", progress, cancelled, STOP_AT if what == "cancel" else None)
+        except of135i.Refused as e:
+            return {"result": "refused", "text": str(e), "seconds": time.time() - t0}
+        except of135i.Stopped as e:
+            return {"result": "stopped" if e.report["wrote"] else "refused", "text": str(e), "after": e.report["stage_after"], "seconds": time.time() - t0}
+        early = r.get("cancelled", "")
+        return {"result": "ended" if early and early != "ended on purpose" else "done", "text": early, "after": r["stage_after"], "seconds": time.time() - t0,
+                **({k: r[k] for k in ("lines", "of_lines")} if r.get("of_lines") else {})}
+
+
 class Pretend:
-    """A made-up 135i that goes from stage to stage as the commands say."""
+    """A made-up 135i or 8200i that goes from stage to stage as the commands say."""
 
     AFTER = {"start": "started", "load": "loaded", "scan:1200": "after scan", "scan:3600": "after scan", "infrared": "after scan",
-             "eject": "started", "quit": "warm"}
+             "eject": "started", "quit": "warm", "start8200": "ready", "dark8200": "ready"}
 
-    def __init__(self, seconds: float = 0.0):
-        self.stage, self.seconds, self.stops = "cold", seconds, set()   # `stops`: commands that stop half-way
+    def __init__(self, seconds: float = 0.0, product: int = 0x1436):
+        self.stage, self.seconds, self.stops = "not started" if product == 0x1825 else "cold", seconds, set()   # `stops`: commands that stop half-way
 
     def available(self) -> str:
         return ""
@@ -161,15 +205,18 @@ class Pretend:
         (out / f"usb-{time.strftime('%Y%m%d-%H%M%S')}-{GATE[command]}.log").write_text("NOTE pretend\n")
         for i in range(10):
             time.sleep(self.seconds / 10)
-            if progress and command in ("scan:1200", "scan:3600", "infrared"):
+            if progress and (command.startswith("scan") or command == "infrared"):
                 progress((i + 1) / 10)
         if command in self.stops:
-            self.stage = "other"
-            return {"result": "stopped", "text": "pretend: reg 0x101 = d9, expected f8", "after": "other", "seconds": self.seconds}
+            self.stage = "away" if "8200" in command else "other"
+            return {"result": "stopped", "text": "pretend: reg 0x101 = d9, expected f8", "after": self.stage, "seconds": self.seconds}
         (out / f"{GATE[command]}.json").write_text(json.dumps({"step": GATE[command]}))
         if GATE[command] in ("scan", "infrared"):
             lines = 48 if command == "infrared" else 24
             (out / ("toggle.raw" if command == "infrared" else "pass.raw")).write_bytes(bytes(lines * 24 * 6))
             (out / "pass.json").write_text(json.dumps({"line_pixels": 24}))
-        self.stage = self.AFTER[command]
+        if command.startswith("scan8200"):
+            (out / "pass.raw").write_bytes(bytes(24 * 24 * 6))
+            (out / "pass.json").write_text(json.dumps({"line_pixels": 24, "window": {}, "dpi": 600}).replace("{}", '{"dpi": 600}'))
+        self.stage = self.AFTER.get(command, "ready")
         return {"result": "done", "text": "", "after": self.stage, "seconds": self.seconds}

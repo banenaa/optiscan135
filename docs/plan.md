@@ -219,6 +219,11 @@ Walked through by the author on a real strip, start to export; each point is "as
   copies instead) and with the scans folder on another disk.
 - **The OpticFilm 8300i** (branch `opticfilm-8300i-data`): nothing here until an owner's data arrives.
 
+- **The OpticFilm 8200i Ai** (one owner, issue 15; no scanner at hand): its scan is written and rebuilds the owner's
+  recordings, and its driver runs on a made-up scanner (`optiscan/of8200i.py`, `optiscan/driver8200i.py`;
+  `docs/protocol.md`, "The OpticFilm 8200i Ai"). Scanner Tester 0.7.0 holds the trials with the owner and the recordings
+  still missing. Left: the trials themselves, then the editor's side.
+
 ### 5.4 Not fixed, to weigh before the trials
 
 Audit entries of medium weight that the trials above may run into; each is either fixed first or its trial is made

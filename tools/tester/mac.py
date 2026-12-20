@@ -292,7 +292,7 @@ class Pretend(Mac):
         self.unplugged_until = 0.0
         self.deaf, self.lines = False, ()   # for tests: a program that does not quit, and what it sends first
         from . import drive
-        self.driver = drive.Pretend(seconds)   # OptiScan's own driver on the made-up scanner
+        self.driver = drive.Pretend(seconds, product)   # OptiScan's own driver on the made-up scanner
 
     def devices(self):
         if time.time() < self.unplugged_until:

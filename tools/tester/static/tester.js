@@ -182,7 +182,7 @@ function driveStep(step) {
     const c = state.command, scan = c.startsWith("scan") || c === "infrared";
     return [el("div", { class: "live" }, el("b", {}, `${name(c)}…`),
       c === "load" ? "Push the holder gently into the slot until the scanner pulls it in." : scan ? el("progress", { id: "progress", max: 1, value: state.progress, "aria-label": "Progress" }) : null),
-      c === "stage" ? null : warn, c === "load" ? el("div", { class: "row" }, button("Cancel the wait", () => act("stop"))) : null];
+      c === "stage" ? null : warn, state.stoppable ? el("div", { class: "row" }, button(c === "load" ? "Cancel the wait" : "Stop the scan", () => act("stop"))) : null];
   }
   const send = (c, main) => button(name(c), () => act("drive", { step: step.id, command: c }), main);
   const now = seen ? el("p", {}, el("b", {}, "The scanner now: "), seen.stage ? state.stages[seen.stage] : "could not be read", seen.why ? ` (${seen.why})` : "",
@@ -190,11 +190,11 @@ function driveStep(step) {
   if (step.commands.length === 1) return [now || todo(step), el("div", { class: "row" }, seen ? button("Next step", () => show(nextOpen()), true) : null, send("stage", !seen))];
   const fitting = seen && seen.stage ? step.commands.filter((c) => state.starts[c].includes(seen.stage)) : [];
   const last = runs.at(-1);
-  const said = { done: "done", stopped: "stopped half-way", refused: "nothing sent" };
+  const said = { done: "done", stopped: "stopped half-way", refused: "nothing sent", ended: "ended early by you" };
   const table = runs.length ? el("table", {}, el("tbody", {}, ...runs.map((x) => el("tr", {}, el("td", {}, name(x.command)),
     el("td", {}, `${said[x.result]}${x.lines ? `, ${x.lines} of ${x.of_lines} lines` : ""}, ${Math.round(x.seconds)} s`, x.text ? el("br") : null, x.text ? el("small", { class: "dim" }, x.text) : null))))) : null;
-  const notice = !last || last.result === "done" ? null : el("div", { class: "notice" }, last.result === "stopped"
-    ? el("p", {}, el("b", {}, `${name(last.command)} stopped half-way. `), "The scanner did not answer as in the recordings, so nothing more was sent. If the motor runs or the holder is stuck, switch the scanner off. Please write below what you saw and heard.")
+  const notice = !last || ["done", "ended"].includes(last.result) ? null : el("div", { class: "notice" }, last.result === "stopped"
+    ? el("p", {}, el("b", {}, `${name(last.command)} stopped half-way. `), "The scanner did not answer as in the recordings, so nothing more was sent. If the motor still runs or the holder is stuck, switch the scanner off. Please write below what you saw and heard.")
     : el("p", {}, el("b", {}, "Nothing was sent to the scanner. "), `${name(last.command)} does not start from where the scanner stands. Read the state again, or start this step afresh: switch the scanner off, wait half a minute and switch it on.`));
   const buttons = el("div", { class: "row" }, ...step.commands.map((c) => send(c, c === fitting[0] && r.status !== "check")), send("stage", !fitting.length && r.status !== "check"), button("Skip", () => act("skip", { step: step.id }, goNext)));
   const body = [todo(step), now, table, notice, buttons];

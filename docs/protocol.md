@@ -4969,3 +4969,55 @@ A batch of one frame per job leaves a folder per job, each holding every frame s
 frames add up on the last scan of the same film): six frames one by one made folders of 198 MB to 1.1 GB, 3.9 GB in
 all for one strip, where one job of six frames makes one folder of 1.1 GB. Every job also calibrates again before
 its frame.
+
+## The OpticFilm 8200i Ai
+
+`07b3:1825`, version 0702. Read from one owner's recordings of VueScan 9.8.60 on Windows and on a Mac (issue 15,
+2026-12-20; Scanner Tester 0.6.1; `local/owners/8200i-banenaa`, not in the repository). Nothing of OptiScan was ever
+sent to one. `optiscan/driver8200i.py` is the driver, for trials only; `optiscan/of8200i.py` holds the Windows program's scan as functions of the measured values;
+`tests/test_of8200i.py` rebuilds all 21 whole scans of the Windows recordings from it, transfer for transfer (600 to
+7200 dpi, infrared, two exposures, a crop), and the end of the cancelled one.
+
+**The same as the 135**: the requests, the register names, status in 0x101, the front end through 0x51/0x5d/0x5e, the
+shading table at 0x10014000, the motor tables and their formula, the buffer layout (16 banks), the order of the
+calibration.
+
+**Different**: the holder is pushed by hand and a carriage moves. The 135's start, load, eject and quit must not be sent.
+
+- **Home**: reg 0x101 bit 3 is set while the carriage is at home (the 135: a holder at the sensor). The program on
+  Windows calibrates with the carriage there up to the dark lines; the 128 white lines are taken while it sets off
+  (reg 0x02 = 10), and bit 3 goes out. The Mac program first moves 1358 steps out.
+- **Moves** (14400 steps an inch). Towards the reference: reg 0x02 = 18, 28292 steps asked for, 0xaf = 7f; about 1 s
+  later endpoint 0x83 gives `04` and the program writes 0x02 = 08 and a feed of 1. Then the feed to the window (13124
+  the preview, 13524 the owner's frame), then the pass with 0x02 = 30, after which the chip brings the carriage back
+  and `04` comes again about 2 s later. The buttons give `40` and `08` on the same endpoint.
+- **A line** is (last - first) x dpi / 7200 pixels, RGB 16 bit; reg 0x2c-0x2d = dpi / 6. `MAXWD` = 10851 + pixels / 4,
+  from 3600 dpi pixels / 2. The scan period is 14000 x exposure x dpi / 14400 steps' ticks; at 7200 a line takes two
+  line periods (reg 0x1d = 81).
+- **Calibration**: black from pixels 20 to 51 of the short lines, zeroed as on the 135; gain codes for a white line of
+  0xe000; black raised by 0x500 for the dark lines and 0x100 more for the white ones; levels with 16 dropped at each end;
+  unity gain in the table 0x2000; white to 1.02, 1.01, 1.02 of full scale, infrared to 0x13000. All gain codes, offsets
+  and table gains of the colour scans come out of the recorded data exactly. Not worked out: how VueScan smooths the dark
+  levels along the line and the exact factors by which the colour gains are
+  raised for the pass (bounded to within 2 %).
+- **Infrared**: a second whole scan of the same window, the lamp off (0x03 = 20) and reg 0x37 bit 2 set; black stays at
+  zero for the dark lines and goes up by 0x800 for the white ones and the pass.
+- **Cancel**: the read under way ends, request 0x8d, then the ending of a whole pass.
+- **The Mac program** sends another sensor timing (0x06 = 10, 0x52-0x57, 0x5a, 0x5b, 0x70-0x73), four times the line
+  count in 0x25-0x27 and reads two rows a line: 6866 rows of 4980 pixels at 3600 in 28.8 s, against 3439 in 19.3 s.
+  Its second exposure is 56000, the Windows one's 28000.
+
+**The driver** (`optiscan/driver8200i.py`, written 2026-12-20, run on no scanner) sends those lists, works the
+calibration out on the way and starts only from a scanner at rest at home. Its limits: the reference has to report
+between 0.6 and 1.6 s (recorded: 0.93 to 1.00), a feed may take half as long again as recorded, the way home 8 s. A pass
+that goes wrong ends as the cancelled one and the chip brings the carriage home; any other move is stopped with the
+program's own motor stop, and the carriage then stands away from home: no recording shows the way back from there, so
+nothing starts until the scanner was switched off and on. On the made-up scanner of `tests/test_driver8200i.py`, given
+the lines of a recorded colour and a recorded infrared scan, it sends what the program sent, but for the smoothed dark
+levels. Scanner Tester 0.7.0 offers it to an owner on a Mac, a command at a time.
+
+**Missing.** From an owner: those trials; what the scanner says right after it is switched on and after a program that
+died in a scan, and how VueScan recovers; the light with no holder (all in Scanner Tester 0.7.0); their leave to keep the
+logs in the repository. Then the editor's side: one frame at a time, the rows of the three colours laid over each other,
+infrared over colour. Unknown: the travel outside the recorded windows, exposures other than 1, 2 and 4, and whether
+another unit behaves alike.

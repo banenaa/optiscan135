@@ -78,7 +78,7 @@ paper scanner; such a device is tested as unknown.
 ## Files
 
 `plan.py` models, programs and the texts of the steps; `run.py` the state of a test, the check of a recording, the archive;
-`infrared.py` whether a 135i's recording holds infrared; `drive.py` the trials of OptiScan's own driver on a 135i;
+`infrared.py` whether a 135i's recording holds infrared; `drive.py` the trials of OptiScan's own driver on a 135i and an 8200i;
 `mac.py` USB list, program copy and start; `windows.py` and `pcap.py` the same for Windows; `server.py` requests; `static/` the page; `entry.py` the window.
 Tests: `tests/test_tester.py`.
 
@@ -98,6 +98,12 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.7.0** (2026-12-20). The OpticFilm 8200i with USB id 1825, after its first owner's recordings. On a Mac
+  "OptiScan's own driver (trial)" can be chosen: read the state, the dark lines with the carriage at home, a preview,
+  1200 dpi, a scan ended early, 3600 dpi, infrared, no holder (`optiscan/driver8200i.py`). A scan can be ended with Stop
+  the scan. With VueScan the steps ticked are what the first recordings lack: the state right after switching on, a scan
+  with no holder, VueScan ended in the middle of a scan, the state after that and how VueScan recovers. Run only on a
+  made-up scanner and against the recordings: no real 8200i has had these commands. The 135i's trials are unchanged.
 - **0.6.1** (2026-12-19). After the first run of the driver's trials on a real 135i (start, load and the way out went
   through; no scan was reached): "Take the holder in" also works when the holder was pushed in before the button was
   pressed, which the driver refused as a state it did not know, and every trial now begins with the scanner switched

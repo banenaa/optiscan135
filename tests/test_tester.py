@@ -401,7 +401,8 @@ class TestOurDriverOnA135i(TesterCase):
         except ImportError:
             of135i = None
         if of135i:
-            self.assertEqual(drive.STARTS_FROM, of135i.STARTS_FROM)
+            from optiscan import driver8200i
+            self.assertEqual(drive.STARTS_FROM, {**of135i.STARTS_FROM, **driver8200i.STARTS_FROM})
         self.assertEqual(self.run_.snapshot()["own"], True)
 
     def test_reading_the_state_sends_nothing(self):
@@ -459,6 +460,49 @@ class TestOurDriverOnA135i(TesterCase):
         got = struct.unpack("<27H", (self.home / "small.raw").read_bytes())
         self.assertEqual(got[:9], (1, 0, 7, 1, 12, 7, 1, 24, 7))
         self.assertEqual(got[9], 13)
+
+
+class TestThe8200i(TesterCase):
+    """The trials on a made-up 8200i, and the recordings still wanted of one."""
+
+    def setUp(self):
+        super().setUp()
+        self.system = Pretend(0x1825, seconds=0.05)
+        self.run_ = self.fresh()
+        self.run_.choose_scanner(0x1825)
+
+    def drive(self, step, command):
+        self.run_.drive(step, command)
+        self.wait(self.run_)
+        self.assertEqual(self.run_.error, "")
+        return self.run_.data["results"][step]
+
+    def test_the_trials(self):
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        steps = [s for s in self.run_.steps() if s.kind == "drive"]
+        self.assertEqual([s.id for s in steps], ["state", "dark", "preview", "low", "cancel", "plain", "infrared", "empty"])
+        for s in steps:
+            for c in s.commands:
+                self.assertTrue(c == "stage" or ("8200" in c and c in drive.NAMES and drive.GATE[c] in models.STEPS), c)
+        self.assertEqual(self.drive("state", "stage")["stage"]["stage"], "not started")
+        self.assertEqual(self.drive("preview", "scan8200:600")["runs"][-1]["result"], "refused")   # not started yet
+        self.drive("preview", "start8200")
+        result = self.drive("preview", "scan8200:600")
+        self.assertEqual((result["status"], result["stage"]["stage"]), ("check", "ready"))
+        self.assertEqual(result["runs"][-1]["small"][0]["lines"], 24)   # whole
+        self.assertEqual(self.drive("low", "scan8200:1200")["status"], "check")   # no second start
+        self.system.driver.stops = {"scan8200:3600"}
+        result = self.drive("plain", "scan8200:3600")
+        self.assertEqual((result["status"], result["stage"]["stage"]), ("check", "away"))
+        self.assertIn("Scan at 3600 dpi, scan8200:3600: stopped", self.run_.report())
+
+    def test_the_recordings_still_wanted(self):
+        self.run_.choose_program("/Pretend/VueScan.app")
+        self.assertEqual([s.id for s in self.run_.steps()][4:-1], ["state", "noholder", "killed", "killedstate", "recover"])
+        self.assertEqual(self.drive("state", "stage")["status"], "done")
+        by_hand = [s.id for s in plan.checks(plan.model(0x1825), "VueScan", True) if s.usual]
+        self.assertEqual(by_hand, ["noholder", "killed", "recover"])
+        self.assertNotIn("noholder", [s.id for s in plan.checks(plan.model(0x181F), "VueScan")])
 
 
 class TestThe135i(TesterCase):

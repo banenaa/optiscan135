@@ -46,7 +46,7 @@ def smoke(url: str) -> int:
     good = all(urllib.request.urlopen(url + p).read() for p in ("", "tester.js", "tester.css", "api/state", "api/look"))
     good = good and (sys.platform == "win32" or (BUNDLE / "libusbtrace-universal.dylib").is_file())
     if sys.platform == "darwin":   # OptiScan's own driver and its libusb, for the trials of its commands
-        from optiscan import of135i, toggle  # noqa: F401
+        from optiscan import driver8200i, of135i, toggle  # noqa: F401
         from tools.tester import drive
         why = drive.Real().available()
         if why and sys.stdout:

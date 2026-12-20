@@ -161,7 +161,7 @@ class UsbIo:
     def __init__(self, dev: usb.core.Device):
         self.dev = dev
         try:
-            self.model = models.by_product(dev.idProduct)
+            self.model = {**models.MODELS, **models.TRIAL_MODELS}[dev.idProduct]
         except KeyError:
             raise ScannerNotFound(f"USB device {dev.idVendor:04x}:{dev.idProduct:04x} is not a scanner this driver knows") from None
 
@@ -174,16 +174,18 @@ class UsbIo:
             raise MotionRefused(models.STEP_REFUSED % (self.model.name, self.step))
 
     @classmethod
-    def open(cls) -> "UsbIo":
+    def open(cls, known=None) -> "UsbIo":
+        """`known`: the models to look for, models.MODELS unless the caller has sequences for others."""
+        known = models.MODELS if known is None else known
         backend = find_backend()
         found = [
             d for d in usb.core.find(find_all=True, idVendor=VENDOR_ID, backend=backend)
-            if d.idProduct in models.MODELS
+            if d.idProduct in known
         ]
         if not found:
             raise ScannerNotFound(
                 "no scanner on USB (%s; powered off, asleep or unplugged)"
-                % ", ".join(f"{VENDOR_ID:04x}:{p:04x}" for p in models.MODELS)
+                % ", ".join(f"{VENDOR_ID:04x}:{p:04x}" for p in known)
             )
         if len(found) > 1:
             raise ScannerNotFound("more than one scanner on USB: leave one plugged in")

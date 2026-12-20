@@ -15,7 +15,7 @@ from pathlib import Path
 from . import drive, infrared, plan
 from .mac import Problem, Unread
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 END_SECONDS = 20                            # a program that was asked to quit and has not is stopped after this long
 FREE_GB = 10
 OFF_SECONDS = 30
@@ -186,7 +186,7 @@ class Run:
                     "left": max(0, round(self.until - time.time())) if self.phase == "wait" else 0, "error": self.error,
                     "recorded": recorded, "progress": self.progress, "folder": str(self.folder or ""),
                     "leftovers": self.leftovers, "notes": self.notes, "copies": str(self.copies),
-                    "own": self._program() == plan.OWN, "command": self.command, "stages": drive.STAGES, "command_names": drive.NAMES,
+                    "own": self._program() == plan.OWN, "command": self.command, "stages": drive.STAGES, "command_names": drive.NAMES, "stoppable": self.command.startswith(drive.STOPPABLE),
                     "starts": {c: drive.STARTS_FROM[s] for c, s in drive.GATE.items()},
                     "earlier": {"files": len(more), "bytes": sum(p.stat().st_size for p in more)},
                     "steps": [s._asdict() for s in self.steps()],
@@ -464,9 +464,9 @@ class Run:
             self._work("read", lambda: self._read(step, self.folder / result["raw"], result.get("how", {})))
 
     def stop(self) -> None:
-        """Ends the wait for the power switch, the program that is being recorded, or the wait for the holder. Nothing
-        else can be stopped."""
-        if self.busy in ("cycle", "prepare", "record") or (self.busy == "drive" and self.command == "load"):
+        """Ends the wait for the power switch, the program that is being recorded, the wait for the holder, or the scan of
+        an 8200i. Nothing else can be stopped."""
+        if self.busy in ("cycle", "prepare", "record") or (self.busy == "drive" and self.command.startswith(drive.STOPPABLE)):
             self.cancel.set()
 
     # ---- OptiScan's own driver ----
@@ -512,7 +512,7 @@ class Run:
                 result = self.data["results"].setdefault(step.id, {})
                 runs = [*result.get("runs", []), {"command": command, "at": time.time(), **got}]
                 done = {r["command"] for r in runs if r["result"] == "done"}
-                whole = step.commands[-1] in done and all(c in done for c in step.commands if c != "start")
+                whole = step.commands[-1] in done and all(c in done for c in step.commands if not c.startswith("start"))
                 status = "check" if whole or got["result"] == "stopped" else "part"
                 result.update(runs=runs, status=status)
                 self.save()

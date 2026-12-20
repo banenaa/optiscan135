@@ -66,6 +66,10 @@ class Model(NamedTuple):
 OF135 = Model("OpticFilm 135", 0x1422, True, "ScanInfoVID_07B3_PID_1422.plist")
 OF135I = Model("OpticFilm 135i", 0x1436, False, "ScanInfoVID_07B3_PID_1436.plist", infrared=True)
 MODELS = {m.product_id: m for m in (OF135, OF135I)}
+# Another machine with the same kind of chip (optiscan/of8200i.py): the sequences of the models above must never be sent to
+# it. usbio.UsbIo opens it only when asked for TRIAL_MODELS, which only its own driver does (optiscan/driver8200i.py).
+OF8200I = Model("OpticFilm 8200i Ai", 0x1825, False, "", infrared=True)
+TRIAL_MODELS = {OF8200I.product_id: OF8200I}
 
 NOT_WRITABLE = (
     "this is an %s: only `status` works with it. Nothing in this driver was ever "
@@ -78,7 +82,8 @@ NOT_WRITABLE = (
 # environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build. Nothing is proven on a 135i yet.
 # "preview" and "frames" are not the vendor's: the 135's passes of a strip (optiscan/framescan.py) on that model
 # "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
-STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "preview", "frames")
+STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "preview", "frames",
+         "8200i-start", "8200i-dark", "8200i-scan", "8200i-infrared")  # names of their own: a 135i's trial must not open them
 PROVEN: dict = {0x1436: frozenset()}
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"
 STEP_REFUSED = (

@@ -44,8 +44,8 @@ MODELS = {
                   names=("OpticFilm 8300i Ai", "OpticFilm 8300i SE"), wanted=True),
     0x1820: Model("Film scanner 1820", True, "", PARTLY, "Only a settings file of Plustek's, close to the 8300i's; its name is not known.", wanted=True),
     0x1824: Model("OpticFilm 8100 (V2)", False, "GL128", SCANS, "pyopticfilm scans with it."),
-    0x1825: Model("OpticFilm 8200i (new)", True, "GL128", SCANS, "pyopticfilm scans with it; SANE without infrared.",
-                  names=("OpticFilm 8200i SE", "OpticFilm 8200i Ai")),
+    0x1825: Model("OpticFilm 8200i (new)", True, "GL128", SCANS, "pyopticfilm scans with it; SANE without infrared. OptiScan's own driver is written and waits for its first trial.",
+                  names=("OpticFilm 8200i SE", "OpticFilm 8200i Ai"), wanted=True),
     0x182F: Model("OpticFilm 9000i Ai", True, "", PARTLY, "Plustek's settings file is almost the 8300i's; no recording.", wanted=True),
     0x1B00: Model("OpticFilm 120 Pro", True, "", NOTHING, "Only its USB id is known. On a Mac use Plustek's own program: VueScan does not support it there.", medium=True, top=5300, wanted=True),
 }
@@ -100,12 +100,62 @@ class Step(NamedTuple):
 # OptiScan's own driver as the "program" of a test: nothing is recorded, the driver's commands are tried one at a time
 OWN = "OptiScan driver"
 OWN_PROGRAM = {"path": "optiscan:driver", "name": "OptiScan's own driver (trial)", "kind": OWN, "version": ""}
-DRIVEN = {0x1436}   # the models it has commands for that no scanner has run yet
+DRIVEN = {0x1436, 0x1825}   # the models it has commands for that no scanner has run yet
+
+
+def _trials_8200i() -> list[Step]:
+    """The 8200i: the holder is pushed by hand, a carriage moves inside. From reading to a whole scan."""
+    watch = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
+    holder = "Put the holder with a colour negative into the scanner, a frame with a picture in place."
+    start = "Press Read the state. If Start the scanner is highlighted then, press it; nothing moves."
+    quiet = "Press {} and do not touch the holder until it is done."
+    return [
+        Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing. What a scanner says right after it is switched on is on no recording yet.",
+             ("Do not open VueScan.", "Press Read the state."), commands=("stage",)),
+        Step("dark", "Start and read the dark", "drive", "The start-up and the first part of the calibration. The light comes on; the carriage inside stays where it is.",
+             (holder, start, "Press Read the dark lines. It takes a few seconds and should be silent.", watch), commands=("start8200", "dark8200")),
+        Step("preview", "Scan a preview", "drive", "The first move of the carriage: to its reference, over the frame at 600 dpi and back. It sounds like a preview of VueScan.",
+             (holder, start, quiet.format("Scan a preview"), watch), commands=("start8200", "scan8200:600")),
+        Step("low", "Scan at 1200 dpi", "drive", "The frame at 1200 dpi, about 15 seconds.",
+             (holder, start, quiet.format("Scan at 1200 dpi"), watch), commands=("start8200", "scan8200:1200")),
+        Step("cancel", "Scan and stop early", "drive", "The driver ends a scan at 3600 dpi by itself after a quarter of it, and the carriage has to come home. This has to work before anybody may press Stop.",
+             (holder, start, quiet.format("Scan and stop early"), watch), commands=("start8200", "scan8200:cancel")),
+        Step("plain", "Scan at 3600 dpi", "drive", "The scan OptiScan would make, about half a minute.",
+             (holder, start, quiet.format("Scan at 3600 dpi"), "Leave the holder where it is for the next step.", watch), commands=("start8200", "scan8200:3600")),
+        Step("infrared", "Scan with infrared", "drive", "The same frame by infrared light, which dust removal needs. It shows how exactly the two scans lie on each other.",
+             ("Leave the holder as it was in the scan at 3600 dpi.", start, quiet.format("Scan with infrared"), watch), commands=("start8200", "scan8200:infrared")),
+        Step("empty", "Scan with no holder", "drive", "The light alone over the whole width: how even it is and where the edges of the picture are.",
+             ("Take the holder out of the scanner.", start, "Press Scan at 1200 dpi and wait.", watch), commands=("start8200", "scan8200:1200")),
+    ]
+
+
+def _checks_8200i(opens: str, quit_it: str, by_hand: bool) -> list[Step]:
+    """What the recordings of the first owner (2026-12-20) do not hold: the states between programs, a program that died
+    in a scan and what the next one does about it, the light with no holder."""
+    read = ("Do not open VueScan.", "Press Read the state. It only reads.")
+    kill = ("When the carriage has been moving for about 10 seconds at 3600 dpi, "
+            + ("open the Task Manager (Ctrl+Shift+Esc), choose VueScan and press End task, then press Finish the recording here." if by_hand
+               else "press Cmd+Option+Esc, choose VueScan and press Force Quit."))
+    out = [
+        Step("state", "Read the state after switching on", "drive", "What the scanner says before any program has spoken to it. Nothing is written to it.", read, commands=("stage",)),
+        Step("noholder", "Scan with no holder", "record", "The light alone over the whole width. In the first recordings VueScan had cropped this scan to almost nothing.",
+             (opens, "Take the holder out of the scanner.", "On the Input tab choose 1200 dpi; on the Filter tab set Infrared clean to None; on the Crop tab set Crop size to Maximum.",
+              "Press Scan and wait until it is done.", quit_it, "Set Crop size back the next time you open VueScan."), True),
+        Step("killed", "End VueScan in the middle of a scan", "record", "What the scanner does when a program dies while the carriage is away. It is what happens when a program crashes; leave the step out if you would rather not.",
+             (opens, "Choose 3600 dpi, put the holder in and press Scan.", kill, "Wait a minute. If the motor still runs then, switch the scanner off, and write so in the note.",
+              "Do not open VueScan again before the next steps.")),
+        Step("killedstate", "Read the state after that", "drive", "Where the interrupted scan has left the scanner. Nothing is written to it.", read, commands=("stage",)),
+        Step("recover", "Open VueScan after that", "record", "How VueScan finds the carriage again and brings it home.",
+             ("If the scanner is off, switch it on.", opens, "Wait until it shows the scanner as ready, then scan one frame at 1200 dpi.", quit_it), True),
+    ]
+    return [s for s in out if not by_hand or s.kind != "drive"]   # our driver cannot reach the scanner under Windows
 
 
 def trials(m: Model) -> list[Step]:
-    """The trials of OptiScan's own driver on a 135i, from the least to the most that is asked of the scanner. Every
-    command is started by the person, and writes only when the scanner reads as it does in the recordings."""
+    """The trials of OptiScan's own driver, from the least to the most that is asked of the scanner. Every command is
+    started by the person, and writes only when the scanner reads as it does in the recordings."""
+    if not m.loader:
+        return _trials_8200i()
     watch = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
     # a start is on record from power-on, or with the holder left at the slot by a quit: not with it taken out since
     start = ("Take the holder out, switch the scanner off, wait 30 seconds and switch it on again. "
@@ -151,6 +201,7 @@ def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
     near = " If 3600 is not offered, take the nearest and write it in the note." if m.medium else ""
     if m.loader and m.infrared:
         return _checks_135i(m, program, opens, quit_it, insert)
+    new = _checks_8200i(opens, quit_it, by_hand) if program == "VueScan" and m is MODELS[0x1825] else []
     out = [
         Step("open", "Open and close the program", "record", "What the program sends before any scan: it wakes the scanner and reads its state.",
              (opens, "Wait until it shows the scanner as ready. Do not preview or scan.", quit_it), usual=m.level != OURS),
@@ -200,7 +251,7 @@ def checks(m: Model, program: str, by_hand: bool = False) -> list[Step]:
     out.append(Step("buttons", "Press the buttons", "record", "Shows which signal each button on the scanner sends.",
                     (opens, "Press each button on the scanner once, from left to right, 5 seconds apart.",
                      "If a scan starts, let it finish.", quit_it, "Write the names of the buttons, in the order you pressed them, in the note.")))
-    return out
+    return new + [s._replace(usual=False) for s in out] if new else out   # an owner has sent all the others
 
 
 def _checks_135i(m: Model, program: str, opens: str, quit_it: str, insert: str) -> list[Step]:
