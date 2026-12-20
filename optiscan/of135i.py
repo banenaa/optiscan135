@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import load as load_seq
 from . import models, quit as quit_seq, runlog, scan as scan_seq, session, start as start_seq, toggle
-from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, STATUS_IDLE, Aborted
+from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, STATUS_IDLE, Aborted, Cancelled
 
 # What is read to tell the stage. The vendor's program reads the gpio and regs 0x37, 0x101 before its start, and
 # regs 0x31, 0x100, 0x101 whenever it is idle; reg 0x32 before every use of the sensors. The others are what the
@@ -39,10 +39,15 @@ REG32_LOADED = (0x05, 0x1D)  # after the load that follows a cold start, and a w
 REG32_AFTER_SCAN = quit_seq.REG32_135I_SCAN  # after a first scan of a session, at 3600 and at 1200
 EJECT_BYTE = 0x44
 DPIS = (3600, 1200)
+CUT_FROM_DPI = 6  # a scan is stopped no earlier than a sixth of an inch into its pass: 600 lines at 3600 dpi. The
+# recorded stops are all far along the strip; a 135 stopped in its first lines, the holder still on the home sensor,
+# reads differently afterwards (scan.STATUS_BACK_AT_ONCE), and no recording shows a 135i there.
 # the stages each step starts from (`stage`); anywhere else it sends nothing
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
-               "infrared": ("loaded",), "eject": ("loaded", "after scan"), "quit": ("started", "loaded", "after scan"),
+               "infrared": ("loaded",), "eject": ("loaded", "after scan", "scan stopped"),
+               "quit": ("started", "loaded", "after scan", "scan stopped"),
                "out": ("cold, holder", "brought out")}
+SCANNED = ("after scan", "scan stopped")  # the holder home after a pass
 
 
 class Refused(Exception):
@@ -61,7 +66,8 @@ def stage(state: dict) -> tuple[str, str]:
     holder in" (the same start, the holder pushed in since and not taken in: what the load reads after the
     scanner's signal, load.AFTER_START_135I), "cold, holder" (just switched on with a holder in it) and "brought
     out" (an inch out from there): only `out` starts from these two; "started, holder" (after the start-up move: push the holder in and
-    load), "loaded", "after scan" (the holder home after a pass) and "other", with the reason nothing starts from
+    load), "loaded", "after scan" (the holder home after a pass), "scan stopped" (home after a pass that was
+    ended early: the vendor's program quits from there, nothing else is on record) and "other", with the reason nothing starts from
     there."""
     gpio, reg37, reg31, reg32, reg100, reg101 = (state[k] for k in ("gpio", "037", "031", "032", "100", "101"))
     if reg101 & MOTORENB:
@@ -97,6 +103,8 @@ def stage(state: dict) -> tuple[str, str]:
         return "loaded", ""
     if lamp_off == STATUS_IDLE | FEEDFSH and reg32 == REG32_AFTER_SCAN:
         return "after scan", ""
+    if lamp_off == scan_seq.STATUS_BACK_CUT and reg32 == REG32_AFTER_SCAN:
+        return "scan stopped", ""
     return "other", "regs 0x32 = %02x and 0x101 = %02x together are on no recording" % (reg32, reg101)
 
 
@@ -146,8 +154,11 @@ class Run:
             run = make(logged, name)
             result = run.run()
         except Aborted as e:
-            stopped = e
             logged.note("stopped: %s" % e)
+            if isinstance(e, Cancelled) and getattr(run, "home", False):  # as it was asked to, and the holder is back
+                result = {"cancelled": str(e)}
+            else:
+                stopped = e
         report = self._end(step, logged, before, result, stopped, run.status if run else [])
         if stopped:
             raise Stopped(str(stopped), report)
@@ -195,10 +206,15 @@ class Run:
         return self._run("load", STARTS_FROM["load"],
                          lambda io, name: load_seq.Load135i(io, self.sleep, self.clock, warm=name == "started, holder"), prepare)
 
-    def scan(self, dpi: int = 3600, on_data=None, infrared: bool = False) -> dict:
+    def scan(self, dpi: int = 3600, on_data=None, infrared: bool = False, cancelled=None, stop_at: float | None = None) -> dict:
         """The vendor's scan into pass.raw of the run's directory. `infrared`: its scan with infrared
         (optiscan/toggle.py, 3600 only): the lines as they come into toggle.raw, an infrared and a colour line in
-        turn, of which pass.raw and infrared.raw are made afterwards (optiscan/picture/infrared.py)."""
+        turn, of which pass.raw and infrared.raw are made afterwards (optiscan/picture/infrared.py).
+
+        `cancelled()` true, or the part `stop_at` of the pass read: the pass is ended as the vendor's program ends one
+        (scan.Scan._cancelled_home; three recordings), the chip brings the holder home and the result has
+        "cancelled", with the lines read so far in the file. It is asked with every piece of data, so a stop wished
+        for during the calibration comes at the start of the pass, CUT_FROM_DPI into it."""
         step = "infrared" if infrared else "scan"
         if infrared and dpi != 3600:
             raise Refused("a 135i's scan with infrared is on record at 3600 dpi only")
@@ -208,6 +224,7 @@ class Run:
             raise Refused(models.STEP_REFUSED % (self.io.model.name, step))
         shape = session.shape(self.io.model, dpi, toggle=infrared)
         total, got, raw = shape.lines * shape.line_bytes, [0], self.out / ("toggle.raw" if infrared else "pass.raw")
+        least = dpi // CUT_FROM_DPI * (2 if infrared else 1) * shape.line_bytes
         runs, files = [], []
 
         def sink(data: bytes) -> None:
@@ -217,6 +234,11 @@ class Run:
             got[0] += len(data)
             if on_data:
                 on_data(got[0], total)
+            if got[0] < total and got[0] >= least:
+                if cancelled and cancelled():
+                    raise Cancelled("ended at the person's wish")
+                if stop_at is not None and got[0] >= total * stop_at:
+                    raise Cancelled("ended on purpose")
 
         def make(io, name):
             io.join()
@@ -255,11 +277,12 @@ class Run:
 
     def eject(self) -> dict:
         return self._run("eject", STARTS_FROM["eject"], lambda io, name: quit_seq.Quit135i(
-            io, self.sleep, self.clock, after_scan=name == "after scan", standby=False), lambda io, name: io.join())
+            io, self.sleep, self.clock, after_scan=name in SCANNED, standby=False, cut=name == "scan stopped"), lambda io, name: io.join())
 
     def quit(self) -> dict:
         def make(io, name):
-            return quit_seq.Quit135i(io, self.sleep, self.clock, holder=name != "started", after_scan=name == "after scan")
+            return quit_seq.Quit135i(io, self.sleep, self.clock, holder=name != "started", after_scan=name in SCANNED,
+                                       cut=name == "scan stopped")
 
         return self._run("quit", STARTS_FROM["quit"], make, lambda io, name: io.join())
 

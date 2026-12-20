@@ -12,6 +12,7 @@ from optiscan import afe, calibrate, init, load, models, motor_tables, quit, sca
 from optiscan.sequence import START, Aborted, Bulk, Write
 from optiscan.tables import BASE_REGS
 from trace_io import TraceIo, interrupts
+from trace_io import load as load_trace
 
 OWNER = Path(__file__).parent.parent / "local/owners/135i-schabert68"
 RUN2 = OWNER / "run2/scanner-test-1436-20261218-191042"
@@ -531,6 +532,87 @@ class ScanMatchesRecordings(unittest.TestCase):
                 self.assertAlmostEqual(result["move_seconds"], 0.88, delta=0.02)
                 self.assertEqual([item[1:] for item in io.items[io.pos:]], CLEAR_HALT)
                 pauses_are_the_vendors(self, io, 2, delta=0.012)
+
+
+OWNER2 = Path(__file__).parent.parent / "local/owners/135i-alfonscarpio"
+STOPPED = sorted(OWNER2.glob("logs/usb-*-cancel.log")) + sorted(OWNER2.glob("run2/*/usb-*-cancel.log"))
+
+
+class Answers:
+    """Answers as a recording of QuickScan on Windows read, by the time that has passed: that program asks and writes
+    in another order than the Mac's, so the transfers cannot be held against each other one by one."""
+    model = models.OF135I
+
+    def __init__(self, items):
+        self.reads, self.sent, self.now = [item for item in items if item[1] == "IN"], [], items[0][0]
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def control_in(self, value, index, length, brequest=0xA0):
+        self.now += 0.0004
+        same = [item for item in self.reads if item[2:4] == (value, index)]
+        return ([item for item in same if item[0] <= self.now] or same[:1])[-1][4]
+
+    def control_out(self, value, index, data, **allow):
+        self.now += 0.0004
+        self.sent.append(("OUT", value, index, bytes(data)))
+
+    def bulk_out(self, data):
+        self.sent.append(("BULKOUT", len(data)))
+
+
+def written(sent) -> list:
+    """Single (register, value) pairs, and the other requests as they are."""
+    out = []
+    for item in sent:
+        if item[0] == "OUT" and item[1] & 0xFF == 0x83:
+            out += [(item[1] & 0x100 | reg, value) for reg, value in zip(item[3][0::2], item[3][1::2])]
+        else:
+            out.append(item)
+    return out
+
+
+@unittest.skipUnless(STOPPED, "the second 135i owner's recordings are not here")
+class AStopInAPass(unittest.TestCase):
+    def halves(self, path):
+        """From the end of the read to the close of the program, and from there (empty when it was not closed)."""
+        items = load_trace(path)
+        end = max(i for i, item in enumerate(items) if item[1:] == ("OUT", 0x8D, 0, b"\0"))
+        close = next((i for i in range(end + 60, len(items)) if items[i][1:] == LAMP_OFF), len(items))
+        return items[end:close], items[close:]
+
+    def test_the_holder_comes_home_and_the_registers_end_as_recorded(self):
+        for path in STOPPED:
+            with self.subTest(path.name):
+                theirs, _ = self.halves(path)
+                io = Answers(theirs)
+                run = scan.Scan(io, None, io.sleep, io.clock)
+                run._cancelled_home()
+                self.assertTrue(run.home)
+                self.assertEqual([v for _, v in run.status], [0xA5, 0x81, 0xE8])
+                ours = dict(pair for pair in written(io.sent) if len(pair) == 2)
+                wrote = written(item[1:] for item in theirs if item[1] == "OUT" and item[0] < theirs[0][0] + 0.1)
+                self.assertEqual(ours, {reg: value for reg, value in (pair for pair in wrote if len(pair) == 2)
+                                        if reg not in (0x32, 0x19)})   # read and written back, and the infrared light off
+
+    def test_the_quit_after_it_is_the_recorded_one(self):
+        closed = [second for _, second in map(self.halves, STOPPED) if second]
+        self.assertEqual(len(closed), 2)
+        for theirs in closed:
+            io = Answers(theirs)
+            result = quit.Quit135i(io, io.sleep, io.clock, after_scan=True, cut=True).run()
+            self.assertEqual([v for _, v in result["status"]], [0xE8, 0xC9, 0xE9, 0xE8])
+            ours = written(io.sent)
+            self.assertEqual(ours[-2:], [(0x09, 0x00), (0x31, 0x77)])
+            self.assertEqual(ours[:-1], written(item[1:] for item in theirs if item[1] in ("OUT", "BULKOUT"))[:len(ours) - 1])
+
+    def test_a_whole_scan_does_not_end_like_that(self):
+        with self.assertRaises(ValueError):
+            quit.Quit135i(None, cut=True)
 
 
 class Session(unittest.TestCase):

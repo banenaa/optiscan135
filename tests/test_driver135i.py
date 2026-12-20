@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from optiscan import driver, framescan, models, session, usbio
+from optiscan import driver, framescan, models, of135i, session, usbio
 from optiscan.driver135i import Driver135i, narrowed, widened
 from test_framescan import Model135i
 
@@ -139,6 +139,33 @@ class Strip(unittest.TestCase):
             source.write_bytes(wide.tobytes() * 3)
             path = narrowed(source, Path(folder) / "frame-1.raw", {"dpi": 3600})
             self.assertEqual(path.read_bytes(), line[:, :5184].tobytes() * 3)
+
+
+class AStoppedScan(unittest.TestCase):
+    """A whole scan of optiscan/of135i.py ended in its pass, on the model: as the vendor's program ends one
+    (tests/test_135i.py, AStopInAPass). Never run on a 135i."""
+
+    def scan(self, folder, **how):
+        io = Scanner()
+        run = of135i.Run(io, Path(folder), io.sleep, io.clock, say=lambda text: None, environ={models.TRIAL_VARIABLE: "scan,quit"})
+        with mock.patch.dict(os.environ, {models.TRIAL_VARIABLE: "scan,quit"}):
+            return io, run.scan(3600, **how)
+
+    def test_ended_on_purpose(self):
+        with tempfile.TemporaryDirectory() as folder:
+            io, r = self.scan(folder, stop_at=0.25)
+            self.assertEqual((r["cancelled"], r["stopped"]), ("ended on purpose", None))
+            self.assertTrue(36219 / 4 <= r["lines"] < 36219 / 4 + 100)
+            self.assertEqual((Path(folder) / "pass.raw").stat().st_size, r["lines"] * 5256 * 6)
+            self.assertEqual(json.loads((Path(folder) / "pass.json").read_text())["lines"], r["lines"])
+            self.assertEqual(json.loads((Path(folder) / "scan.json").read_text())["cancelled"], "ended on purpose")
+            self.assertEqual(io.status() & 0x09, 0x08)   # home, the motor off
+
+    def test_not_in_the_first_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _, r = self.scan(folder, cancelled=lambda: True)
+            self.assertEqual(r["cancelled"], "ended at the person's wish")
+            self.assertTrue(600 <= r["lines"] < 700)
 
 
 class WithInfrared(Scanner):

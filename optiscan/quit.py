@@ -150,7 +150,8 @@ class Quit135i(Quit):
     standby. False: after the cold start with no holder ever pushed in: the same writes without the move. The quit
     `after_scan`: after a whole scan (scan.Scan), the holder back at home (two recordings): reg 0x101 reads f8
     all the way, reg 0x32 reads 95 with the scan's bits, the move has the short register line of the 135's quit
-    and the fast table of the scan clock. Never sent to a scanner by this driver.
+    and the fast table of the scan clock. `cut`: that scan was stopped in its pass (two recordings more): reg 0x101
+    reads e8 where it reads f8 after a whole one, the rest is the same.
 
     `standby` False: the eject, as the vendor's program made it when the Eject button of the scanner was pressed
     (one recording, 0.5 s after the byte 44): the sensors and the move of the quit, without the lamp-off writes
@@ -159,13 +160,15 @@ class Quit135i(Quit):
     0x91-0x92 = 2a f8); here the line is the quit's, and the status is taken with the lamp on or off."""
 
     def __init__(self, io, sleep=time.sleep, clock=time.monotonic, holder: bool = True, after_scan: bool = False,
-                 standby: bool = True):
+                 standby: bool = True, cut: bool = False):
         super().__init__(io, sleep, clock)
+        if cut and not after_scan:
+            raise ValueError("only a scan is cut")
         if after_scan and not holder:
             raise ValueError("a scan leaves a holder in the scanner")
         if not standby and not holder:
             raise ValueError("there is no holder to eject")
-        self.holder, self.after_scan, self.to_standby = holder, after_scan, standby
+        self.holder, self.after_scan, self.to_standby, self.cut = holder, after_scan, standby, cut
 
     def steps(self) -> dict:
         from .start import PINS_135I, STATUS_NO_HOLDER
@@ -174,7 +177,7 @@ class Quit135i(Quit):
         selected = reg32 & ~HOME_SENSOR[1]  # reg 0x32 as the load leaves it: the home sensor selected
         low, high = (selected if self.holder else reg32), 0x05
         if self.after_scan:
-            idle, low, high = STATUS_BACK, REG32_135I_SCAN, REG32_135I_SCAN
+            idle, low, high = STATUS_BACK_CUT if self.cut else STATUS_BACK, REG32_135I_SCAN, REG32_135I_SCAN
         if self.to_standby:
             self.where = "lamp off"
             self.write((0x03, 0x00))

@@ -64,7 +64,7 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     scanner the program had closed on with its start-up move, the load after it, 1200 dpi, the eject. Steps 1
     and 2 are written but for: the load with the lamp on, 1800 and a second scan of a session (recorded only
     together), a stop in a pass (on record since 2026-12-19 from the vendor's Windows program: the closing writes of a whole
-    pass, then the chip takes the holder home; not written for the 135i yet). Next is T0-T3 with the owner, then step 3. Steps 3 and 8 were written the same day at the author's word, on the 135's mechanics
+    pass, then the chip takes the holder home; written 2026-12-20 for the vendor's scan, Scanner Tester 0.7.2, not run). Next is T0-T3 with the owner, then step 3. Steps 3 and 8 were written the same day at the author's word, on the 135's mechanics
     (`framescan.FramePasses` on a 135i's numbers, `optiscan/driver135i.py` for the editor: the preview that stays at
     the far end, the frames on the way back; steps `preview` and `frames` of the gate), tested on the model of
     the scanner only; they wait for start, load and the vendor's scan to pass on the owner's scanner first. Step 5

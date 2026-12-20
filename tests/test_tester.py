@@ -391,7 +391,7 @@ class TestOurDriverOnA135i(TesterCase):
 
     def test_the_steps(self):
         steps = self.run_.steps()
-        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "low", "plain", "infrared", "stuck", "pack"])
+        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "low", "plain", "infrared", "cancel", "stuck", "pack"])
         commands = {s.id: s.commands for s in steps if s.kind == "drive"}
         self.assertEqual(commands["state"], ("stage",))
         self.assertEqual(commands["infrared"], ("start", "load", "infrared", "quit"))
@@ -426,6 +426,16 @@ class TestOurDriverOnA135i(TesterCase):
         self.run_.answer("low", False, "as usual")
         self.assertEqual(self.run_.data["results"]["low"]["status"], "done")
         self.assertIn("Scan at 1200 dpi, scan:1200: done", self.run_.report())
+
+    def test_a_scan_that_stops_early(self):
+        for command, after in (("start", "started"), ("load", "loaded"), ("scan:cancel", "scan stopped"), ("quit", "warm")):
+            result = self.drive("cancel", command)
+            self.assertEqual((result["runs"][-1]["result"], result["stage"]["stage"]), ("done", after))
+        self.assertEqual(result["status"], "check")
+        for command in ("scan:1200", "scan:3600", "infrared", "scan8200:600", "load"):
+            self.assertTrue(command.startswith(drive.STOPPABLE))
+        for command in ("start", "quit", "eject", "out", "start8200"):
+            self.assertFalse(command.startswith(drive.STOPPABLE))
 
     def test_a_command_from_the_wrong_place_sends_nothing(self):
         result = self.drive("moves", "load")   # the scanner is cold

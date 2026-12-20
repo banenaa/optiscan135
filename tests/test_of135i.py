@@ -25,6 +25,7 @@ class Stage(unittest.TestCase):
     def test_names(self):
         for state, name in (
             (COLD, "cold"), (STARTED, "started"), (LOADED, "loaded"), (AFTER_SCAN, "after scan"),
+            ({**AFTER_SCAN, "101": 0xE8}, "scan stopped"),                # the vendor's cancel, three recordings
             ({**LOADED, "101": 0xDC}, "loaded"),                          # the lamp on
             ({**LOADED, "032": 0x1D}, "loaded"),                          # after the load that follows a warm start
             ({**AFTER_SCAN, "031": 0x77}, "warm, holder"),                # closed by the program, the holder at the slot

@@ -3641,6 +3641,18 @@ cleared, where the recording has f0. It now waits for the chip (`Scan._white_lin
 holder inside; `start.BringOut135i` (`out`) is written for it from recorded parts, for a scanner switched off and on with
 the holder in it (gpio 01, reg 0x101 = 48, 0x32 = c6): never run.
 
+**A stop in a pass of a 135i** (written 2026-12-20, never run on a scanner; `of135i.Run.scan`, `cancelled` and `stop_at`).
+Three recordings of QuickScan on Windows have one (`local/owners/135i-alfonscarpio`, `*-cancel.log`). After it ends the
+read (0x8d) the program sends what it sends after a last line; reg 0x02 keeps AGOHOME and the chip brings the holder home:
+reg 0x101 a5, 81, then e8 once it is there (f8 after a whole pass: "scan finished" stays clear), reg 0x32 = 95. Our end of a
+whole pass, sent early (`Scan._cancelled_home`), leaves every register at the recorded value; the order differs as the Windows
+program's does from the Mac's. In two of them the program was then closed: the quit is the one after a whole scan, reg
+0x101 reading e8, c9, e9, e8 (`quit.Quit135i`, `cut`), and writes the same up to the end of its move. The stage is "scan stopped"; only
+the quit and the eject start from it, the eject by analogy. Not on record, and so not done: a stop before a sixth of an inch
+of the pass (a 135 whose holder had not left the home sensor read c8), another scan after a stop. The scan with
+infrared is stopped the same way, which no recording shows. In the editor's passes (`framescan`) a preview or a frame that stays was already ended by a
+short pass home, on the model only; a backward pass that itself runs home (0x02 = 34) still gets the bare motor stop.
+
 The vendor's sequences for a 135i, written next to the 135's from the recordings of the first owner (QuickScan Plus
 2.8.8.1 and 2.8.8.2, the same scanner, 2026-12-17 and 2026-12-18) and replayed against them transfer for transfer
 (`tests/test_135i.py`; the logs are in `local/owners/135i-schabert68`, not in the repository, and the replays are

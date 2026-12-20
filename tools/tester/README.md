@@ -98,6 +98,9 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.7.2** (2026-12-20). A scan of a 135i can be stopped: the button **Stop the scan**, also in the scan with
+  infrared, and a step of its own, **Scan and stop early**, that ends a scan at 3600 after a quarter of it. The driver
+  ends the pass as Plustek's program does and the scanner brings the holder home. It has not run on a 135i yet.
 - **0.7.1** (2026-12-20). After the first answers of two owners on 2026-12-20. The 135i, whose scans at 1200 and 3600 went
   through on a real scanner: the scan with infrared waits for the chip to stop after the white lines (it gave up there);
   a load that stopped on its way is no longer read as "holder inside"; a new step, not ticked, moves a holder left

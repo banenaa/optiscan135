@@ -15,7 +15,7 @@ from pathlib import Path
 from . import drive, infrared, plan
 from .mac import Problem, Unread
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 END_SECONDS = 20                            # a program that was asked to quit and has not is stopped after this long
 FREE_GB = 10
 OFF_SECONDS = 30
@@ -464,8 +464,8 @@ class Run:
             self._work("read", lambda: self._read(step, self.folder / result["raw"], result.get("how", {})))
 
     def stop(self) -> None:
-        """Ends the wait for the power switch, the program that is being recorded, the wait for the holder, or the scan of
-        an 8200i. Nothing else can be stopped."""
+        """Ends the wait for the power switch, the program that is being recorded, the wait for the holder, or a scan of
+        OptiScan's own driver. Nothing else can be stopped."""
         if self.busy in ("cycle", "prepare", "record") or (self.busy == "drive" and self.command.startswith(drive.STOPPABLE)):
             self.cancel.set()
 

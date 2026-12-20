@@ -36,7 +36,7 @@ from .sequence import LAMP, LOADER, MOTORENB, Aborted, Cancelled
 
 PIXELS = session.LINE_PIXELS  # of a stored line
 STAGES = {"cold": "cold", "warm": "cold", "warm, holder": "cold", "started": "started", "started, holder in": "started",
-          "started, holder": "started", "loaded": "loaded", "after scan": "after_pass",
+          "started, holder": "started", "loaded": "loaded", "after scan": "after_pass", "scan stopped": "after_pass",
           "cold, holder": "other", "brought out": "other", "other": "other"}
 ONE_RUN = "a 135i takes one run of passes a session: Eject, then push the holder in again"
 
@@ -213,7 +213,7 @@ class Driver135i(Driver):
             return ONE_RUN, 0
         state = of135i.read_state(self.io)
         name, why = of135i.stage(state)
-        if name == "after scan":
+        if name in of135i.SCANNED:
             return ONE_RUN, 0
         if name != "loaded":
             return 'the holder is not loaded: the scanner reads as "%s"%s' % (name, ": " + why if why else ""), 0
