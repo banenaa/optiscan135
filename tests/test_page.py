@@ -394,6 +394,12 @@ class EditAndExportControlsTests(unittest.TestCase):
             self.assertIn(f".no-{name} ", css)
         self.assertIn(".no-grain .slider:has(#grain)", css)
 
+    def test_a_double_click_puts_a_slider_back_to_its_default(self):
+        """Every slider of Edit, on its whole row; the hint says so. The default is the one Reset frame uses (clean of ring.js)."""
+        for i in ("brightness", "contrast", "saturation", "sharpen", "grain", "microcontrast"):
+            self.assertIn("Double click: back to the default", need(self, i).parent.attrs["title"], i)
+        self.assertRegex(SCRIPTS["main.js"], r'parentElement\.addEventListener\("dblclick", \(\) => \{ cur\(\)\[k\] = clean\(\{\}\)\[k\]; changed\(\); \}\)')
+
     def test_dust_is_marked_by_hand_and_always_there(self):
         """Dust (2026-12-13): a window of the editor with no setting to switch it on; marks are put by hand and
         repaired. The finder (Find dust, Take all, its rings and sensitivity) and the samples kept for it are not

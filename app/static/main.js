@@ -401,6 +401,8 @@ function buildControls() {
   for (const k of ["brightness", "contrast", "saturation", ...DETAIL]) {
     $(k).addEventListener("input", () => { cur()[k] = +$(k).value; changed(); });
     $(k).addEventListener("change", () => $(k).blur());
+    // anywhere on the row: the name, the slider, the number; the clicks before it have moved the slider already
+    $(k).parentElement.addEventListener("dblclick", () => { cur()[k] = clean({})[k]; changed(); });
   }
   const pack = $("pack");
   [0, 1, 2].forEach((i) => {
