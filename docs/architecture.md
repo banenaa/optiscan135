@@ -9,15 +9,18 @@ Written from a reading of the code on 2026-12-20 (`d5dd01a`). Names are the code
 
 ## The parts
 
+The application is a small web server and a window that shows its page. The page is the application's screen,
+not a website: it is served from this computer to this computer only.
+
 ```mermaid
 flowchart LR
     person(["The person"])
     other(["Another program<br/>(NegPy)"])
-    page["The page<br/>app/static<br/>in the window of<br/>packaging/optiscan_app.py"]
+    page["The application's window<br/>packaging/optiscan_app.py<br/>showing the page: app/static"]
     server["The server<br/>app/server.py<br/>Handler, Scan"]
     station["The scanner side<br/>app/scanner.py<br/>Station, one worker thread"]
     driver["The driver<br/>optiscan/<br/>driver.py, sequences, usbio.py"]
-    scanner(["OpticFilm 135"])
+    scanner(["The scanner<br/>(Plustek OpticFilm 135)"])
     disk[("The scans folder")]
 
     person --> page
