@@ -5192,7 +5192,8 @@ that goes wrong ends as the cancelled one and the chip brings the carriage home;
 program's own motor stop, and the carriage then stands away from home: no recording shows the way back from there, so
 nothing starts until the scanner was switched off and on. On the made-up scanner of `tests/test_driver8200i.py`, given
 the lines of a recorded colour and a recorded infrared scan, it sends what the program sent, but for the smoothed dark
-levels. The scanner tester offers it to an owner on a Mac, a command at a time.
+levels. The scanner tester offers it to an owner on a Mac, a command at a time. Its windows are the recorded ones at 600, 1200, 3600 and 7200 (6881 lines of the owner's frame); `exposure=2` doubles
+the line period on the calibration of a single exposure, as VueScan's multi-exposure pass (colour only).
 
 **The owner's second answer** (2026-12-20, Scanner Tester 0.7.0 on a Mac; `local/owners/8200i-banenaa/own-driver`, `mac2`;
 the logs may be kept in the repository, without pictures):
@@ -5206,6 +5207,13 @@ the logs may be kept in the repository, without pictures):
   recording read here.
 - With no holder, at Crop size Maximum (pixels 242 to 10610 at 7200, 2418 rows at 1200): every value is 65535. The light
   reaches the whole window and no edge shows, but its evenness cannot be read: white is set to 1.02 of full scale.
+
+**A second unit** (issue 16, AlLaguna, 2026-12-20): an 8200i SE, the same id and version, on Windows with WinUSB, the
+driver at 04dd1ff run a step at a time. The dark step left it away as on the Ai; after a power cycle 600, 1200, a cancel
+at 3600, 3600, infrared, 7200 (his own window, 6878 lines) and two exposures all ran to the end, the reference at
+0.86-0.875 s. The colour rows lie 24 x dpi / 7200 lines apart (red ahead, blue behind green); the infrared pass 1 line and
+2 px off the colour pass. Left by another program it reads "ready" (0x101 = ec, the lamp on), which our driver does not yet
+tell from its own start. Logs asked for; not here yet.
 
 **Missing.** From an owner: the trials from the preview on (Scanner Tester 0.7.1). Then the editor's side: one frame at a time, the rows of the three colours laid over each other,
 infrared over colour. Unknown: the travel outside the recorded windows, exposures other than 1, 2 and 4, and whether

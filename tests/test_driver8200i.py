@@ -211,6 +211,22 @@ class OnAMadeUpScanner(unittest.TestCase):
                 self.assertFalse(io.lamp or io.regs[0x37] & 4)
                 self.assertEqual(self.drive(io).scan(600)["lines"], FRAME)   # and the next one from there
 
+    def test_two_exposures(self):
+        io = FakeScanner(started=True)
+        r = self.drive(io).scan(600, exposure=2)
+        self.assertEqual((r["lines"], r["stage_after"]), (FRAME, "ready"))
+        period = int.from_bytes(bytes(io.regs[x] for x in (0x7D, 0x7E, 0x7F)), "big")
+        self.assertEqual(period, 2 * m.LINE_PERIOD)
+        self.assertEqual(json.loads((self.out / "pass.json").read_text())["exposure"], 2)
+
+    def test_exposures_not_recorded_are_refused(self):
+        for kwargs in ({"exposure": 3}, {"exposure": 2, "infrared": True}):
+            with self.subTest(**kwargs):
+                io = FakeScanner(started=True)
+                with self.assertRaises(Refused):
+                    self.drive(io).scan(600, **kwargs)
+                self.assertEqual(io.sent, [])
+
     def test_the_white_lines_end_before_the_arithmetic(self):
         io, seen, real = FakeScanner(started=True), [], d.Measured.add
 

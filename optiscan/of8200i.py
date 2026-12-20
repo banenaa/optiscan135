@@ -114,6 +114,7 @@ class Window(NamedTuple):
 # VueScan's windows: the preview, and the scans of the owner's frame
 PREVIEW = Window(600, 242, 10610, 13124, 605)
 FRAME_3600 = Window(3600, 410, 10370, 13524, 3439)
+FRAME_7200 = Window(7200, 410, 10370, 13524, 6881)   # the owner's frame at 7200, as VueScan scanned it
 
 
 class Calibration(NamedTuple):

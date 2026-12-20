@@ -49,6 +49,7 @@ WINDOWS = {
     600: m.PREVIEW,
     1200: m.Window(1200, 410, 10370, 13524, 1147),
     3600: m.FRAME_3600,
+    7200: m.FRAME_7200,
 }
 
 
@@ -297,16 +298,23 @@ class Run:
             return {}
         return self._run(STEP["start"], work)
 
-    def scan(self, dpi: int, infrared: bool = False, progress=None, cancelled=None, stop_at: float | None = None) -> dict:
+    def scan(self, dpi: int, infrared: bool = False, progress=None, cancelled=None, stop_at: float | None = None,
+             exposure: int = 1) -> dict:
         """The recorded window at `dpi` into pass.raw. `stop_at`: the part of the pass after which it is cancelled;
         `cancelled()`: asked before the first write and during the pass: in between the
-        carriage may stand just off its sensor, where only the end of a pass brings it home from."""
+        carriage may stand just off its sensor, where only the end of a pass brings it home from.
+        `exposure` 2: the line period doubled on the calibration of a single exposure, as VueScan's second pass of its
+        multi-exposure (recorded at 1200 and in a crop at 3600, colour only)."""
         if dpi not in WINDOWS:
             raise Refused(f"no window is set for {dpi} dpi: {', '.join(map(str, WINDOWS))} are")
-        return self._scan(STEP["infrared" if infrared else "scan"], WINDOWS[dpi], infrared, progress, cancelled, stop_at)
+        if exposure not in m.EXPOSURES:
+            raise Refused(f"exposure {exposure}: only {', '.join(map(str, m.EXPOSURES))} are recorded")
+        if infrared and exposure != 1:
+            raise Refused("an infrared scan has a single exposure in every recording")
+        return self._scan(STEP["infrared" if infrared else "scan"], WINDOWS[dpi], infrared, progress, cancelled, stop_at, exposure)
 
-    def _scan(self, step, window, infrared, progress=None, cancelled=None, stop_at=None) -> dict:
-        m.check(window)
+    def _scan(self, step, window, infrared, progress=None, cancelled=None, stop_at=None, exposure=1) -> dict:
+        m.check(window, exposure)
         measured, total, got = Measured(window, infrared), window.lines * window.line_bytes, [0]
         files: list = []
 
@@ -335,7 +343,7 @@ class Run:
             for op in m.wake(before["033"]):
                 sender.send(op)
             i, block = 0, bytearray()
-            ops = m.scan(window, measured.cal, infrared=infrared)
+            ops = m.scan(window, measured.cal, exposure, infrared)
             try:
                 while i < len(ops):
                     op, following = ops[i], ops[i + 1] if i + 1 < len(ops) else None
@@ -351,7 +359,7 @@ class Run:
                         sender.send(op)
                         (self.out / ("lines-%d.bin" % (len(measured.blocks) + 1))).write_bytes(block)
                         measured.add(bytes(block))
-                        ops = m.scan(window, measured.cal, infrared=infrared)  # the same transfers, with what is known now
+                        ops = m.scan(window, measured.cal, exposure, infrared)  # the same transfers, with what is known now
                     else:
                         sender.send(op, image, window.feed, last_upload=not isinstance(following, Bulk))
                     i += 1
@@ -380,7 +388,7 @@ class Run:
                 cal = measured.cal
                 (self.out / "pass.json").write_text(json.dumps({
                     "model": m.NAME, "dpi": window.dpi, "line_pixels": window.pixels, "lines": got[0] // window.line_bytes, "of_lines": window.lines,
-                    "window": window._asdict(), "infrared": infrared, "blocks": len(measured.blocks), "gains": cal.gains,
+                    "window": window._asdict(), "exposure": exposure, "infrared": infrared, "blocks": len(measured.blocks), "gains": cal.gains,
                     "pass_gains": cal.pass_gains, "offsets": cal.offsets, "dark_offsets": cal.dark_offsets, "white_offsets": cal.white_offsets,
                     "spans": measured.spans}, indent=1))
         return {**result, "lines": got[0] // window.line_bytes, "of_lines": window.lines}
