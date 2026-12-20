@@ -214,6 +214,67 @@ class Served(unittest.TestCase):
         (empty / "strip.tif").write_bytes(b"")
         self.assertIn("strip.tif", self.j("/api/open-folder", {"path": str(empty)})[1]["error"])
 
+    def opened_with(self, link: Path, target: Path, **body) -> tuple:
+        """The answer to opening self.folder when `link` in it points to `target` outside it. An opening that began is
+        waited for: what it reads and writes through the link has happened when this returns."""
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(target, target_is_directory=target.is_dir())
+        answer = self.j("/api/open", {"path": str(self.folder), **body})
+        for _ in range(300):
+            scan = server.Handler.scan
+            if scan is None or scan.ready or scan.error:
+                break
+            time.sleep(0.1)
+        return answer
+
+    def test_a_folder_with_a_link_is_not_opened_and_the_file_it_points_to_is_kept(self):
+        """A scan folder may come from someone else. A link under a name the editor writes (scan.json.tmp, when the side
+        of the film is set) pointed its text into a file outside the folder."""
+        outside = self.dir / "outside.txt"
+        outside.write_text("KEEP")
+        (self.folder / "scan.json").write_text(json.dumps({"note": "from the folder"}))
+        code, d = self.opened_with(self.folder / "scan.json.tmp", outside, mirror=True)
+        self.assertEqual(outside.read_text(), "KEEP")
+        self.assertEqual(code, 400)
+        self.assertIn("scan.json.tmp", d["error"])  # the person is told which name is the link
+
+    def test_a_link_among_the_stored_pictures_is_not_sent_to_the_page(self):
+        """The large picture of the pass is sent as it lies in app-cache: a link under its name handed out another file."""
+        outside = self.dir / "outside.txt"
+        outside.write_text("KEEP")
+        code, _ = self.opened_with(self.folder / "app-cache" / "table2-raw-p.jpg", outside, mirror=False)
+        self.assertNotEqual(self.call("/api/strip.jpg?size=table&look=raw")[1], b"KEEP")
+        self.assertEqual(code, 400)
+
+    def test_a_folder_whose_cache_is_a_link_writes_nothing_into_the_folder_it_points_to(self):
+        other = self.dir / "other"
+        other.mkdir()
+        code, _ = self.opened_with(self.folder / "app-cache", other)
+        self.assertEqual(list(other.iterdir()), [])
+        self.assertEqual(code, 400)
+
+    def test_a_scan_with_a_link_is_not_opened_for_another_program_either(self):
+        """GET /api/scanner/negative opens a scan of the scans folder by itself to hand a frame to another program."""
+        other = self.dir / "other"
+        other.mkdir()
+        scan = self.scans / "20261220-120000"
+        scan.mkdir()
+        film_pass(scan / "pass.raw")
+        (scan / "app-cache").symlink_to(other, target_is_directory=True)
+        code, _ = self.call("/api/scanner/negative?scan=20261220-120000&frame=1")
+        self.assertEqual(list(other.iterdir()), [])
+        self.assertEqual(code, 400)
+
+    def test_a_folder_named_when_the_editor_starts_is_not_loaded_with_a_link_either(self):
+        """python app/server.py <scan dir> loads the folder with no request at all (Scan.load)."""
+        other = self.dir / "other"
+        other.mkdir()
+        (self.folder / "app-cache").symlink_to(other, target_is_directory=True)
+        scan = server.Scan(self.folder, False)
+        scan.load()
+        self.assertEqual(list(other.iterdir()), [])
+        self.assertIn("app-cache", scan.error)
+
     def test_the_dialog_and_a_cancel_is_quiet(self):
         with mock.patch.object(server.desktop, "choose_folder", side_effect=server.desktop.NoDialog("no dialog")):
             self.assertEqual(self.j("/api/open-folder", {})[0], 501)

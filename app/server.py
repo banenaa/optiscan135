@@ -297,6 +297,24 @@ def workers(each: float) -> int:
     return int(max(1, min(4, os.cpu_count() or 2, OPEN_MEMORY // max(1.0, each))))
 
 
+def link_inside(folder: Path) -> str | None:
+    """The first link found in `folder`, as its path from there; None when it holds none. A scan folder may come from
+    someone else, and the editor reads and writes in it by fixed names (scan.json, edit.json, app-cache, dust-marks,
+    export): through a link under such a name it would hand out or overwrite a file that lies somewhere else. The
+    editor and the scanner make no links themselves, so a scan of one's own never has one."""
+    for at, folders, files in os.walk(folder):
+        for name in sorted(folders + files):
+            if os.path.islink(os.path.join(at, name)):
+                return str(Path(at, name).relative_to(folder))
+    return None
+
+
+def linked(name: str) -> str:
+    """What the person is told about a scan folder that is not opened for the link `name` in it (link_inside)."""
+    return (f"This scan folder holds a link ({name}): a pointer to a file or folder somewhere else. The editor would read "
+            "and write through it, so the folder is not opened. Remove the link, or copy the scan without it.")
+
+
 def keep_file(path: Path, write) -> None:
     """write(open file) into `path` through a file of its own beside it, renamed when it is whole: a cache file is there
     or it is not, never half of one (it is written in a thread while the scan is already shown, and another opening
@@ -642,6 +660,11 @@ class Scan:
 
     def load(self):
         try:
+            link = link_inside(self.dir)
+            if link:  # refused however the folder came to be opened: by a request, on the command line, for another program
+                self.error = linked(link)
+                self.kept.set()
+                return
             self._load()
         except Dropped:  # a newer cut took its place: nothing to show, nothing to keep
             self.error = "replaced by a newer cut"
@@ -2234,6 +2257,9 @@ class Handler(BaseHTTPRequestHandler):
         folder, number = station.scans / name, int(number)
         if not (folder / "pass.raw").is_file():
             return self.json({"error": f"There is no scan {name}."}, 404)
+        link = link_inside(folder)
+        if link:
+            return self.json({"error": linked(link)}, 400)
         now = station.snapshot()
         if now["busy"] and now["folder"] and Path(now["folder"]).resolve() == folder.resolve():
             return self.json({"error": "The scanner is still writing this scan."}, 409)
@@ -2563,6 +2589,9 @@ class Handler(BaseHTTPRequestHandler):
             if (d / "strip.tif").is_file():
                 return self.json({"error": "This folder holds only strip.tif. That kind is not opened yet."}, 404)
             return self.json({"error": "no pass.raw in that scan"}, 404)
+        link = link_inside(d)
+        if link:  # before anything in the folder is read or written
+            return self.json({"error": linked(link)}, 400)
         mirror = body.get("mirror")
         if mirror is None:
             try:
