@@ -83,8 +83,13 @@ def in_browser(url: str, busy) -> None:
 
 
 def show_folder(path: Path) -> None:
-    """Open a folder in the file manager."""
-    _start(str(path))
+    """Show a folder in the file manager: on a Mac and on Windows selected in the folder it lies in, as show_file does.
+    Not the plain `open` of a Mac nor os.startfile: both act like a double click, so a folder that is an application,
+    or a file that took the folder's place after it was looked at, would be started and not shown."""
+    if MAC or WINDOWS:
+        show_file(path)
+    else:
+        _start(str(path))
 
 
 def show_file(path: Path) -> None:

@@ -345,6 +345,22 @@ class Served(unittest.TestCase):
             self.assertEqual(self.j("/api/reveal", {"path": str(self.folder)})[0], 200)
             show.assert_called_once_with(self.folder)
 
+    def test_showing_the_scans_folder_never_starts_what_lies_there(self):
+        """On a Mac the plain `open` acts like a double click: a folder that is an application is started, not shown. The
+        scans folder is whatever the settings request named last, so it is shown with the form that only reveals."""
+        settings, default = self.dir / "support" / "settings.json", self.dir / "default"
+        for name, value in (("SETTINGS_FILE", settings), ("DEFAULT_SCANS", default)):
+            p = mock.patch.object(server, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        bundle = self.dir / "Thing.app"
+        (bundle / "Contents").mkdir(parents=True)
+        (bundle / "Contents" / "Info.plist").write_text("")
+        self.assertEqual(self.j("/api/scans/folder", {"path": str(bundle)})[0], 200)
+        with mock.patch.multiple(server.desktop, MAC=True, WINDOWS=False), mock.patch.object(server.desktop.subprocess, "run") as run:
+            self.assertEqual(self.j("/api/reveal", {})[0], 200)
+        self.assertEqual(run.call_args[0][0], ["open", "-R", str(bundle.resolve())])
+
     def test_the_scans_folder_chosen_in_the_settings(self):
         settings, default = self.dir / "support" / "settings.json", self.dir / "default"
         for name, value in (("SETTINGS_FILE", settings), ("DEFAULT_SCANS", default)):
