@@ -3,6 +3,19 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
+## 0.1.3 (2026-12-20)
+
+Nothing of this version has run on a scanner with this program yet: it was tried on recorded scans and on the model of
+the scanner only.
+
+- Edit: a double click on a slider, its name or its number puts it back to its default.
+- Safer with a scan folder that came from someone else: text in its `scan.json` cannot become a part of the page, and a
+  folder that holds a link to another place is not opened (the program names the link).
+- Delete project deletes nothing when the scan's folder has been replaced by a link since it was opened.
+- Show in Finder and Show Scans Folder select the folder in the Finder (in the Explorer on Windows) and never start it
+  when it is an application; a double click goes inside.
+- OpticFilm 135i: it still cannot scan with this program. Its own driver is being tried by owners with the Scanner Tester.
+
 ## 0.1.2 (2026-12-18)
 
 None of this version has run on a scanner yet: it was tried on recorded scans and on the model of the scanner only.
