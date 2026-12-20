@@ -109,15 +109,19 @@ class HttpTest(unittest.TestCase):
         a 135; kept with the other choices (editor.json) and read by scanner.infrared_choice."""
         import scanner
         scans = Path(self.tmp.name)
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle"})
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135"), {"offered": False, "capture": False, "mode": "toggle"})
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle", "dpi": 3600})
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135"), {"offered": False, "capture": False, "mode": "toggle", "dpi": 3600})
         self.assertFalse(scanner.infrared_choice(scans, "")["offered"])  # no scanner connected
         self.assertFalse(json.loads(self.ask("GET", "/api/infrared")[1])["offered"])  # no scanner, no scan open
         self.ask("PUT", "/api/prefs", body=json.dumps({"infrared": False, "infrared_mode": "separate"}).encode())
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": False, "mode": "separate"})
-        self.assertEqual(scanner.infrared_choice(scans), {"offered": True, "capture": False, "mode": "separate"})  # a stored scan with infrared
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": False, "mode": "separate", "dpi": 3600})
+        self.assertEqual(scanner.infrared_choice(scans), {"offered": True, "capture": False, "mode": "separate", "dpi": 3600})  # a stored scan with infrared
         self.ask("PUT", "/api/prefs", body=json.dumps({"infrared": True, "infrared_mode": "sideways"}).encode())
-        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle"})
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i"), {"offered": True, "capture": True, "mode": "toggle", "dpi": 3600})
+        self.ask("PUT", "/api/prefs", body=json.dumps({"infrared_mode": "separate", "infrared_dpi": 1800}).encode())
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i")["dpi"], 1800)
+        self.ask("PUT", "/api/prefs", body=json.dumps({"infrared_dpi": 1200}).encode())   # not a resolution of the pass
+        self.assertEqual(scanner.infrared_choice(scans, "OpticFilm 135i")["dpi"], 3600)
         self.assertEqual(server.infrared_offer("OpticFilm 135", None)["offered"], False)
         self.assertEqual(server.infrared_offer("OpticFilm 135i", None)["offered"], True)
 

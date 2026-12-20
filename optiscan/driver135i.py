@@ -36,8 +36,7 @@ from .sequence import LAMP, LOADER, MOTORENB, Aborted, Cancelled
 
 PIXELS = session.LINE_PIXELS  # of a stored line
 STAGES = {"cold": "cold", "warm": "cold", "warm, holder": "cold", "started": "started", "started, holder in": "started",
-          "started, holder": "started",
-          "loaded": "loaded", "after scan": "after_pass", "other": "other"}
+          "started, holder": "started", "loaded": "loaded", "after scan": "after_pass", "other": "other"}
 ONE_RUN = "a 135i takes one run of passes a session: Eject, then push the holder in again"
 
 
@@ -117,6 +116,14 @@ class Driver135i(Driver):
                 self._log = None
 
     _step = None
+    # the run takes the white lines of the infrared light in its calibration, so that a pass with "infrared" (the
+    # light alone, at its own "dpi" along; framescan.FramePasses) may be asked of it: the editor's "separate" mode
+    infrared_separate = False
+
+    @property
+    def strip_infrared(self) -> bool:
+        """Whether the run left open (`strip_open`) took the white lines of the infrared light."""
+        return self._strip is not None and bool(getattr(self._strip[0], "infrared", False))
 
     def _passes(self, io, sink, passes, **options):
         """The run of passes for the editor's calls, on a log of its own."""
@@ -128,7 +135,7 @@ class Driver135i(Driver):
         folder.mkdir(parents=True, exist_ok=True)
         self._log = runlog.Logged(io, folder / time.strftime(f"usb-%Y%m%d-%H%M%S-{self._step}.log"), self._clock)
         self._log.step = self._step
-        run = AsWide(self._log, sink, passes, **options)
+        run = AsWide(self._log, sink, passes, infrared=self.infrared_separate, **options)
         run.dark_exposures |= {max(run.exposures)}  # for the exposures asked of an open run later (FramePasses._dark_for)
         return run
 
@@ -217,13 +224,20 @@ class Driver135i(Driver):
         if dpi > 3600 or not average:
             raise Refused("7200 dpi and lines of 10368 pixels need both rows of the sensor, which is not written for a 135i")
         with self._stepping("frames"):
-            return super().scan_frames(Path(out), passes, after_pass, None, dpi, 1, True, stay)
+            return super().scan_frames(Path(out), self._crossings(passes), after_pass, None, dpi, 1, True, stay)
 
     def strip_frames(self, out: Path, passes: list, average: bool = True) -> dict:
         if not average:
             raise Refused("lines of 10368 pixels need both rows of the sensor, which is not written for a 135i")
         with self._stepping("frames"):
-            return super().strip_frames(Path(out), passes, True)
+            return super().strip_frames(Path(out), self._crossings(passes), True)
+
+    def _crossings(self, passes: list) -> list:
+        """`passes` with the crossings at 300 dpi (framescan.crossing_pass, planned at exposure 1 for the 135) at the
+        exposure a 135i's preview is made at: at 1 its holder cannot keep up with a line of 300 dpi."""
+        slow = framescan.preview_exposure(self._model())
+        return [{**p, "exposure": slow} if p.get("crossing") and p.get("dpi") == framescan.PREVIEW_DPI and p["exposure"] < slow else p
+                for p in passes]
 
     def strip_home(self) -> dict:
         with self._stepping("frames" if models.step_allowed(self._model(), "frames") else "preview"):
@@ -295,7 +309,8 @@ class Driver135i(Driver):
     def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
         self._emit("scan", "develop")
         for p, source, path in zip(passes, captured, paths):
-            narrowed(source, path, {"dpi": p.get("dpi", run.run_dpi), **({"reverse": True} if p.get("reverse") else {})})
+            narrowed(source, path, {"dpi": p.get("dpi", run.run_dpi), **({"reverse": True} if p.get("reverse") else {}),
+                                    **({"infrared": True} if p.get("infrared") else {})})
             source.unlink()
 
     def close(self) -> None:

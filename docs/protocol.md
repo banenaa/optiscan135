@@ -3484,6 +3484,58 @@ logs are in `local/owners/135i-schabert68/run2`, not in the repository. **[trace
 Not recorded again: the panorama holder (the step was skipped). Not looked at: the picture data, the calibration lines,
 the closing writes of the Toggle pass one by one, the bytes of the buttons.
 
+### The second recordings of the second 135i owner (read 2026-12-19)
+
+Three archives from the owner of issue 5 (tester 0.5.1, Windows, USBPcap, no USB error in any recording), unpacked with
+their image data into `local/owners/135i-alfonscarpio/run2`, not in the repository: VueScan 9.8.60 (a scan at 3600, a
+preview with infrared, a frame at 1200 with two exposures), the same frame with infrared at two infrared exposures,
+and **Plustek's QuickScan Plus on Windows**, the vendor's program there for the first time (open and close, 7200,
+600-1800-2400, a cut-up holder as a panorama, an empty holder, a cancelled scan). Read with scripts from the logs and,
+for the exposures, from the picture data. **[trace]**
+
+- **A longer exposure is a longer line period, and our code already makes it as VueScan does.** The frame at 1200 was
+  scanned twice with no calibration between (`-082822-lock`; the owner set 1.781 and 3.6 in the program). The second
+  pass differs from the first in `LPERIOD` 14000 -> 42000 (regs 0x7e-0x7f), regs 0x90-0x92 11000 -> 33000, `STEPNO` and
+  `FASTNO` 23 -> 06 with the scan table cut at 7000 ticks instead of 2333, and `BUFSEL` 0d -> 03; nothing else but the
+  port of the front end (0x51, 0x5e), and the gains were not searched again. The pass took 19.0 s for 6.4 s. These are
+  byte for byte what `scan.pass_registers`, `scan.channel_period` and `scan.scan_table` make for exposure 3 at 1200 on
+  the 135i's shape (`tests/test_135i.py`, `ALongerExposureOnRecord`, local). So regs 0x90-0x92 stay at 11/14 of the
+  line period, whatever they are, and 0x8a-0x8f stay zero.
+- **The light follows the line period**: over the middle of the frame the median of green went 9053 -> 26280 (x 2.90)
+  and of blue 6348 -> 17811 (x 2.81); red, 22408 before, clipped in 53 % of the pixels. It is the only pass of a 135i
+  on record with a period other than 14000. VueScan made x 3 of the owner's 1.781 -> 3.6; how it rounds is not known.
+- **VueScan's infrared exposure is not a scanner setting.** The Toggle frame at 1200 with the infrared exposure 1 and
+  then 2 (`-094814-lock`): the two passes differ only in the value written to reg 0x32 (bd, b5: bit 3, which the row
+  order does not follow, and bit 5 is the chip's own in Toggle) and in the front end's port; both took 14.1 s, and the
+  infrared lines read 52869 and 52921 (median, red), the colour lines 22031 and 22020. Whatever the setting does, it
+  is done in the program.
+- **The preview with infrared** (600, `-082425-irpreview`) is the Toggle pass again: 0x0c = 01, 0x19 = 08, 0xd1 = 1a,
+  2178 lines of the whole line. Nothing new.
+- **QuickScan Plus on Windows sends what VueScan sends there**, not what its Mac version sends: a whole holder is
+  10.007 lines a dpi (6005, 12009, 18013, 24017, 36025 and 72053 lines at 600, 1200, 1800, 2400, 3600 and 7200; the
+  Mac program: 12073, 18110, 36219), of 5256 pixels (10512 at 7200). Against its pass at 3600 the others change only:
+  2400 the line count, `BUFSEL` and the step count (0b); 1800 and 1200 also `DPISET` (600, 400), `MAXWD` and the
+  steps (12, 23); 600 also 0x32 = 8d, 0x3b-0x3c = 02 00 and steps 75. The table of "Recordings of a 135i with VueScan"
+  holds for the vendor's program as it stands.
+- **The vendor's 7200** is sensor speed 1 as VueScan's: 0x32 = 15, 0x18 = 10, 0x52-0x57, 0x5a-0x5b and 0x70-0x73 as
+  `session.SPEED1`, **0x1d = 01**, `LPERIOD` still 14000 and steps 02: 72053 lines in 537.9 s, 7.47 ms a line, twice
+  the line period. So 0x1d = 01 goes with a line of two periods in both programs' whole-holder 7200. The program read
+  the pass to its last line; the capture lost 0.8 GB of it again (1585 of 9007 reads logged with their tail only).
+- **A cancelled scan ends as a whole one** (`-094146-cancel`, 3600, stopped after 15104 of 36025 lines, 0x101 = a5):
+  0x8d, 0x03 = 30 then 20, 0x01 = 22, 0x3a = 00, 0x15 = 80, 0x02 = 30, 0x36 = fc, 0x33 = 0e, 0x03 = 10 then 00, the
+  flash counter, 0x32 = 99: the same requests in the same order as after the last line of the empty-holder scan. The
+  chip then takes the holder home by itself: 0x100 read 77 for 3.2 s, then f3 and f0, with 0x101 = e8. The program
+  sends no move. This is the stop in a pass that was missing from the vendor's side.
+- **The flash counter is the vendor's own**: QuickScan writes the two bytes with wValue 0x8b after every pass as
+  VueScan does, a cancelled pass too, one bit cleared a pass (fe, f8, e0, c0, 80, 00 over the sitting, then the next
+  word, address b2 -> b4, as feff). A count of scans. Our driver still never sends it.
+- **An empty holder and a holder with its bars cut** are scanned as any other: the same calibration and pass at 1200,
+  12009 lines; the program does not look for film and cut the long picture into six frames. Opening the program on a
+  scanner already started writes no table: it loads the holder (6690 forward, 71490 back) and waits.
+
+Not in these archives: a preview with infrared by QuickScan Plus; any of this from the vendor's Mac program, the one our
+sequences follow (7200, 600, 2400, a cancel, an empty holder are on record from Windows programs only).
+
 ### Infrared lines of a 135i read for dust (2026-12-18)
 
 The infrared pass of the section above (`-230855-infrared`) cut into its two pictures and given to
@@ -3770,6 +3822,110 @@ sent to a scanner. What differs from the plain scan at 3600:
   scan on an owner's scanner shows whether the front-end codes come out as the program's.
 - Files (`of135i.Run.scan(infrared=True)`): `toggle.raw` the lines as they came; `pass.raw` and `infrared.raw`
   split from it by `picture/infrared.write_toggle` where numpy is there.
+
+#### An infrared pass of its own (written 2026-12-19, never run, on no recording)
+
+The author's word of 2026-12-19: infrared as a channel of its own, as fast as the dust allows; Toggle doubles a pass
+at the colour's own speed and exposure, and the marks need no such resolution. No program on record makes the
+vendor's separate pass (`NegativeIR`); what is here follows the reading of the Mac driver ("How the 135i scans
+infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model of the scanner only
+(`tests/test_driver135i.py`, `AnInfraredPassOfItsOwn`). **[mac]**
+
+- **The pass** (`framescan.FramePasses`, a pass with `"infrared": True`, a 135i only): the lamp off (reg 0x03 = 20,
+  also in the pass's own register lines: `Scan.lamp_line`), reg 0x32 read and written with bit 5 set, `CNT0_EN` and
+  `CCDLMT` left clear, the status expected without the lamp bit; after the pass bit 5 is cleared. Forward or backward,
+  from the home sensor, from a move or from where the holder stands, as any pass of the run.
+- **Its resolution along is its own** (`"dpi"`: 400, 600, 900, 1200, 1800 or 3600, `framescan.INFRARED_DPIS`), in half
+  steps below 3600; across it is always the whole line: `DPISET` is not touched, as in the vendor's 2400, which reads
+  3600 across. Only the line count, the scan table, the step count and `BUFSEL` follow the resolution
+  (`scan.pass_registers`), which is all that differs between the vendor's passes at 2400 and 3600.
+- **Time is lines times the line period** (3.72 ms at exposure 1, whatever the colour's exposure is): the whole holder
+  in 135 s at 3600, 67 s at 1800, 45 s at 1200, 34 s at 900, 22 s at 600, 15 s at 400; a frame of 5500 lines of 3600
+  in 6.8 s at 1200. Toggle adds a whole colour pass at the colour's exposure: 135 s to a strip at exposure 1, a frame's
+  93 s at exposure 3. Below 400 the holder would have to go faster than its curve (5000 half steps a second), and no
+  line period under 14000 was ever sent.
+- **Calibration**: no second gain search. With the lamp off after the dark lines, 128 lines more with bit 5 set, raw
+  (`FramePasses._other_light`, the registers of the dark lines); the dark level is taken off them and the table of an
+  infrared pass is made from them for a white of 0xf000 (`shading.PIXELGAIN_INFRARED`), uploaded before the pass and
+  replaced by the colour's before the next colour pass. At the colour's gain codes the infrared white lines of an
+  owner's Toggle calibration read 49649, 35596, 41955, so they fit the scale. The run takes these lines only when it
+  is told to (`infrared=True`, or a pass of its first list asks; `Driver135i.infrared_separate` for the editor's run).
+- **Files**: the pass goes through `Driver135i.strip_frames` as a frame does and is stored as `frame-N.raw` with
+  `"infrared": true` and its `"dpi"` in `frame-N.json`, three channels as they came.
+- **What resolution the dust needs**, reckoned on the one real frame (`local/scans/135i-ir-20261217`, Toggle at 3600):
+  the infrared lines averaged k at a time along, the whole line kept across, one line's noise put back, the same
+  thresholds (0.93, 0.97), against the 759 places found at 3600:
+
+  | Along | Places found | Of their area | Extra places |
+  |---|---|---|---|
+  | 1800 | 86 % | 90 % | 22 |
+  | 1200 | 78 % | 86 % | 7 |
+  | 600 | 54 % | 68 % | 8 |
+
+  Reduced across as well (the earlier reckoning) 1200 kept 57 % and 600 36 %: keeping the line whole costs no time and
+  finds a third more. What is lost first are the faint specks, thinned out by the lines they are averaged with; looser
+  thresholds find them again but mark hundreds of places that are not dust, on this arithmetic. A real pass has to
+  settle it (trial T8).
+- **How little light it needs**, on the same frame at 3600: the infrared lines given the noise of a line with a
+  share f of the light and the gain to match, the same thresholds. f = 0.75: 98 % of the places, 77 to 140 extra
+  ones; f = 0.5: 98 to 100 %, 176 to 686 extra; f = 0.25: 678 extra if all the noise is shot noise, the whole frame
+  marked if it is the sensor's own. The chip's shortest line is about 0.74 of the vendor's (10400 of 14000 ticks)
+  and none was ever sent, so a shorter exposure could save a quarter of the time at most and pays for it in false
+  marks. **The infrared pass is made at exposure 1**, the vendor's line, whatever the colour's exposure; its time is
+  set by its lines along alone.
+- **In the editor** (`app/scanner.py`; Settings, General: "Infrared is taken in: Separate pass" and "Infrared
+  resolution", `infrared_mode` and `infrared_dpi` of `editor.json`, `scanner.infrared_choice`): the resolutions offered
+  are those of a scan, 3600 and 1800 (the author, 2026-12-19: no others; 7200 when both rows are written for a 135i);
+  3600 is the default. `Station._infrared_dpi` tells the driver before the preview and before a run from the home
+  sensor, so the calibration takes the infrared white lines; `framescan.from_where(..., infrared=dpi)` adds, after
+  the last exposure of every run of frames, one pass over each frame by the infrared light, going the way the next
+  exposure would ("infrared", "crossing", "pass_of_frame" -1: the live strip and the join of the colour passes leave
+  it out). After the run `infrared_parts` makes of each such pass one value per pixel on the lines of the frame
+  (`infrared.of_pass`: the channel rows put on one line by `frames.shift` of the pass's dpi, a backward pass turned
+  round, every line held twice at 1800), `infrared_along` finds by the holder's bars how many lines it lies after
+  the frame's colour part (`infrared.along_shift`; 0 when no bar is in the stretch), and `join_infrared` writes
+  `infrared.raw` beside `pass.raw`, each frame at the lines its colour part was laid at, the rest as the scan the
+  frames were added to has it, or zeros. The Dust window then reads it as it reads the file of a Toggle pass. Not
+  for a preview of frames, ultra or half resolution. A strip opened by a preview made before the setting was
+  switched on has no infrared white lines: its frames are scanned without infrared.
+- **The crossings of a 135i** (found while this was tried on the model): `framescan.crossing_pass` plans its passes
+  at 300 dpi at exposure 1, at which a 135i's holder cannot keep up, so any frame that needed a crossing was
+  refused. `Driver135i._crossings` gives them the exposure of the preview (1.5).
+- **The exposure of the preview stays 1.5** (reckoned 2026-12-19 at the author's word from what there is): 1.5 is
+  the shortest at which the motor keeps up with a line of 300 dpi (22.5 s for the holder, the 135's line of 5.6 ms
+  and its step periods). With our gain codes (white at half of full scale at exposure 1) open light then reads
+  0.75 of full scale, so nothing clips, the holes and gaps included, and the plan of exposures made from the preview
+  holds. On the owner's frame the film reaches 0.52 of white in red, 0.23 in green and 0.14 in blue at the 99th
+  percentile (VueScan's pass at 1200, exposure 1): 0.39, 0.17 and 0.11 of full scale in the preview. Exposure 2
+  would put open light at full scale and take 30 s for nothing the plan needs.
+- **The command line** (written 2026-12-19): `python -m optiscan infrared [--dpi 400..3600] [--out DIR]`
+  (`of135i.infrared_pass`), with the holder loaded: the preview to the far end, one pass back over the whole
+  holder by the infrared light at `--dpi` along (default 1800), the chip brings the holder home. In the directory:
+  `preview/`, `infrared/frame-1.raw` (the pass as it came), `logs/`, and `infrared.raw` with `infrared.json` (one
+  value a pixel, 5184 across, lines from the home end on at the pass's dpi). Behind the steps `preview` and
+  `frames` as the editor's. 0 done, 5 stopped, 7 nothing sent.
+- **Across** (written 2026-12-19; by the edges of the holder's window at the author's word, since the holder is in
+  every picture): `infrared.across_shifts` finds, per 400 lines with film, where the window begins and ends across
+  in the infrared and in the red of the colour (the place half way between holder and film, to a part of a pixel)
+  and takes the middle block; `infrared.moved_across` moves every pixel by the straight line through the two
+  edges' shifts. The editor does it per frame before `infrared.raw` is written and keeps what it found in
+  `infrared.json` (`scanner.infrared_across`); no edges in the stretch, nothing moved. On the Toggle frame every
+  block agrees: the colour's edge 0.5 pixels before the infrared's at pixel 980 and 1.4 after it at 4394 (red;
+  green and blue the same to 0.3), so the infrared picture is 0.06 % the smaller across, which is what the vendor's
+  resizing by the flash's factors is for; after the move the edges lie within 0.03. The earlier reading of a step
+  of 1.5 pixels at the middle came from a few specks: of 759 infrared places 7 show in the colour, too few to tell
+  a step from a slope. The edge is the holder's, not the film's: dust lying on the film may still be a part of a
+  pixel off, and the marks stay 3 pixels wider than the place. The Toggle scan's own `infrared.raw` is
+  moved the same way when it is written (`write_toggle`, `infrared.lay_across`, 2026-12-20; the shifts in
+  `infrared.json`); a scan stored before that is as it was.
+- **Reg 0x101 with the lamp off** (written 2026-12-19): on no recording of a 135i. A 135 reads the lamp bit clear
+  then (d0 after every pass). In an infrared pass `FramePasses.expect` takes the status with the lamp bit clear or
+  set, so neither answer stops the run, and the pass's result keeps what was read (`status_lamp_off`); every other
+  bit is checked as in any pass.
+- **Not written**: an infrared pass at 7200; the driver also takes 400 to 1200 along (`framescan.INFRARED_DPIS`),
+  which the editor does not offer.
+- **Not known** (a scanner's to answer): which of the two reg 0x101 reads; the level of the infrared white lines
+  at our gain codes on another scanner; whether the infrared pass back lies on the colour as the 135's passes do.
 
 #### Trials by owners, written 2026-12-19
 

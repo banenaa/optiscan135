@@ -425,4 +425,4 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #cell-tags.off, #compass.off { display: none; }
 
 /* ---- Infrared (settings, General): the two rows are there only for an OpticFilm 135i (settings.js drawInfrared) ---- */
-#set-infrared-row[hidden], #set-infrared-mode-row[hidden] { display: none; }
+#set-infrared-row[hidden], #set-infrared-mode-row[hidden], #set-infrared-dpi-row[hidden] { display: none; }

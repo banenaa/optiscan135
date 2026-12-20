@@ -982,6 +982,9 @@ def _main(argv: list[str] | None = None) -> int:
         default=0x04,
         help="bRequest for register reads (0x04 Windows driver, 0xA0 macOS driver)",
     )
+    ir = sub.add_parser("infrared", help="a 135i only, never run on one: a preview of the holder to its far end, then one pass back over it by the infrared light alone (lamp off) at exposure 1; infrared.raw of the holder, one value a pixel")
+    ir.add_argument("--dpi", type=int, default=1800, choices=(400, 600, 900, 1200, 1800, 3600), help="lines per inch along the holder (default 1800: 67 s for the holder; 3600: 135 s). Across the line is always whole")
+    ir.add_argument("--out", type=Path, help="directory for the preview, the pass and the logs (default local/scans/<time>-135i)")
     sub.add_parser("stage", help="a 135i only: where it stands, from reads alone (which of start, load, scan, eject, quit can follow)")
     sub.add_parser("init", help="write the start-up registers (no motion)")
     sub.add_parser("start", help="the vendor's cold start (moves the holder if one is in)")

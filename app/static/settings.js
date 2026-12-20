@@ -265,13 +265,20 @@ async function drawInfrared() {
   const rows = [$("set-infrared-row"), $("set-infrared-mode-row")];
   $("set-infrared").checked = pref("infrared", true) !== false;
   $("set-infrared-mode").value = pref("infrared_mode", "toggle") === "separate" ? "separate" : "toggle";
+  $("set-infrared-dpi").value = String([3600, 1800].includes(pref("infrared_dpi", 3600)) ? pref("infrared_dpi", 3600) : 3600);
   let offered = false;
   try { offered = (await (await fetch("/api/infrared")).json()).offered === true; } catch (e) { /* no answer: not shown */ }
   rows[0].hidden = !offered;
   rows[1].hidden = !offered || !$("set-infrared").checked;
+  showInfraredDpi(offered);
 }
-$("set-infrared").onchange = () => { setPref("infrared", $("set-infrared").checked); $("set-infrared-mode-row").hidden = !$("set-infrared").checked; };
-$("set-infrared-mode").onchange = () => setPref("infrared_mode", $("set-infrared-mode").value);
+// the resolution of the separate pass ("infrared_dpi"): shown with that mode only
+function showInfraredDpi(offered = !$("set-infrared-row").hidden) {
+  $("set-infrared-dpi-row").hidden = !offered || !$("set-infrared").checked || $("set-infrared-mode").value !== "separate";
+}
+$("set-infrared").onchange = () => { setPref("infrared", $("set-infrared").checked); $("set-infrared-mode-row").hidden = !$("set-infrared").checked; showInfraredDpi(); };
+$("set-infrared-mode").onchange = () => { setPref("infrared_mode", $("set-infrared-mode").value); showInfraredDpi(); };
+$("set-infrared-dpi").onchange = () => setPref("infrared_dpi", Number($("set-infrared-dpi").value));
 $("set-close").onclick = () => dialog.close();
 $("set-keys-defaults").onclick = () => { recording = null; note = ""; setPref("keys", {}); drawKeys(); };
 $("set-panels-all").onclick = () => { setPref("hidden", []); applyPanels(); drawPanels(); };

@@ -376,6 +376,7 @@ class Scan(FrontEnd):
         darks, seconds = {1: dark}, {}
         for n in sorted(self.dark_exposures):
             darks[n], seconds[n] = self._dark_lines(n, dark_offsets)
+        other_light = self._other_light(dark_offsets, dark)  # while the lamp is off
 
         self.where = "white lines"
         self.text("003=30")
@@ -400,7 +401,14 @@ class Scan(FrontEnd):
         white = shading.level(samples(data, line_pixels))
         self._upload_shading(shading.final_entries(darks.get(self.exposure, dark), white, self.pixel_gain))
         return {"dark_offsets": dark_offsets, "scan_offsets": scan_offsets, "dark": dark, "white_lines": white,
-                "dark_by_exposure": darks, "dark_seconds": seconds}
+                "dark_by_exposure": darks, "dark_seconds": seconds, **other_light}
+
+    def _other_light(self, dark_offsets, dark) -> dict:
+        """What a run takes, with the lamp off after the dark lines, for a light of its own (framescan.FramePasses:
+        the white lines of a 135i's infrared light). Nothing here, and nothing is sent."""
+        return {}
+
+    lamp_line = "003=30"  # the lamp for a pass; a pass by the infrared light alone keeps it off
 
     def _pass(self) -> dict:
         self.where = "pass, set-up"
@@ -416,7 +424,7 @@ class Scan(FrontEnd):
         for address in session.TABLE_SCAN:
             self.upload(address, slow)
         self.sleep(0.014)
-        self.text("003=30", *registers)
+        self.text(self.lamp_line, *registers)
         if self.model is models.OF135I:  # the vendor's program reads the line period back before it starts a 135i
             for reg, value in zip((0x7D, 0x7E, 0x7F), exposure_ticks(self.exposure).to_bytes(3, "big")):
                 self.expect(reg, value)

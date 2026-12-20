@@ -252,6 +252,47 @@ class Stopped(Exception):
 
 # ---- the command line -----------------------------------------------------------------------------------------
 
+def infrared_pass(io, out: Path, dpi: int, say=print, sleep=time.sleep, clock=time.monotonic) -> int:
+    """`python -m optiscan infrared`: with the holder loaded, the 135's mechanics on a 135i (optiscan/driver135i.py,
+    steps `preview` and `frames`): a preview to the far end, whose calibration takes the white lines of the
+    infrared light too, then one pass back over the whole holder by that light alone at `dpi` along, and the chip
+    brings the holder home. In `out`: preview/, infrared/ (the pass as it came, frame-1.raw), logs/, and
+    infrared.raw with infrared.json: one value a pixel, the lines from the home end on, at `dpi` along.
+    0 done, 5 stopped, 7 nothing sent. Never run on a scanner."""
+    import numpy as np
+
+    from . import frames, framescan
+    from .driver import Refused as NotSent, Stopped as Halted
+    from .driver135i import Driver135i
+    from .picture import infrared as picture
+
+    driver = Driver135i.over(io, sleep=sleep, clock=clock)
+    driver._adopt()
+    driver.log_dir, driver.infrared_separate = out / "logs", True
+    try:
+        driver.strip_preview(out / "preview")
+        say("preview: done, the holder is at its far end")
+        first = driver.strip_position
+        lines = (first - framescan.LEAST_FIRST_LINE) // (3600 // dpi)
+        whole = {"first_line": first, "lines": lines, "exposure": 1, "here": True, "reverse": True, "infrared": True, "dpi": dpi}
+        r = driver.strip_frames(out / "infrared", [whole])
+    except NotSent as e:
+        say(f"nothing sent: {e}")
+        return 7
+    except Halted as e:
+        say(f"infrared stopped: {e}")
+        say(f"the log of the run is in {out / 'logs'}")
+        return 5
+    width = session.LINE_BYTES // 6  # the lines are kept as the 135's: 5184 pixels (driver135i.widened)
+    sent = np.memmap(out / "infrared" / "frame-1.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+    picture.of_pass(sent, frames.shift(dpi), backward=True).tofile(out / picture.FILE)
+    (out / "infrared.json").write_text(json.dumps({"dpi": dpi, "lines": int(sent.shape[0]), "line_pixels": width,
+                                                   "first_line": first - sent.shape[0] * (3600 // dpi)}, indent=1))
+    say(f"infrared: done, {sent.shape[0]} lines at {dpi} dpi" + (", %d lines of %d" % (r["lines"], lines) if r.get("lines") != lines else ""))
+    say(f"infrared.raw and the log of the run are in {out}")
+    return 0
+
+
 def _hx(state: dict) -> str:
     return "  ".join(f"{k}={v:02x}" for k, v in state.items() if isinstance(v, int))
 
@@ -269,10 +310,12 @@ def command(io, args, say=print, sleep=time.sleep, clock=time.monotonic) -> int:
         say(_hx(state))
         say(f"stage: {name}" + (f" ({why})" if why else ""))
         return 0
-    if cmd not in ("start", "load", "scan", "eject", "quit", "session"):
-        say(f"`{cmd}` is not written for an {io.model.name}: start, load, scan, eject, quit, session and stage are")
+    if cmd not in ("start", "load", "scan", "eject", "quit", "session", "infrared"):
+        say(f"`{cmd}` is not written for an {io.model.name}: start, load, scan, infrared, eject, quit, session and stage are")
         return 7
     out = getattr(args, "out", None) or Path("local/scans") / time.strftime("%Y%m%d-%H%M%S-135i")
+    if cmd == "infrared":
+        return infrared_pass(io, out, getattr(args, "dpi", 1800), say, sleep, clock)
     run = Run(io, out, sleep, clock, say)
     seen = [0]
 

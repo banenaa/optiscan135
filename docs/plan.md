@@ -63,7 +63,8 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     (`optiscan/of135i.py`), the log of every step in the usbtrace format (`optiscan/runlog.py`), the start of a
     scanner the program had closed on with its start-up move, the load after it, 1200 dpi, the eject. Steps 1
     and 2 are written but for: the load with the lamp on, 1800 and a second scan of a session (recorded only
-    together), a stop in a pass (not recorded). Next is T0-T3 with the owner, then step 3. Steps 3 and 8 were written the same day at the author's word, on the 135's mechanics
+    together), a stop in a pass (on record since 2026-12-19 from the vendor's Windows program: the closing writes of a whole
+    pass, then the chip takes the holder home; not written for the 135i yet). Next is T0-T3 with the owner, then step 3. Steps 3 and 8 were written the same day at the author's word, on the 135's mechanics
     (`framescan.FramePasses` on a 135i's numbers, `optiscan/driver135i.py` for the editor: the preview that stays at
     the far end, the frames on the way back; steps `preview` and `frames` of the gate), tested on the model of
     the scanner only; they wait for start, load and the vendor's scan to pass on the owner's scanner first. Step 5
@@ -84,9 +85,21 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
        `LPERIOD` changed one at a time.
     5. The Toggle pass as VueScan made it (LINCNT = 2 x pairs + 80, two tables, closing writes), split by
        `infrared.write_toggle`.
-    6. Exposure by `LPERIOD` on the 135i (scan table, `BUFSEL`, limits; `EXPB` as trial T4 says).
+    6. Exposure by `LPERIOD` on the 135i (scan table, `BUFSEL`, limits; `EXPB` as trial T4 says). On record since
+       2026-12-19: VueScan's pass at three times the period is byte for byte what `scan.pass_registers` and
+       `scan.scan_table` make for exposure 3 (regs 0x90-0x92 at 11/14 of the period), and the light went up 2.9
+       times ("The second recordings of the second 135i owner"). Left: the limits, and noise against exposure (T7).
     7. The separate infrared pass (the vendor's `NegativeIR`, read in the driver first), forward, at 3600, 1200 and
        600 along; a way of laying it on the colour that has one answer per frame.
+       Written 2026-12-19 at the author's word (infrared as a channel of its own, as fast as the dust allows): the
+       pass itself in `framescan.FramePasses` (`"infrared"`, 400-3600 along, the whole line across, its own
+       shading table; "An infrared pass of its own" in `docs/protocol.md`), on the model of the scanner only.
+       Reckoned on the one real frame: 1200 along with the whole line across finds 78 % of the places (86 % of
+       their area) in a third of the time. Wired into the editor the same day (Settings: Separate pass, resolution 3600 or
+       1800 as a scan has them; one infrared pass a frame after its colour passes, at exposure 1; `infrared.raw`
+       from it), on the model only; the command line (`infrared`), the laying across by specks seen in both
+       pictures and either answer of reg 0x101 with the lamp off written the same day. Left: a scanner's answers
+       (T8), 7200.
     8. Our own moves, the pass on the way back, 7200: each off on a 135i until tried.
   - **With the owner**, one new kind of risk per build, an archive after each (log and data of the whole run,
     every pass with its registers, state reads, times, the owner's answers); before any write the opening reads

@@ -65,8 +65,8 @@ import time
 from . import models, moves, session, shading
 from .calibrate import PAUSE_SETTLE
 from .scan import (_HALF_SCALE, CURRENT_FULL, DEFAULT_STEPS, EXPOSURES, HALF, LPERIOD, REG15_135I, REG_CURRENT, SHUTTER_135I,
-                   Scan, divided, exposure_allowed, flat, scan_table)
-from .sequence import BUFEMPTY, FEEDFSH, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, PWRBIT, REG_STATUS, SCANFSH, Aborted, Cancelled, Write
+                   Scan, divided, exposure_allowed, flat, samples, scan_table)
+from .sequence import STATUS_IDLE, BUFEMPTY, FEEDFSH, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, PWRBIT, REG_STATUS, SCANFSH, Aborted, Cancelled, Write
 
 RAMP_STEPS = moves.VENDOR_RAMP  # at each end of a fast move, in the vendor's half steps (moves.feed scales both)
 FAST_STEPS_PER_SECOND = 4800  # half steps; the holder speed is the same in finer steps
@@ -105,6 +105,12 @@ PREVIEW_LATE = (4.9, 0.115)  # lines of 300 dpi: measured, see preview_start
 # its curve goes, and 1.5 makes every step period what the 135's is at exposure 1. One row of the sensor only.
 PREVIEW_EXPOSURE = {models.OF135.product_id: 1, models.OF135I.product_id: 1.5}
 PASS_DPIS_135I = (300, 3600)
+# A pass of a 135i by the infrared light alone ("infrared" in its dict; written 2026-12-19, never run, on no
+# recording): lines per inch along the holder it may have. Across it is the whole line whatever this is. Its time is
+# its lines times the line period, so 1200 takes a third of the time of 3600; 400 is the fewest lines the motor
+# curve reaches at exposure 1 (docs/protocol.md, "An infrared pass of its own").
+INFRARED_DPIS = (400, 600, 900, 1200, 1800, 3600)
+IRMASK = 0x20  # reg 0x32 bit 5: the infrared light
 
 
 def preview_exposure(model=models.OF135) -> float:
@@ -378,7 +384,7 @@ def frame_bounds(frames, origin: int, early: int = 0) -> list:
     return bounds
 
 
-def from_where(frames, position: int | None, stay: bool = False) -> list:
+def from_where(frames, position: int | None, stay: bool = False, infrared: int | None = None) -> list:
     """The passes at 3600 dpi of `frames` ("first_line", "lines", "sweep", "pixels", "number", "window" or "cut" as
     for there_and_back) for a holder that stands at line `position` of an open run (after `strip_preview`, or after
     passes of this kind that stayed): no fast move and no way home, every pass starts where the one before stopped
@@ -399,6 +405,11 @@ def from_where(frames, position: int | None, stay: bool = False) -> list:
     holder and the frames is scanned with the frame next to it, and so is the start of the first frame's stretch when
     the holder stands a little way into it but before its cut (INTO_LEAST; the end of the last frame's backward the
     same, FAR_END_EARLY more away from the cut): the holder then goes on without turning round for a few lines.
+
+    `infrared` (a 135i; written 2026-12-19, never run): lines per inch along of a pass by the infrared light alone
+    (INFRARED_DPIS, FramePasses) made over every frame after the last exposure of its run, the way the next exposure
+    would go: "infrared", its "dpi", "pass_of_frame" -1 and "crossing", so that whoever joins the colour passes
+    leaves it out; "lines" are its own, the stretch is the frame's.
 
     The last pass has the chip bring the holder home; with `stay` it stays where that pass stopped and the run is
     left open for the next scan (`FramePasses.more`). Every pass has "frame" (place in `frames`, from 1),
@@ -442,19 +453,27 @@ def from_where(frames, position: int | None, stay: bool = False) -> list:
     out, where = [], None if home else position
     for run in frame_runs(frames)[::-1 if backward else 1]:
         way = backward  # each run begins in the holder's direction of travel
-        for i in range(len(frames[run[0]]["sweep"])):
+        exposures = len(frames[run[0]]["sweep"])
+        for i in range(exposures + (1 if infrared else 0)):
             for k in (reversed(run) if way else run):
                 lo, hi = bounds[k]
                 first, last = (hi, lo) if way else (lo, hi)
                 if where is not None and where != first:  # over what is not scanned on the way, quickly
                     out.append(crossing_pass(where, first, k + 1))
-                p = {"first_line": first, "lines": hi - lo, "exposure": frames[k]["sweep"][i], "frame": k + 1,
-                     "pass_of_frame": i, "at_line": lo, "stay": True}
+                if i == exposures:  # the infrared light alone, at its own lines along
+                    per = 3600 // infrared
+                    if infrared not in INFRARED_DPIS or (hi - lo) % per:
+                        raise ValueError("an infrared pass at %d dpi does not fit the frame's %d lines" % (infrared, hi - lo))
+                    p = {"first_line": first, "lines": (hi - lo) // per, "exposure": 1, "frame": k + 1, "pass_of_frame": -1,
+                         "at_line": lo, "stay": True, "infrared": True, "crossing": True, "dpi": infrared}
+                else:
+                    p = {"first_line": first, "lines": hi - lo, "exposure": frames[k]["sweep"][i], "frame": k + 1,
+                         "pass_of_frame": i, "at_line": lo, "stay": True}
                 if where is not None:
                     p["here"] = True
                 if way:
                     p["reverse"] = True
-                if "pixels" in frames[k]:
+                if "pixels" in frames[k] and i < exposures:
                     p["window_pixels"] = list(frames[k]["pixels"])
                 out.append(p)
                 where = last
@@ -644,7 +663,7 @@ class FramePasses(Scan):
     two_rows = False
 
     def __init__(self, io, sink, passes, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False,
-                 after_pass: bool = False, dpi: int = 3600, open_end: bool = False):
+                 after_pass: bool = False, dpi: int = 3600, open_end: bool = False, infrared: bool = False):
         """`passes`: one dict per pass with "first_line" (of a whole pass at
         3600 dpi: where the fast move goes), "lines" (of the pass itself, at
         `dpi`) and "exposure". `sink(number, data)` takes the image data of
@@ -660,7 +679,13 @@ class FramePasses(Scan):
         only): with "stay" it is the preview that leaves the holder at the far end. A pass with "dpi" is made at
         that resolution instead of the run's (300: the preview, in half steps, inside a run of 3600). `open_end`:
         the last pass may "stay" and the run is not finished: `more(passes)` goes on from where the holder stands,
-        with the same calibration, as often as its last pass stays; `home_now()` brings the holder home instead."""
+        with the same calibration, as often as its last pass stays; `home_now()` brings the holder home instead.
+
+        A 135i only (written 2026-12-19, never run, the vendor's driver read but no recording of it): a pass with
+        "infrared" is made with the lamp off and the infrared light on (reg 0x32 bit 5), at its "dpi" along the
+        holder (INFRARED_DPIS, forward or backward) and the whole line across, with a shading table of its own from
+        white lines taken under that light in the calibration. `infrared`: take those lines although no pass of
+        `passes` asks for them, for a pass of `more` later."""
         model = getattr(io, "model", models.OF135)
         self.pass_dpis = PASS_DPIS if model is models.OF135 else PASS_DPIS_135I
         if dpi not in self.pass_dpis:
@@ -672,6 +697,7 @@ class FramePasses(Scan):
         self.open_end = open_end
         self.made = 0  # passes run so far, over `steps` and every `more`
         self.calibration: dict | None = None
+        self.infrared = infrared or any(p.get("infrared") for p in passes)
         self.passes = self._checked(list(passes), None)
         self.dark_exposures = {p["exposure"] for p in self.passes} - {1}
         self.frame_sink = sink
@@ -684,7 +710,15 @@ class FramePasses(Scan):
         first = previous is None
         for n, p in enumerate(passes):
             dpi = p.get("dpi", self.run_dpi)
-            if dpi not in self.pass_dpis or (dpi > self.run_dpi and not (self.two_rows and self.run_dpi >= 3600)):
+            infrared = bool(p.get("infrared", False))
+            if infrared:
+                if not (self.own and self.model.infrared):
+                    raise ValueError(f"the {self.model.name} has no infrared light")
+                if not self.infrared:
+                    raise ValueError("this run was calibrated without the infrared light: no infrared pass in it")
+                if dpi not in INFRARED_DPIS or dpi > self.run_dpi:
+                    raise ValueError("an infrared pass is made at one of %s dpi" % (INFRARED_DPIS,))
+            elif dpi not in self.pass_dpis or (dpi > self.run_dpi and not (self.two_rows and self.run_dpi >= 3600)):
                 raise ValueError("a pass of this run is made at %d dpi or below, at one of %s" % (self.run_dpi, self.pass_dpis))
             per_line = 3600 / dpi  # a line of the pass in lines of 3600 dpi
             if p.get("home", False):
@@ -693,7 +727,7 @@ class FramePasses(Scan):
             elif not p.get("here", False):
                 feed_steps(p["first_line"])
             if p.get("reverse", False):
-                if dpi not in (3600, PREVIEW_DPI):
+                if dpi not in (3600, PREVIEW_DPI) and not infrared:
                     raise ValueError("a backward pass is made at 3600 dpi, or at %d for the preview" % PREVIEW_DPI)
                 # a backward pass covers the lines first_line - lines .. first_line (of 3600 dpi)
                 if p["lines"] < 1 or p["first_line"] > end or p["first_line"] - p["lines"] * per_line < LEAST_FIRST_LINE:
@@ -726,7 +760,16 @@ class FramePasses(Scan):
                 known += tuple(k | FEEDFSH for k in known)
                 if self.after_cut:  # "scan finished" may stay clear after a pass ended early, as after a cancelled whole pass
                     known += tuple(k & ~SCANFSH for k in known)
+        if reg == REG_STATUS and self.lamp_line == "003=20":
+            # A pass by the infrared light alone: no recording has reg 0x101 in a pass with the lamp off. A 135 reads
+            # the lamp bit clear then (d0 after every pass); a chip that keeps it set is taken too, and what it
+            # read is kept for the pass's result ("status_lamp_off").
+            known += tuple(k | LAMP for k in known)
+            self.lamp_off_status = value = super().expect(reg, *known)
+            return value
         return super().expect(reg, *known)
+
+    lamp_off_status = None
 
     @property
     def open(self) -> bool:
@@ -824,7 +867,8 @@ class FramePasses(Scan):
                 self.where = "line period back before pass %d" % number
                 self.text(*self.period(LPERIOD))
                 self.sleep(PAUSE_SETTLE)
-            self._table_for(p["exposure"], self.calibration)
+            infrared = bool(p.get("infrared", False))
+            self._table_for(p["exposure"], self.calibration, *((True,) if infrared else ()))
             if p.get("here", False):
                 self.where = "pass %d, from where the pass before stopped" % number
                 paused = self.pause_seconds
@@ -833,7 +877,7 @@ class FramePasses(Scan):
                     paused = max(paused, TURN_PAUSE)  # the holder turns round: let it come to rest first
                 if paused > 0:
                     self.sleep(paused)
-                self.text("003=30")
+                self.text("003=20" if infrared else "003=30")
                 self.away = True
                 moved = 0.0
             elif p.get("home", False):
@@ -849,9 +893,17 @@ class FramePasses(Scan):
             self.sink = (lambda data: None) if p.get("dropped") else (lambda data, number=number: self.frame_sink(number, data))
             # only optiscan/backtest.py's passes carry these keys; reg 0x02: 30, 34, 10, 14
             self.pass_reg02 = 0x30 + (0x04 if p.get("reverse") else 0) - (0x20 if p.get("stay") else 0)
+            lit = self.lit
             try:
+                if infrared:
+                    self._infrared_light(True)
                 r = self._pass()
+                if infrared and self.lamp_off_status is not None:
+                    r["status_lamp_off"] = self.lamp_off_status
             finally:
+                if infrared:
+                    self._infrared_light(False)
+                    self.lit = lit
                 self.away = False
                 self.pass_reg02 = 0x30
                 self.dpi, self.step_select = self.run_dpi, self.run_steps
@@ -866,12 +918,49 @@ class FramePasses(Scan):
     def _prepare(self, result: dict) -> dict:
         return self._shading(result["offsets"], result["dac_diff"])
 
-    def _table_for(self, exposure: int, result: dict) -> None:
-        if exposure != self.loaded:
+    def _table_for(self, exposure: int, result: dict, infrared: bool = False) -> None:
+        if infrared:
+            if self.loaded != ("infrared", exposure):
+                self.where = "infrared shading table for exposure %g" % exposure
+                level = divided(shading.PIXELGAIN_INFRARED, exposure)
+                self._upload_shading(shading.final_entries(self._dark_for(exposure, result), result["white_infrared"], level))
+                self.loaded = ("infrared", exposure)
+        elif exposure != self.loaded:
             self.where = "shading table for exposure %g" % exposure
             level = divided(self.flat[1], exposure)
             self._upload_shading(shading.final_entries(self._dark_for(exposure, result), result["white_lines"], level))
             self.loaded = exposure
+
+    def _other_light(self, dark_offsets, dark) -> dict:
+        """The white lines of the infrared light, for the shading table of an infrared pass: the dark lines once
+        more, lamp off, with reg 0x32 bit 5 set. They come without shading, so the dark level is taken off here.
+        Not the vendor's (its infrared pass has a calibration of its own with a second gain search): at the gain
+        codes of the colour the infrared white lines read 36000-50000 in an owner's Toggle recording."""
+        if not self.infrared:
+            return {}
+        self._infrared_bit(True)
+        try:
+            data, _ = self._still_lines("infrared white lines", LPERIOD, dark_offsets, STATUS_IDLE)
+        finally:
+            self._infrared_bit(False)
+        white = shading.level(samples(data, self.shape.line_pixels))
+        return {"white_infrared": [max(1, w - d) for w, d in zip(white, dark)]}
+
+    def _infrared_bit(self, on: bool) -> None:
+        value = self.read(0x32)
+        self.write((0x32, value | IRMASK if on else value & ~IRMASK))
+
+    def _infrared_light(self, on: bool) -> None:
+        """Before an infrared pass: the lamp off and to stay off (the pass writes `lamp_line`), the infrared light
+        on; the status is the one without the lamp bit. After it: the light off, the lamp line the usual one (the
+        end of a pass has the lamp off anyway)."""
+        self.where = "infrared light %s" % ("on" if on else "off")
+        if on:
+            self.text("003=20")
+            self.lamp_line, self.lit = "003=20", self.lit & ~LAMP
+        else:
+            self.lamp_line = "003=30"
+        self._infrared_bit(on)
 
     @staticmethod
     def _dark_for(exposure, result: dict) -> list:

@@ -1,5 +1,8 @@
 """Dust from an infrared pass (optiscan/picture/infrared.py), on synthetic film."""
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -200,6 +203,23 @@ class Stored(unittest.TestCase):
             np.testing.assert_array_equal(infrared.stored(t, self.WIDTH, self.PAIRS), infra)
             self.assertIsNone(infrared.stored(t, self.WIDTH, self.PAIRS + 1))
             self.assertIsNone(infrared.stored(Path(t) / "none", self.WIDTH, self.PAIRS))
+
+    def test_a_toggle_pass_is_laid_across_by_the_holders_edges(self):
+        x = np.arange(1024, dtype=np.float64)
+
+        def line(left, right, film):
+            return film * np.clip((x - left) / 2 + 0.5, 0, 1) * np.clip((right - x) / 2 + 0.5, 0, 1) + 300
+
+        lines = np.empty((2400, 1024, 3), "<u2")                         # infrared and colour lines in turn
+        lines[0::2], lines[1::2] = line(200.0, 800.0, 52000)[None, :, None], line(199.4, 801.6, 20000)[None, :, None]
+        with tempfile.TemporaryDirectory() as t:
+            infrared.write_toggle(lines, t, (0, 0, 0), 0)
+            kept = json.loads((Path(t) / "infrared.json").read_text())["across"]
+            self.assertAlmostEqual(kept[1][1], 1.6, delta=0.1)
+            colour = np.memmap(Path(t) / "pass.raw", dtype="<u2", mode="r").reshape(-1, 1024, 3)
+            after = infrared.across_shifts(infrared.stored(t, 1024, 1200), colour)
+            self.assertLess(max(abs(after[0][1]), abs(after[1][1])), 0.1)
+            self.assertIsNone(infrared.lay_across(Path(t) / "none", 1024))
 
     def test_the_mask_of_a_window_has_the_specks_of_the_window(self):
         rgb, ir, specks, dust = make()

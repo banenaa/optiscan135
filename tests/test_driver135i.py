@@ -4,6 +4,8 @@ log. Never run on a 135i."""
 
 import json
 import os
+import struct
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -137,6 +139,239 @@ class Strip(unittest.TestCase):
             source.write_bytes(wide.tobytes() * 3)
             path = narrowed(source, Path(folder) / "frame-1.raw", {"dpi": 3600})
             self.assertEqual(path.read_bytes(), line[:, :5184].tobytes() * 3)
+
+
+class WithInfrared(Scanner):
+    """The model with what it would give under the infrared light alone, and what each scan was lit by."""
+
+    def start(self):
+        before = len(self.passes), len(self.still)
+        super().start()
+        for made, n in ((self.passes, before[0]), (self.still, before[1])):
+            for scan in made[n:]:
+                scan.update(lamp=bool(self.regs[0x03] & 0x10), infrared=bool(self.regs[0x32] & 0x20))
+
+    def bulk_in(self, length, timeout_ms=None):
+        if not self.image_data and not self.passes and length == 5256 * 128 * 6 and self.regs[0x32] & 0x20:
+            self.image_data = [struct.pack("<HHH", 45000, 36000, 42000) * (5256 * 128)]
+        return super().bulk_in(length, timeout_ms)
+
+
+class AnInfraredPassOfItsOwn(unittest.TestCase):
+    def strip(self, folder, separate=True):
+        io = WithInfrared()
+        d = Driver135i.over(io, sleep=io.sleep, clock=io.clock)
+        d._adopt()
+        d.log_dir, d.infrared_separate = Path(folder) / "logs", separate
+        return io, d
+
+    def test_backward_over_the_strip_at_1200_after_the_preview(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
+            io, d = self.strip(folder)
+            d.strip_preview(Path(folder) / "preview")
+            lit = [s for s in io.still if s["infrared"]]
+            self.assertEqual([(s["lamp"], s["lines"], s["lperiod"], s["shading"]) for s in lit], [(False, 128, 14000, False)])
+            self.assertFalse(io.regs[0x32] & 0x20)                    # the light is off again for the white lines
+            self.assertEqual((io.passes[0]["lamp"], io.passes[0]["infrared"]), (True, False))
+            tables = io.tables
+
+            lines = (d.strip_position - framescan.LEAST_FIRST_LINE) // 3
+            whole = {"first_line": d.strip_position, "lines": lines, "exposure": 1, "here": True, "reverse": True,
+                     "infrared": True, "dpi": 1200}
+            out = Path(folder) / "infrared"
+            r = d.strip_frames(out, [whole])
+            self.assertEqual(r["lines"], lines)
+            made = io.passes[-1]
+            self.assertEqual((made["lamp"], made["infrared"], made["lines"], made["lperiod"]), (False, True, lines, 14000))
+            self.assertEqual(io.tables, tables + 1)                    # the table of the infrared light
+            self.assertEqual((io.regs[0x32] & 0x20, io.regs[0x03] & 0x10), (0, 0))
+            self.assertTrue(io.status() & 0x08)                        # the chip brought the holder home
+            self.assertEqual((out / "frame-1.raw").stat().st_size, lines * session.LINE_BYTES)
+            about = json.loads((out / "frame-1.json").read_text())
+            self.assertEqual((about["infrared"], about["dpi"], about["reverse"], about["lines"]), (True, 1200, True, lines))
+            # a third of the lines of 3600 at the same line period: a third of the time
+            self.assertAlmostEqual(lines * 14000 * 266e-9, 44.6, delta=0.5)
+
+    def test_the_colour_after_it_gets_its_own_table_again(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
+            io, d = self.strip(folder)
+            d.strip_preview(Path(folder) / "preview")
+            at = d.strip_position
+            infrared = {"first_line": at, "lines": 600, "exposure": 1, "here": True, "reverse": True, "infrared": True,
+                        "dpi": 600, "stay": True}
+            d.strip_frames(Path(folder) / "a", [infrared])
+            tables = io.tables
+            colour = {"first_line": at - 3600, "lines": 5500, "exposure": 2, "here": True, "reverse": True}
+            d.strip_frames(Path(folder) / "b", [colour])
+            self.assertEqual(io.tables, tables + 1)
+            self.assertEqual([(p["lamp"], p["infrared"]) for p in io.passes], [(True, False), (False, True), (True, False)])
+
+    def test_refused(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
+            io, d = self.strip(folder, separate=False)   # calibrated without the infrared light
+            d.strip_preview(Path(folder) / "preview")
+            self.assertEqual([s for s in io.still if s["infrared"]], [])
+            base = {"first_line": d.strip_position, "lines": 600, "exposure": 1, "here": True, "reverse": True, "infrared": True}
+            with self.assertRaises(driver.Refused) as refused:
+                d.strip_frames(Path(folder) / "a", [{**base, "dpi": 1200}])
+            self.assertIn("without the infrared light", str(refused.exception))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
+            io, d = self.strip(folder)
+            d.strip_preview(Path(folder) / "preview")
+            with self.assertRaises(driver.Refused):
+                d.strip_frames(Path(folder) / "a", [{**base, "dpi": 300}])   # not a resolution of an infrared pass
+        from test_framescan import Model
+        with self.assertRaises(ValueError) as no_light:   # the 135
+            framescan.FramePasses(Model(), None, [{"first_line": 3338, "lines": 500, "exposure": 1, "infrared": True, "dpi": 1200}])
+        self.assertIn("no infrared light", str(no_light.exception))
+
+
+class InfraredInTheEditorsScan(unittest.TestCase):
+    """What app/scanner.py does with a 135i's infrared pass of its own: the plan, and the lines laid as infrared.raw."""
+
+    FRAMES = [{"window": [20000, 25000, 939, 4430], "first_line": 19800, "lines": 5400, "sweep": [2], "number": 4},
+              {"window": [25300, 30300, 939, 4430], "first_line": 25150, "lines": 5400, "sweep": [2], "number": 5}]
+
+    def test_the_plan_has_one_infrared_pass_a_frame_after_the_colour(self):
+        plan = framescan.from_where(self.FRAMES, framescan.far_end(), stay=True, infrared=1200)
+        kinds = [("infrared" if p.get("infrared") else "crossing" if p.get("crossing") else "colour", p["frame"], bool(p.get("reverse")))
+                 for p in plan]
+        self.assertEqual(kinds[-4:], [("colour", 2, True), ("colour", 1, True), ("infrared", 1, False), ("infrared", 2, False)])
+        colour = {p["frame"]: p for p in plan if p["pass_of_frame"] == 0}
+        for p in plan:
+            if p.get("infrared"):
+                self.assertEqual((p["lines"] * 3, p["at_line"], p["dpi"], p["exposure"], p["pass_of_frame"], p["crossing"]),
+                                 (colour[p["frame"]]["lines"], colour[p["frame"]]["at_line"], 1200, 1, -1, True))
+        self.assertEqual([p for p in framescan.from_where(self.FRAMES, framescan.far_end(), stay=True) if p.get("infrared")], [])
+        with self.assertRaises(ValueError):
+            framescan.from_where(self.FRAMES, framescan.far_end(), infrared=700)
+
+    def test_the_run_of_that_plan_and_the_file(self):
+        import numpy as np
+        sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
+        import scanner
+        from optiscan.picture import infrared
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
+            io = WithInfrared()
+            d = Driver135i.over(io, sleep=io.sleep, clock=io.clock)
+            d._adopt()
+            d.log_dir, d.infrared_separate = Path(folder) / "logs", True
+            d.strip_preview(Path(folder) / "preview")
+            self.assertTrue(d.strip_infrared)
+            plan = framescan.from_where(self.FRAMES[:1], d.strip_position, stay=True, infrared=1200)
+            out = Path(folder) / "frames"
+            d.strip_frames(out, plan)
+            self.assertEqual([(p["lamp"], p["infrared"]) for p in io.passes[-2:]], [(True, False), (False, True)])
+            n = next(i for i, p in enumerate(plan, 1) if p.get("infrared"))
+            self.assertEqual((out / f"frame-{n}.raw").stat().st_size, plan[n - 1]["lines"] * session.LINE_BYTES)
+
+            scanner.infrared_parts(out, plan, 5184)
+            part = out / (scanner.INFRARED_PART % 1)
+            lines = plan[n - 1]["lines"] * 3
+            self.assertEqual(part.stat().st_size, lines * 5184 * 2)      # on the lines of the colour part
+            np.full((lines, 5184), 7, "<u2").tofile(part)                 # the model's passes are empty: lines to tell by
+            self.assertTrue(scanner.join_infrared(out, None, [19000], {1: 0}))
+            self.assertFalse(part.exists())
+            whole = session.pass_lines(3600)
+            stored = infrared.stored(out, 5184, whole)
+            self.assertEqual(stored.shape, (whole, 5184))
+            self.assertEqual((int(stored[18999].max()), int(stored[19000 + lines].max())), (0, 0))
+            self.assertTrue((stored[19000:19000 + lines] == 7).all())
+            self.assertFalse(scanner.join_infrared(out, None, [19000], {}))  # no part left: nothing is written
+
+    def test_lines_of_a_pass_put_on_the_picture(self):
+        import numpy as np
+        from optiscan.picture import infrared
+
+        film = np.full((3000, 64), 52000, np.uint16)
+        film[:360], film[2760:] = 900, 900                               # the holder's bars, as the infrared pass has them
+        film[1500:1512, 30] = 20000                                      # a speck
+        sent = np.zeros((1000, 64, 3), np.uint16)                        # at 1200: red 8 lines after blue, green 4
+        for c, s in enumerate((8, 4, 0)):
+            sent[s:, :, c] = film[::3][:1000 - s]
+        one = infrared.of_pass(sent, (8, 4, 0), 3)
+        self.assertEqual(one.shape, (3000, 64))
+        self.assertTrue((one[1500:1512, 30] == 20000).all() and one[1497, 30] == 52000)
+        self.assertTrue((infrared.of_pass(sent[::-1], (8, 4, 0), 3, backward=True) == one).all())
+        colour = np.full((3000, 64, 3), 20000, np.uint16)
+        colour[:300], colour[2700:] = 300, 300                           # the same bars 60 lines earlier in the colour
+        self.assertEqual(infrared.along_shift(one, colour), 60)
+        self.assertEqual(infrared.along_shift(one[400:2600], colour[400:2600]), 0)   # no bar in sight: left where it is
+
+    def test_from_the_command_line(self):
+        import numpy as np
+        from optiscan import of135i
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
+            io, said, out = WithInfrared(), [], Path(folder) / "run"
+            self.assertEqual(of135i.infrared_pass(io, out, 1800, said.append, io.sleep, io.clock), 0)
+            self.assertEqual([(p["lamp"], p["infrared"]) for p in io.passes], [(True, False), (False, True)])
+            self.assertTrue(io.status() & 0x08)                        # home again
+            about = json.loads((out / "infrared.json").read_text())
+            self.assertEqual((about["dpi"], about["line_pixels"]), (1800, 5184))
+            self.assertEqual((out / "infrared.raw").stat().st_size, about["lines"] * 5184 * 2)
+            self.assertEqual(io.passes[-1]["lines"], about["lines"])
+            self.assertIn("infrared: done", said[-2])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"OPTISCAN_TRIAL": ""}):
+            io, said = WithInfrared(), []                              # no trial named: nothing is sent
+            self.assertEqual(of135i.infrared_pass(io, Path(folder) / "run", 1800, said.append, io.sleep, io.clock), 7)
+            self.assertEqual(io.passes, [])
+
+    def test_a_chip_that_keeps_the_lamp_bit_with_the_lamp_off(self):
+        class LampBitStays(WithInfrared):
+            def status(self):
+                return super().status() | (0x04 if self.regs[0x32] & 0x20 and self.place != 0 else 0)  # with the infrared light on, away from home
+
+        for model, bit in ((WithInfrared, 0), (LampBitStays, 0x04)):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
+                io = model()
+                d = Driver135i.over(io, sleep=io.sleep, clock=io.clock)
+                d._adopt()
+                d.log_dir, d.infrared_separate = Path(folder) / "logs", True
+                d.strip_preview(Path(folder) / "preview")
+                whole = {"first_line": d.strip_position, "lines": 600, "exposure": 1, "here": True, "reverse": True,
+                         "infrared": True, "dpi": 1800}
+                r = d.strip_frames(Path(folder) / "infrared", [whole])
+                self.assertEqual(r["passes"][-1]["status_lamp_off"] & 0x04, bit)
+
+    def test_moved_across_by_the_edges_of_the_holders_window(self):
+        import numpy as np
+        from optiscan.picture import infrared
+
+        x = np.arange(1024, dtype=np.float64)
+
+        def picture(left, right, film):                                  # an edge two pixels wide at `left` and `right`
+            line = film * np.clip((x - left) / 2 + 0.5, 0, 1) * np.clip((right - x) / 2 + 0.5, 0, 1) + 300
+            return np.repeat(line[None], 1600, 0)
+
+        ir = picture(200.0, 800.0, 52000).astype(np.uint16)
+        ir[700:760] = 300                                                # a bar of the holder: not read
+        colour = np.repeat(picture(199.4, 801.6, 20000)[:, :, None], 3, 2).astype(np.uint16)
+        shifts = infrared.across_shifts(ir, colour)
+        self.assertAlmostEqual(shifts[0][1], -0.6, delta=0.1)
+        self.assertAlmostEqual(shifts[1][1], 1.6, delta=0.1)
+        after = infrared.across_shifts(infrared.moved_across(ir, shifts), colour)
+        self.assertLess(max(abs(after[0][1]), abs(after[1][1])), 0.1)
+        self.assertIsNone(infrared.across_shifts(ir[:, 300:700], colour[:, 300:700]))   # no edge in sight: nothing moved
+        self.assertIs(infrared.moved_across(ir, None), ir)
+
+    def test_the_editor_moves_the_part_and_keeps_what_it_found(self):
+        import numpy as np
+        sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
+        import scanner
+
+        x = np.arange(5184, dtype=np.float64)
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            for name, left, right, film, depth in ((scanner.INFRARED_PART % 1, 980.0, 4394.0, 52000, 1), ("part-1.raw", 979.4, 4395.6, 20000, 3)):
+                line = film * np.clip((x - left) / 2 + 0.5, 0, 1) * np.clip((right - x) / 2 + 0.5, 0, 1) + 300
+                np.repeat(np.repeat(line[None], 1200, 0)[:, :, None], depth, 2).astype("<u2").tofile(out / name)
+            seen = scanner.infrared_across(out, 1, 5184, {1: 0})
+            self.assertAlmostEqual(seen[1]["shifts"][1][1], 1.6, delta=0.1)
+            self.assertEqual(json.loads((out / "infrared.json").read_text())["frames"]["1"]["late"], 0)
+            again = scanner.infrared_across(out, 1, 5184, {1: 0})[1]["shifts"]   # the part was rewritten: it lies on the colour now
+            self.assertLess(abs(again[1][1]), 0.1)
 
 
 if __name__ == "__main__":

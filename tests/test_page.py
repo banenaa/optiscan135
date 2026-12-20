@@ -404,11 +404,14 @@ class EditAndExportControlsTests(unittest.TestCase):
         infrared is offered; the Dust window's Infrared section starts hidden and is shown for a scan with an infrared
         picture. With an OpticFilm 135 none of it is ever seen."""
         js, page = SCRIPTS["settings.js"], read("dust.html")
-        for name in ("set-infrared-row", "set-infrared-mode-row"):
+        for name in ("set-infrared-row", "set-infrared-mode-row", "set-infrared-dpi-row"):
             self.assertIn("hidden", need(self, name).attrs)
             self.assertIn(f"#{name}[hidden]", read("style.css"))
         self.assertEqual(need(self, "set-infrared").attrs.get("type"), "checkbox")
         self.assertEqual(re.findall(r'<option value="(\w+)">', re.search(r'id="set-infrared-mode">(.*?)</select>', read("index.html")).group(1)), ["toggle", "separate"])
+        self.assertEqual(re.findall(r'<option value="(\w+)">', re.search(r'id="set-infrared-dpi">(.*?)</select>', read("index.html")).group(1)),
+                         ["3600", "1800"])  # scanner.INFRARED_DPIS
+        self.assertIn('setPref("infrared_dpi", Number(', js)
         for word in ("/api/infrared", 'setPref("infrared"', 'setPref("infrared_mode"', 'pref("infrared", true) !== false', 'pref("infrared_mode", "toggle")'):
             self.assertIn(word, js)
         self.assertIn('<section id="ir" hidden>', page)

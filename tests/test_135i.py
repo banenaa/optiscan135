@@ -571,5 +571,46 @@ class Session(unittest.TestCase):
                 self.assertEqual(sum(item[1] for item in ours[at_pass:] if item[0] == "BULKIN"), 36219 * 5256 * 6)
 
 
+LOCK3 = (Path(__file__).parent.parent / "local/owners/135i-alfonscarpio/run2/scanner-test-1436-20261219-083234"
+         / "usb-20261219-082822-lock.log")  # VueScan: a frame at 1200, then again with three times the exposure
+
+
+@unittest.skipUnless(LOCK3.exists(), "the second 135i owner's recordings of 2026-12-19 are not here")
+class ALongerExposureOnRecord(unittest.TestCase):
+    """The only pass of a 135i on record with a line period other than the vendor's: what VueScan sent for it is
+    what scan.pass_registers and scan.scan_table make for exposure 3."""
+
+    def passes(self):
+        """Registers and the last uploaded table as they stood at each start of a pass of 1695 lines."""
+        text, bulk = LOCK3.read_text(), LOCK3.with_name(LOCK3.name + ".bulk").read_bytes()
+        regs, tables, out = {}, [], []
+        for line in text.splitlines():
+            if m := re.search(r"BULK OUT pipe=2 len=512 ret=0 off=(\d+)", line):
+                tables.append(struct.unpack("<256H", bulk[int(m[1]):int(m[1]) + 512]))
+            elif m := re.search(r"CTL OUT rt=40 rq=04 val=0083 idx=0000 len=\d+ ret=0 data=(\w+)", line):
+                data = bytes.fromhex(m[1])
+                for reg, value in zip(data[::2], data[1::2]):
+                    regs[reg] = value
+                    if reg == 0x0F and value and regs.get(0x01, 0) & 0x01 and (regs.get(0x26), regs.get(0x27)) == (0x06, 0x9F):
+                        out.append((dict(regs), tables[-1]))
+        return out
+
+    def test_three_times_the_line_period(self):
+        shape = session.SHAPES_BY_DPI[(models.OF135I.product_id, 1200)]
+        (usual, usual_table), (longer, longer_table) = self.passes()[-2:]
+        for exposure, regs, table in ((1, usual, usual_table), (3, longer, longer_table)):
+            with self.subTest(exposure=exposure):
+                ours = scan.scan_table(scan.HALF, exposure, 1200, shape)
+                lperiod = scan.exposure_ticks(exposure)
+                self.assertEqual(table, tuple(ours))
+                self.assertEqual(bytes(regs[r] for r in (0x7D, 0x7E, 0x7F)), lperiod.to_bytes(3, "big"))
+                self.assertEqual("090=%02x 091=%02x 092=%02x" % (regs[0x90], regs[0x91], regs[0x92]),
+                                 scan.channel_period(shape.channel_ticks, lperiod))
+                self.assertEqual((regs[0xA5], regs[0xAB]), (scan.step_count(ours),) * 2)
+                self.assertEqual(regs[0x2B], scan.buffer_select(ours, lperiod, 1138 * 6))  # VueScan's window of 1138
+        differ = {r for r in usual.keys() | longer.keys() if usual.get(r) != longer.get(r)}
+        self.assertEqual(differ, {0x2B, 0x51, 0x5E, 0x7E, 0x7F, 0x91, 0x92, 0xA5, 0xAB})  # 0x51, 0x5e: the AFE's port
+
+
 if __name__ == "__main__":
     unittest.main()

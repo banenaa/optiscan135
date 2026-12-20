@@ -30,10 +30,15 @@ sys.path.insert(0, str(ROOT))
 from optiscan import framefind, frames, framescan, load as load_seq, meter, models, scan as scan_seq, session  # noqa: E402
 from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
 from optiscan.usbio import ScannerNotFound  # noqa: E402
-from optiscan.picture import defects, fill, wide  # noqa: E402  (numpy, like the rest of the station)
+from optiscan.picture import defects, fill, infrared, wide  # noqa: E402  (numpy, like the rest of the station)
 
 SCANS = ROOT / "local" / "scans"
 PREFS_FILE = "editor.json"  # in the scans folder: the person's choices in the page (server.Handler.prefs)
+# Lines per inch along the holder of an infrared pass of its own ("infrared_dpi" of the settings): the resolutions
+# of a scan (the author, 2026-12-19: no others), 7200 when both rows of the sensor are written for a 135i. At 1800
+# the pass takes half the time and the small faint specks are lost first (docs/protocol.md, "An infrared pass of
+# its own")
+INFRARED_DPIS, INFRARED_DPI = (3600, 1800), 3600
 INFRARED_MODES = ("toggle", "separate")  # how a 135i takes infrared: lines in turn in one pass (the vendor's Toggle), or a pass of its own on the way back
 
 
@@ -51,8 +56,9 @@ def infrared_choice(scans: Path, model: str | None = None) -> dict:
         kept = {}
     kept = kept if isinstance(kept, dict) else {}
     offered = model is None or models.has_infrared(model)
-    mode = kept.get("infrared_mode")
-    return {"offered": offered, "capture": offered and kept.get("infrared") is not False, "mode": mode if mode in INFRARED_MODES else INFRARED_MODES[0]}
+    mode, dpi = kept.get("infrared_mode"), kept.get("infrared_dpi")
+    return {"offered": offered, "capture": offered and kept.get("infrared") is not False, "mode": mode if mode in INFRARED_MODES else INFRARED_MODES[0],
+            "dpi": dpi if dpi in INFRARED_DPIS else INFRARED_DPI}
 def holder_choice(scans: Path) -> str:
     """The holder the person named in the settings (editor.json "holder" of the scans folder `scans`), one of
     framefind.CHOICES: "auto" (found in the preview: optiscan/framefind.py) unless it says "strip", "panorama" or
@@ -1105,6 +1111,7 @@ class Station:
         self._strip_since = None
         if one_way:
             exposure = 1
+            self._infrared_dpi()  # the calibration of the preview is that of the frames after it: with the infrared light's white lines if asked
         stamp = time.strftime("%Y%m%d-%H%M%S")
         base = self.scans / CALIBRATION_DIR if calibration else self.scans
         out, n = base / stamp, 1
@@ -1277,6 +1284,18 @@ class Station:
                 continue
         return self.scans / name if dpi == framescan.PREVIEW_DPI and width == frames.WIDTH else None
 
+    def _infrared_dpi(self) -> int | None:
+        """The lines per inch of the infrared pass of its own that a scan of frames is to make, or None: the scanner
+        has no infrared light, the person switched it off or chose the other way, or the driver makes no such pass.
+        Tells the driver, so that the calibration of its next run takes the white lines of that light."""
+        driver = self._driver
+        if driver is None or not hasattr(driver, "infrared_separate"):
+            return None
+        choice = infrared_choice(self.scans, self.snapshot().get("model") or "")
+        wanted = choice["capture"] and choice["mode"] == "separate"
+        driver.infrared_separate = wanted
+        return choice["dpi"] if wanted else None
+
     def _strip_of(self, name: str) -> str:
         """The preview a scan of frames goes back to: `name`, or the preview its frames were previewed from (scan.json
         "of"), so that every pass made from the frames of one holder adds up whichever of them is open."""
@@ -1353,11 +1372,18 @@ class Station:
         # at 7200 every pass forward, the holder back by a crossing at 300 dpi; the pixels in lines of 10368
         # a preview: the exposures of the frames back and forth at 300 dpi, no way home in between (framescan.preview_weave)
         opens = not strip and not preview and not ultra  # a run from the home sensor left open where it stops
+        # A 135i with "separate" chosen in the settings: after the exposures of a run of frames one pass more over
+        # each by the infrared light alone, at the lines along the person chose (framescan.from_where); its lines
+        # become infrared.raw beside pass.raw. Only where the run has the white lines of that light: a run opened
+        # by a preview made before the setting was switched on has none, and the frames are scanned without.
+        infra = self._infrared_dpi() if not (preview or ultra or half) else None
+        if infra and strip and not getattr(self._driver, "strip_infrared", False):
+            infra = None
         try:
             passes = (framescan.preview_weave(chosen, position if strip else None, stay=strip) if preview
                       else framescan.ultra_weave([{**f, **({"pixels": [2 * v for v in f["pixels"]]} if "pixels" in f else {})} for f in chosen],
                                                  position if strip else None, stay=strip) if ultra
-                      else framescan.from_where(chosen, position if strip else None, stay=True))
+                      else framescan.from_where(chosen, position if strip else None, stay=True, infrared=infra))
         except ValueError as e:  # nothing sent: a holder waiting stays waiting, and goes home in time
             self._fail("refused", f"Frames not scanned: {e}.")
             return
@@ -1478,6 +1504,9 @@ class Station:
             p = passes[number]
             n, f = p["pass_of_frame"] + 1, p["frame"]
             label = f"Frame {f} of {len(chosen)}" + (f": pass {n} of {count[f]}" if count[f] > 1 else "")
+            if p.get("infrared"):
+                self._stage("pass", f"Frame {f} of {len(chosen)}: infrared at {p['dpi']} dpi")
+                return
             if p.get("crossing"):
                 self._stage("moving", "On to the next frame")
                 return
@@ -1609,7 +1638,10 @@ class Station:
                     except (OSError, ValueError):
                         seen = None  # no preview to go by: the frames stay where the arithmetic puts them
                 fills = own_fills(out, passes, chosen, width, preview, ultra, across, seen)  # before the join removes the passes
+                infrared_parts(out, passes, width)  # before the join too: to the join they are crossings
                 joined = join_passes(out, passes, len(chosen), dpi, width)
+                infrared_late = infrared_along(out, len(chosen), width)
+                infrared_across(out, len(chosen), width, infrared_late)
                 if seen is not None:
                     try:
                         at = []
@@ -1638,6 +1670,7 @@ class Station:
                     lines = along if ultra else list  # half resolution has its frames in its own lines already
                     laid = chosen if preview else [{**f, "window": lines(across_window(f.get("cut", f["window"]), across))} for f in chosen]
                     join_frames(out, laid, out_dpi, width)
+                    join_infrared(out, None, [f["first_line"] for f in laid], infrared_late, out_dpi, width)
                     said = [{**f, "window": list(g["window"])} for f, g in zip(said, laid)]  # where each frame lies: app/server.py's film_numbers
                     if not preview and name:
                         about["of"] = name
@@ -1660,6 +1693,7 @@ class Station:
                                else [list(was[f["number"]]["window"]) if f["number"] not in numbers and was.get(f["number"], {}).get("window")  # where the pass before laid it
                                      else along(across_window(f.get("cut", f["window"]), across)) for f in there])
                     late = join_preview(out, chosen, base, windows, out_dpi, width, placed=placed)
+                    join_infrared(out, base, [f["first_line"] - s for f, s in zip(chosen, late)], infrared_late, out_dpi, width)
                     new = {f["number"]: {**f, "late_lines": s} for f, s in zip(said, late)}
                     said = [{**(new.get(f["number"]) or {**was.get(f["number"], {"number": f["number"], "exposure": before.get("exposure", 1)}), "kept": True}),
                              "window": list(w)} for f, w in zip(there, windows)]
@@ -2009,6 +2043,86 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list) -> list
             r["path"].unlink(missing_ok=True)  # the holder only passed there
             (out / f"frame-{r['number']}-sensor.raw").unlink(missing_ok=True)  # kept by an ultra scan, not of a frame
     return said
+
+
+INFRARED_PART = "infrared-part-%d.raw"  # of a frame: its infrared lines on the lines of its part-F.raw, until laid
+
+
+def infrared_parts(out: Path, passes: list, width: int) -> None:
+    """The infrared passes of `out` (frame-N.raw of the passes with "infrared", N the place in `passes`: lines of
+    `width` pixels at the pass's own dpi along) made into one picture per frame on the lines of the frame's colour
+    part (optiscan.picture.infrared.of_pass), INFRARED_PART. A pass cut short gives none."""
+    for n, p in enumerate(passes, 1):
+        path = out / f"frame-{n}.raw"
+        if not p.get("infrared") or not path.exists() or path.stat().st_size != p["lines"] * width * 6:
+            continue
+        lines = np.memmap(path, dtype="<u2", mode="r").reshape(p["lines"], width, 3)
+        one = infrared.of_pass(lines, frames.shift(p["dpi"]), frames.DPI // p["dpi"], bool(p.get("reverse")))
+        one.tofile(out / (INFRARED_PART % p["frame"]))
+
+
+def infrared_along(out: Path, count: int, width: int) -> dict:
+    """{frame: lines by which its infrared part lies after its colour part} for the frames of `out` that have both
+    (infrared.along_shift: by the holder's bars; a pass the other way, or at another speed, lies a little off)."""
+    late = {}
+    for n in range(1, count + 1):
+        try:
+            one = np.memmap(out / (INFRARED_PART % n), dtype="<u2", mode="r").reshape(-1, width)
+            part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+        except (OSError, ValueError):
+            continue
+        late[n] = infrared.along_shift(one, part)
+    return late
+
+
+def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
+    """The infrared parts of `out` moved across onto their colour parts where the pictures say by how much
+    (infrared.across_shifts: by the two edges of the holder's window; no edges found, nothing moved). Rewrites
+    INFRARED_PART; {frame: {"shifts", "late"}} is returned and kept in infrared.json of `out`."""
+    seen = {}
+    for n in range(1, count + 1):
+        try:
+            one = np.fromfile(out / (INFRARED_PART % n), dtype="<u2").reshape(-1, width)
+            part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+        except (OSError, ValueError):
+            continue
+        d = late.get(n, 0)
+        a, b = max(0, -d), min(len(part), len(one) - d)
+        if b - a < 64:
+            continue
+        shifts = infrared.across_shifts(one[a + d:b + d], part[a:b])
+        seen[n] = {"shifts": shifts, "late": d}
+        if shifts:
+            infrared.moved_across(one, shifts).tofile(out / (INFRARED_PART % n))
+    if seen:
+        (out / "infrared.json").write_text(json.dumps({"frames": seen}, indent=1))
+    return seen
+
+
+def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int = frames.DPI, width: int = frames.WIDTH) -> bool:
+    """infrared.raw in `out` beside its pass.raw: the infrared parts of the frames (INFRARED_PART, removed here),
+    each on the lines its colour part was laid at (`at`, one per frame in order) less the lines it lies late by
+    (`late`); the rest as `base` has it (the scan the frames were added to) or zeros (holes of the file). Nothing
+    is written, and False returned, when no frame has an infrared part: a scan without infrared has no such file."""
+    parts = [(n, out / (INFRARED_PART % n)) for n in range(1, len(at) + 1) if (out / (INFRARED_PART % n)).exists()]
+    if not parts:
+        return False
+    whole, size = session.pass_lines(dpi), width * 2
+    before = base / infrared.FILE if base is not None else None
+    if before is not None and before.exists() and before.stat().st_size == whole * size:
+        copy(before, out / infrared.FILE)
+    with open(out / infrared.FILE, "r+b" if (out / infrared.FILE).exists() else "wb") as dst:
+        dst.truncate(whole * size)
+        for n, path in parts:
+            one = np.fromfile(path, dtype="<u2").reshape(-1, width)
+            first = at[n - 1]
+            rows = np.clip(np.arange(len(one)) + late.get(n, 0), 0, len(one) - 1)  # row i of the frame: infrared line i + late
+            lo, hi = max(0, -first), min(len(one), whole - first)
+            if hi > lo:
+                dst.seek((first + lo) * size)
+                dst.write(one[rows[lo:hi]].tobytes())
+            path.unlink()
+    return True
 
 
 def write_width(out: Path, width: int, dpi: int) -> None:

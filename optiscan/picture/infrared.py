@@ -26,6 +26,7 @@ dust_mask give for the whole picture at once, in a few hundred megabytes whateve
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -429,7 +430,8 @@ def toggle_split(lines, shift=SHIFT, late=TOGGLE_LATE, first=0, count=None):
 def write_toggle(lines, folder, shift=SHIFT, late=TOGGLE_LATE, block=1024) -> int:
     """Writes pass.raw and infrared.raw of a Toggle pass into the scan folder `folder`, `block` pairs at a time
     (`lines` may be a memory map of what the scanner sent). Returns the number of lines of each. pass.json and
-    scan.json are the caller's."""
+    scan.json are the caller's. The infrared picture is then laid across on the colour one by the edges of the
+    holder's window (`lay_across`)."""
     folder = Path(folder)
     pairs = lines.shape[0] // 2
     with open(folder / "pass.raw", "wb") as colour_file, open(folder / FILE, "wb") as infrared_file:
@@ -437,7 +439,126 @@ def write_toggle(lines, folder, shift=SHIFT, late=TOGGLE_LATE, block=1024) -> in
             colour, infra = toggle_split(lines, shift, late, first, block)
             colour_file.write(np.ascontiguousarray(colour, "<u2").tobytes())
             infrared_file.write(infra.tobytes())
+    lay_across(folder, lines.shape[1], block)
     return pairs
+
+
+def lay_across(folder, width: int, block: int = 1024):
+    """infrared.raw of the scan folder `folder` moved across onto its pass.raw (lines of `width` pixels) by the
+    edges of the holder's window (across_shifts, moved_across), `block` lines at a time. Returns the shifts, kept
+    in infrared.json of the folder too, or None with the file left as it is: no edges found."""
+    folder = Path(folder)
+    try:
+        infra = np.memmap(folder / FILE, dtype="<u2", mode="r+").reshape(-1, width)
+        colour = np.memmap(folder / "pass.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+    except (OSError, ValueError):
+        return None
+    shifts = across_shifts(infra, colour) if len(infra) == len(colour) else None
+    if shifts:
+        for first in range(0, len(infra), block):
+            infra[first:first + block] = moved_across(np.array(infra[first:first + block]), shifts)
+        infra.flush()
+        (folder / "infrared.json").write_text(json.dumps({"across": shifts}, indent=1))
+    return shifts
+
+
+def of_pass(lines, shift, per: int = 1, backward: bool = False):
+    """The lines of a pass by the infrared light alone (lines x width x 3, uint16, as the scanner sent them) as the
+    stored infrared picture of the same stretch (lines * per x width, uint16): one value per pixel, the three
+    channel rows put on one line (`shift` is frames.shift of the pass's own dpi), on the lines of the colour picture.
+    `per`: lines of the colour picture to a line of this pass (3 for a pass at 1200 beside a picture at 3600): every
+    line is held that many times. `backward`: the pass ran from the far end, its lines are turned round first."""
+    lines = np.asarray(lines)[::-1] if backward else np.asarray(lines)
+    count = lines.shape[0]
+    total = np.zeros((count, lines.shape[1]), np.uint32)
+    for c, s in enumerate(shift):
+        total += lines[np.minimum(np.arange(count) + s, count - 1), :, c]
+    one = ((total + len(shift) // 2) // len(shift)).astype("<u2")
+    return np.repeat(one, per, axis=0) if per > 1 else one
+
+
+def along_shift(infra, colour, reach: int = 400, least: float = 0.5) -> int:
+    """Lines by which the infrared picture `infra` (lines x width) lies after the colour picture `colour` (lines x
+    width x 3) of the same stretch: infra[y + d] is the place of colour[y]. Found from where the holder's bars
+    stand in both (dark in each; the film is light in both), by the brightness of every line across. 0 when the
+    two do not agree better than `least` anywhere within `reach` lines (no bar in the stretch, or no film)."""
+    step = max(1, infra.shape[1] // 256)
+    a = np.asarray(infra[:, ::step], np.float32).mean(1)
+    b = np.asarray(colour[:, ::step, 1], np.float32).mean(1)
+    n = min(len(a), len(b))
+    a, b = a[:n] > (a.max() + a.min()) / 2, b[:n] > (b.max() + b.min()) / 2  # film or holder, line by line
+    if n < 4 * reach or a.all() or b.all() or not a.any() or not b.any():
+        return 0
+    best, at = least, 0
+    for d in range(-reach, reach + 1):
+        same = (a[max(0, d):n + min(0, d)] == b[max(0, -d):n - max(0, d)]).mean()
+        score = 2 * same - 1
+        if score > best or (score == best and abs(d) < abs(at)):
+            best, at = score, d
+    return at
+
+
+ACROSS_REACH = 5.0  # pixels: an edge found farther than this from itself in the other picture is not believed
+
+
+def _window_edges(profile):
+    """Where across the holder's window begins and ends in `profile` (the brightness of every pixel across, lines
+    averaged): the two places, to a part of a pixel, where it passes half way between the holder beside the edge
+    and the film inside it. None when there is no such edge 60 pixels clear of the line's ends."""
+    p = np.asarray(profile, np.float64)
+    film = np.nonzero(p > (np.percentile(p, 90) + np.percentile(p, 2)) / 2)[0]
+    if not len(film) or film[0] < 62 or film[-1] > len(p) - 63:
+        return None
+    out = []
+    for edge, way in ((int(film[0]), 1), (int(film[-1]), -1)):
+        half = (p[edge + way * 20:edge + way * 60:way].mean() + p[edge - way * 60:edge - way * 20:way].mean()) / 2
+        seg = p[edge - way * 15:edge + way * 15:way]  # from the holder into the film
+        i = int(np.argmax(seg > half))
+        if i == 0 or seg[i] == seg[i - 1]:
+            return None
+        out.append(edge - way * 15 + way * (i - 1 + (half - seg[i - 1]) / (seg[i] - seg[i - 1])))
+    return out
+
+
+def across_shifts(infra, colour, block: int = 400, least: int = 3):
+    """How the infrared picture lies on the colour one across, from the two edges of the holder's window, which are
+    in every picture (the author, 2026-12-19): ((x left, pixels the colour's edge lies after the infrared's), (x
+    right, the same)), or None. `infra` (lines x width) and `colour` (lines x width x 3; its red is read, the
+    lightest through a negative) are the same stretch, laid along already. Per `block` lines with film in them the
+    edges of both are found (_window_edges) and the middle one of the blocks is taken; fewer than `least` blocks
+    with both edges within ACROSS_REACH of themselves give None. On the owner's Toggle frame: -0.6 at pixel 980
+    and +1.6 at 4394 in every block, the infrared picture 0.06 % the smaller (the vendor's driver resizes every
+    infrared line across by factors from the scanner's flash)."""
+    infra = np.asarray(infra)
+    found = []
+    for y in range(0, infra.shape[0] - block + 1, block):
+        a = np.asarray(infra[y:y + block], np.float32)
+        rows = a.mean(1) > (a.max() + a.min()) / 2  # the lines with film: not a bar of the holder
+        if rows.sum() < block // 2:
+            continue
+        ir, rgb = _window_edges(a[rows].mean(0)), _window_edges(np.asarray(colour[y:y + block, :, 0], np.float32)[rows].mean(0))
+        if ir and rgb and all(abs(c - i) <= ACROSS_REACH for c, i in zip(rgb, ir)):
+            found.append((ir[0], rgb[0] - ir[0], ir[1], rgb[1] - ir[1]))
+    if len(found) < least:
+        return None
+    x0, d0, x1, d1 = (float(v) for v in np.median(np.array(found), axis=0))
+    return (x0, d0), (x1, d1)
+
+
+def moved_across(infra, shifts):
+    """`infra` (lines x width) laid across on the colour picture by `shifts` (across_shifts): the shift at every
+    pixel on the straight line through the two edges', parts of a pixel taken straight between neighbours. The
+    same array when `shifts` is None."""
+    if not shifts:
+        return infra
+    (x0, d0), (x1, d1) = shifts
+    infra = np.asarray(infra)
+    width = infra.shape[1]
+    x = np.arange(width, dtype=np.float64)
+    source = np.clip(x - (d0 + (d1 - d0) * (x - x0) / (x1 - x0)), 0, width - 1)  # what is at x of the colour is at x - shift here
+    lo = np.minimum(source.astype(np.int64), width - 2)
+    part = (source - lo).astype(np.float32)
+    return np.rint(infra[:, lo] * (1 - part) + infra[:, lo + 1] * part).astype("<u2")
 
 
 def stored(folder, width: int, lines: int):
