@@ -531,6 +531,8 @@ class Station:
                 return self._plan[1]
         data = np.fromfile(raw, dtype="<u2")
         result = meter.measure(frames.words(memoryview(data).cast("B")), white_line=folder / meter.WHITE_LINE, holder=holder)
+        level = self._read_json(folder / "pass.json").get("table_level")  # a 135i's preview: its own shading level (meter.channel_limits)
+        level = level if isinstance(level, list) and len(level) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in level) else None
         found = result.get("found") or {}
         # what the preview found (optiscan/framefind.py): the holder and the frames, for the page to say; a frame longer
         # than a window of the strip holder is planned as one pass over its lines (never run on a scanner, 2026-12-18)
@@ -544,7 +546,7 @@ class Station:
              "pixels": list(f["pass"]["pixels"]), "seconds": round(f["pass"]["lines"] * meter.SECONDS_PER_LINE, 1),
              # "advised": the longest exposure the frame's film takes in all three colours; "sweep": the passes
              # of the mode that gives green and blue a pass of their own (meter.frame_plan)
-             **{{"exposure": "advised"}.get(k, k): v for k, v in meter.frame_plan(f["picture_peak"], FRAME_MOST, result["open_light"]).items()}}
+             **{{"exposure": "advised"}.get(k, k): v for k, v in meter.frame_plan(f["picture_peak"], FRAME_MOST, result["open_light"], level).items()}}
             for n, f in enumerate(result["frames"], 1)]}
         with self._lock:
             self._plan = (key, out)

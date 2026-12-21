@@ -993,6 +993,24 @@ class FrameByFrame(Base):
     def test_a_folder_that_is_no_preview_has_no_plan(self):
         self.assertIn("error", self.simulated().plan(self.dir))
 
+    def test_a_135is_preview_is_planned_on_its_own_shading_level(self):
+        """pass.json of a 135i's preview has its table level (optiscan/driver135i.py): the same samples are more of the
+        light there, and the exposures advised shorter (meter.channel_limits)."""
+        import json
+        from optiscan import meter, models, scan
+        film = np.random.default_rng(3).integers(8000, 30000, (session.pass_lines(meter.PRESCAN_DPI), session.LINE_PIXELS, 3))
+        made = {}
+        for name, level in (("of135", None), ("of135i", scan.flat(models.OF135I)[1])):
+            folder = self.dir / name
+            folder.mkdir()
+            film.astype("<u2").tofile(folder / "pass.raw")
+            if level:
+                (folder / "pass.json").write_text(json.dumps({"line_pixels": session.LINE_PIXELS, "dpi": 300, "table_level": list(level)}))
+            made[name] = [f["advised"] for f in self.simulated().plan(folder)["frames"]]
+        self.assertEqual(len(made["of135"]), 6)
+        for a, b in zip(made["of135"], made["of135i"]):
+            self.assertAlmostEqual(b / a, 0.82, delta=0.04)
+
     def test_a_frame_with_passes_of_its_own_for_green_and_blue(self):
         station = self.station()
         station.scan_frames({"name": "preview", "frames": [{"exposure": 2.5, "colours": True}, {"exposure": 0}, {"exposure": 3.3}], "mirror": False})

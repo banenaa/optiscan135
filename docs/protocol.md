@@ -3986,6 +3986,14 @@ home sensor without a preview, the passes at 7200 (`ultra_weave`) and the previe
 scanner; the 135i's figures are from one run, read off copies of 12 lines a step. Its preview lies 87 to 135 lines before a whole
 pass at 3600 (the 135: 97). The infrared pass forward lay 92 lines after its colour frame backward.
 
+**The exposure a 135i's preview advises** (2026-12-21, read off the owner's run; not run on a scanner). The preview at
+exposure 1.5 and the frames at 1 and 2 read the same levels of the same film (thinnest place of red 37800, 37800, 38700):
+the shading table brings each pass to one level whatever its exposure, so the preview's exposure does not matter. But
+`meter.channel_limits` took that level to be the 135's (`scan.FLAT[1]`), where a 135i's is 22 to 25 % lower
+(`scan.flat`): its strip got 4.8 for red where 3.9 keeps the thinnest place below `HEADROOM`. The preview's `pass.json`
+now has its `table_level`, which `app/scanner.py` plan hands on. The 135i's own exposure limits are still the 135's
+(the pixel's well, `WELL`); the frame at exposures 1, 2 and 4 of Scanner Tester 0.9.0 shows where red runs full.
+
 #### Pins that differ from one 135i to another (2026-12-21)
 
 A third owner's 135i (Apple silicon Mac, QuickScan Plus 2.8.8.1, Scanner Tester 0.5.0; `recordings/135i-jlwilliamsomaha`,

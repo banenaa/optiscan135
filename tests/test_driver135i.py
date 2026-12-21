@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from optiscan import driver, frames, framescan, models, moves, of135i, session, strip135i, usbio
+from optiscan import driver, frames, framescan, models, moves, of135i, scan, session, strip135i, usbio
 from optiscan.driver135i import Driver135i, narrowed, widened
 from test_framescan import Model135i
 
@@ -69,6 +69,8 @@ class Strip(unittest.TestCase):
             self.assertEqual(io.step, None)            # nothing may be written between the calls
             self.assertEqual(io.regs[0x15], 0x80)      # the shutter bit cleared for the wait
             self.assertEqual(d.stage()["stage"], "other")
+            said = json.loads((Path(folder) / "preview/pass.json").read_text())
+            self.assertEqual(said["table_level"], list(scan.flat(models.OF135I)[1]))   # for app/scanner.py plan
 
             frame = {"first_line": d.strip_position, "lines": 5500, "exposure": 3, "here": True, "reverse": True}
             out = Path(folder) / "frames"

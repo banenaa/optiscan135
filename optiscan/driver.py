@@ -813,7 +813,7 @@ class Driver:
             if not run.open:
                 self._strip = None
             (out / "passes.json").write_text(json.dumps({"dpi": max(p.get("dpi", 3600) for p in passes), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
-                                                         "table_level": list(scan_seq.FLAT[1]), "sensor_speed": 1, "averaged": average,
+                                                         "table_level": list(getattr(run, "flat", scan_seq.FLAT)[1]), "sensor_speed": 1, "averaged": average,
                                                          "from_far_end": True}, indent=1) + "\n")
             self._develop_frames(out, run, passes, captured, paths, average)
             self._emit("scan", "done")

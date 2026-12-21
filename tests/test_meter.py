@@ -128,6 +128,17 @@ class PerChannel(unittest.TestCase):
         self.assertEqual(meter.channel_exposures(peak, brighter), (3, 4, 8))
         self.assertLess(meter.channel_limits(peak, open_unit=brighter)[2], meter.channel_limits(peak)[2])
 
+    def test_a_lower_shading_level_shortens_the_limits(self):
+        """A 135i's shading table brings open light 22 to 25 % lower than the 135's: the same sample is that much more
+        of the light, and its exposure that much shorter. With the 135's level the first 135i owner's strip got 4.8
+        for red, where 3.9 keeps its thinnest place below HEADROOM (2026-12-21)."""
+        from optiscan import models
+        peak, light = (37790, 16941, 10237), (20096, 27599, 25067)   # the owner's preview, frame 1, and his white line
+        self.assertEqual(meter.frame_plan(peak, 8, light)["limits"], [4.8, 9.8, 12])
+        own = meter.frame_plan(peak, 8, light, scan.flat(models.OF135I)[1])
+        self.assertEqual(own["exposure"], 3.9)
+        self.assertEqual(meter.frame_plan(peak, 8, light, scan.FLAT[1]), meter.frame_plan(peak, 8, light))
+
     def test_open_light_from_a_white_line(self):
         import os, tempfile
         factory = [round(u / k) for u, k in zip(meter.OPEN_UNIT, meter.WHITE_LINE_SCALE)]

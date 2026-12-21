@@ -150,13 +150,16 @@ STEP_BETWEEN = 0.1  # exposures between the whole ones are given in these steps 
 APART = 1.3         # a longer pass for a colour is worth its time only if it is this much longer than the one before
 
 
-def channel_limits(peak, most: float = max(CHANNEL_EXPOSURES), open_unit=OPEN_UNIT) -> tuple:
+def channel_limits(peak, most: float = max(CHANNEL_EXPOSURES), open_unit=OPEN_UNIT, level=None) -> tuple:
     """Longest exposure each colour can take in a pass frame by frame, as a number between the whole ones (down to
     STEP_BETWEEN, 1 to `most`): the thinnest place of the picture (`peak`, as for channel_exposures) has to stay
-    below HEADROOM of the pixel's well and of the converter's scale, whichever ends first."""
+    below HEADROOM of the pixel's well and of the converter's scale, whichever ends first. `level`: the shading
+    table's level of the pass `peak` was measured in, what open light reads there (scan.FLAT[1] on the 135,
+    scan.flat(model) on others: on a 135i 22 to 25 % lower, so the same sample is that much more light)."""
+    level = level or scan.FLAT[1]
     out = []
     for c, v in enumerate(peak):
-        share = max(v, 1) / scan.FLAT[1][c]
+        share = max(v, 1) / level[c]
         well = HEADROOM * WELL / (share * open_unit[c])
         converter = HEADROOM * FULL_SCALE / (share * PASS_LINE_GAIN)
         steps = int(min(well, converter) / STEP_BETWEEN + 1e-9)
@@ -164,12 +167,12 @@ def channel_limits(peak, most: float = max(CHANNEL_EXPOSURES), open_unit=OPEN_UN
     return tuple(int(e) if e == int(e) else e for e in out)
 
 
-def frame_plan(peak, most: float = max(scan.EXPOSURES), open_unit=OPEN_UNIT) -> dict:
+def frame_plan(peak, most: float = max(scan.EXPOSURES), open_unit=OPEN_UNIT, level=None) -> dict:
     """For a frame scanned on its own: "exposure", the longest all three colours can take (channel_limits, at
     most `most`), and "sweep", the passes that give each colour its own light: that one, then one at the limit of
     each colour that can take at least APART times the pass before (red runs full first on colour negative film,
     so these are the passes for green and for blue)."""
-    limits = channel_limits(peak, open_unit=open_unit)
+    limits = channel_limits(peak, open_unit=open_unit, level=level)
     base = min(most, min(limits))
     sweep = [base]
     for e in sorted(set(limits)):

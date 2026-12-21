@@ -292,7 +292,8 @@ class Driver135i(Driver):
                     self._strip = (run, out)
                 back = bool(preview.get("reverse"))
                 self._emit("scan", "develop")
-                raw = narrowed(out / "sensor.raw", out / "pass.raw", {"dpi": preview["dpi"], **({"reverse": True} if back else {})})
+                raw = narrowed(out / "sensor.raw", out / "pass.raw", {"dpi": preview["dpi"], **({"reverse": True} if back else {}),
+                                                                      "table_level": list(run.flat[1])})  # for the exposures of the frames (meter.frame_plan)
                 (out / "sensor.raw").unlink()
                 if back:
                     whole_pass(raw, preview)
