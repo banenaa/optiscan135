@@ -201,4 +201,5 @@ places `app/desktop.py` names for each system.
 | the window and the menus | `packaging/optiscan_app.py` |
 | frames for another program | `app/handover.py` |
 | the 135i | `optiscan/models.py`, `of135i.py`, `driver135i.py`, `toggle.py` |
+| the 8200i Ai (a trial: only the scanner tester sends it, one command at a time) | `optiscan/of8200i.py`, `driver8200i.py`; `tools/tester/drive.py`; [protocol.md](protocol.md), "The OpticFilm 8200i Ai" |
 | working without a scanner | `SimulatedDriver` in `app/scanner.py`; `app/server.py --simulate <pass.raw>` |
