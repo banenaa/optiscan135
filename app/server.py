@@ -580,8 +580,8 @@ class Scan:
 
     def put_cut(self, windows, origin=None) -> None:
         """Keeps `windows` as the person's cut (ValueError if they are not sound). `origin[i]` is the number of the frame
-        that the new frame i + 1 comes from (None for a new one); the settings of edit.json follow it. Without it frame i keeps
-        its settings while there is such a frame. The caller opens the scan again."""
+        that the new frame i + 1 comes from (None for a new one); the settings of edit.json and the records of turns.json
+        follow it. Without it frame i keeps them while there is such a frame. The caller opens the scan again."""
         windows = validate_windows(windows, self.pass_lines(), self.width, self.dpi)
         if origin is None:
             origin = [i if i <= len(self.windows) else None for i in range(1, len(windows) + 1)]
@@ -591,6 +591,10 @@ class Scan:
             moved = {str(i): self.edits[str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in self.edits}
             self.edits = moved
             scanner.write_atomic(self.dir / "edit.json", json.dumps({"frames": moved}, indent=1))
+            by = self.turned_by()
+            turned = {str(i): by[str(n)] for i, n in enumerate(origin, 1) if n is not None and str(n) in by}
+            if turned != by:
+                scanner.write_atomic(self.dir / TURNS_FILE, json.dumps(turned, indent=1))
             scanner.write_atomic(self.dir / CUT_FILE, json.dumps({"windows": [list(w) for w in windows]}))
 
     def auto_cut(self, trim: float = 0.0) -> dict:
