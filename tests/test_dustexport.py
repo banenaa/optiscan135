@@ -557,6 +557,37 @@ class Damaged(Bed):
         self.assertIn("invalid protobuf", self.scan.export_dust["unrepaired"][0]["why"])
 
 
+class Together(Bed):
+    """Scan.export_many: each file of the formats exported at once is, byte for byte, the file of that format exported
+    alone. Two TIFFs or a TIFF with a JPEG take other ways through it than one format does: the frame developed once
+    for one space, or rendered once and burned for both."""
+
+    def same_as_alone(self, formats, n=1):
+        alone = {}
+        for fmt in formats:
+            path = self.export(fmt, n)
+            alone[fmt] = path.read_bytes()
+            path.unlink()  # the export at once writes its own files
+        out = self.scan.export_many([n], [{"format": fmt} for fmt in formats])
+        self.assertEqual([o["format"] for o in out], list(formats))
+        for o in out:
+            self.assertEqual(len(o["files"]), 1, o)
+            self.assertEqual((self.folder / o["files"][0]).read_bytes(), alone[o["format"]], o["format"])
+        self.assertEqual(self.scan.export_state, {"running": False})
+
+    def test_formats_at_once_are_the_formats_alone(self):
+        self.same_as_alone(FORMATS)
+        self.same_as_alone(("tiff", "jpeg"))  # one space: one frame for both files
+        self.same_as_alone(("tiff", "tiff-prophoto"))  # both spaces: one render, two burns
+
+    def test_with_a_repair_a_turn_and_the_other_side_of_the_film(self):
+        self.scan = self.open(mirror=True)
+        self.marks.put(1, {"marks": [MARK]})
+        self.scan.put_frame_settings(1, {**self.scan.settings(1), "rotation": 90})
+        self.same_as_alone(FORMATS)
+        self.assertEqual(self.scan.export_dust, {"repaired": [1], "unrepaired": []})
+
+
 class Page(unittest.TestCase):
     """The text of the page's scripts: what they have to do for the repair."""
 
