@@ -27,7 +27,7 @@ from . import motor_tables, moves, session
 from .scan import STATUS_BACK, STATUS_BACK_ANY_CUT, STATUS_BACK_AT_ONCE, STATUS_BACK_CUT
 from .sequence import (
     FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, REG31, REG_STATUS, STANDBY, STATUS_IDLE,
-    TABLE_ADDRESSES, Aborted, Sequence, differences,
+    TABLE_ADDRESSES, Aborted, Sequence, differences, unit_variants,
 )
 
 STEPS = 3090
@@ -182,7 +182,7 @@ class Quit135i(Quit):
             self.where = "lamp off"
             self.write((0x03, 0x00))
             self.write((0x03, 0x00))
-            self.set_bit(STANDBY, False, reg31)
+            self.set_bit(STANDBY, False, unit_variants(0x31, reg31))
             lit = ()
         else:
             lit = (idle | LAMP,)
@@ -200,7 +200,7 @@ class Quit135i(Quit):
         if self.to_standby:
             if self.holder:
                 self.sleep(PAUSE_135I_BEFORE_STANDBY)
-            self.set_bit(STANDBY, False, reg31 & ~STANDBY[1])
+            self.set_bit(STANDBY, False, unit_variants(0x31, reg31 & ~STANDBY[1]))
         return {"move_seconds": self.move_seconds, "status": self.status}
 
     def _move(self) -> None:

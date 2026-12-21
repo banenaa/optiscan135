@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import load as load_seq
 from . import models, quit as quit_seq, runlog, scan as scan_seq, session, start as start_seq, toggle
-from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, STATUS_IDLE, Aborted, Cancelled
+from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, STATUS_IDLE, Aborted, Cancelled, same_unit
 
 # What is read to tell the stage. The vendor's program reads the gpio and regs 0x37, 0x101 before its start, and
 # regs 0x31, 0x100, 0x101 whenever it is idle; reg 0x32 before every use of the sensors. The others are what the
@@ -37,7 +37,7 @@ STANDBY_LOW = {True: 0x77, False: 0x7F}  # reg 0x31 as quit.Quit135i leaves it, 
 REG31_AWAKE = 0xF7
 REG32_LOADED = (0x05, 0x1D)  # after the load that follows a cold start, and a warm one
 REG32_AFTER_SCAN = quit_seq.REG32_135I_SCAN  # after a first scan of a session, at 3600 and at 1200
-EJECT_BYTE = 0x44
+EJECT_BYTE = 0x44  # 48 on a third owner's unit, whose third film button sends 28 for the first unit's 04 (buttons)
 DPIS = (3600, 1200)
 CUT_FROM_DPI = 6  # a scan is stopped no earlier than a sixth of an inch into its pass: 600 lines at 3600 dpi. The
 # recorded stops are all far along the strip; a 135 stopped in its first lines, the holder still on the home sensor,
@@ -73,30 +73,33 @@ def stage(state: dict) -> tuple[str, str]:
     if reg101 & MOTORENB:
         return "other", "the motor is running (reg 0x101 bit 0)"
     asleep = not reg31 & 0x80  # the standby bit low: just switched on, or closed by the program
-    if state.get("033", 0) & 0x80 and (reg101 & ~LAMP, reg31) == (STATUS_IDLE, REG31_AWAKE) and reg32 in REG32_LOADED:
+    # regs 0x37 and 0x31 are judged without the pins that differ from unit to unit (sequence.UNIT_PINS)
+    awake = same_unit(0x31, reg31, REG31_AWAKE)
+    if state.get("033", 0) & 0x80 and reg101 & ~LAMP == STATUS_IDLE and awake and reg32 in REG32_LOADED:
         # the load writes reg 0x33 = 0e as its last step and the start 8e: an owner's 135i, 2026-12-20
         return "other", "the load of the holder stopped on its way; switch the scanner off, wait 30 seconds and switch it on"
-    if (gpio in (0x00, 0x01) and reg37 == start_seq.COLD_135I[0x37] and reg101 == start_seq.COLD_135I[0x101] | LOADER):
+    if gpio in (0x00, 0x01) and same_unit(0x37, reg37, start_seq.COLD_135I[0x37]) and reg101 == start_seq.COLD_135I[0x101] | LOADER:
         return "cold, holder", "no recording of a 135i starts with a holder in it: take it out, or bring it out"
     if asleep or reg101 & ~LOADER == start_seq.COLD_135I[0x101]:
         try:
             kind = start_seq.start_kind_135i(gpio, reg37, reg101)
         except ValueError as e:
             return "other", str(e)
-        if kind != "cold" and reg31 != STANDBY_LOW[kind == "warm, holder"]:
+        if kind != "cold" and not same_unit(0x31, reg31, STANDBY_LOW[kind == "warm, holder"]):
             return "other", "reg 0x31 = %02x: not as the quit leaves a scanner" % reg31
         return kind, ""
     # after a start the program reads nothing until the holder is pushed in: only regs 0x32 and 0x101 are known
     if reg101 == start_seq.STATUS_NO_HOLDER and reg32 == start_seq.PINS_135I[False][1]:
         return "started", ""
     # the holder pushed in before the load was asked for (an owner's scanner, 2026-12-19): the signal waits unread
-    if reg101 == STATUS_IDLE and (reg31, reg32) == start_seq.PINS_135I[True] and reg100 == 0xF0:
+    pins = same_unit(0x31, reg31, start_seq.PINS_135I[True][0])
+    if reg101 == STATUS_IDLE and pins and reg32 == start_seq.PINS_135I[True][1] and reg100 == 0xF0:
         return "started, holder in", ""
-    if reg101 == STATUS_IDLE | FEEDFSH and (reg31, reg32 | 0x04) == start_seq.PINS_135I[True]:
+    if reg101 == STATUS_IDLE | FEEDFSH and pins and reg32 | 0x04 == start_seq.PINS_135I[True][1]:
         return "brought out", ""
     if reg101 == STATUS_IDLE | FEEDFSH and reg32 == load_seq.REG32_135I_WARM:
         return "started, holder", ""
-    if (reg31, reg100) != (REG31_AWAKE, 0xF0):  # the idle reads of the program with a holder inside
+    if not awake or reg100 != 0xF0:  # the idle reads of the program with a holder inside
         return "other", "regs 0x31 = %02x and 0x100 = %02x are on no recording of an idle scanner" % (reg31, reg100)
     lamp_off = reg101 & ~LAMP
     if lamp_off == STATUS_IDLE and reg32 in REG32_LOADED:
@@ -190,12 +193,13 @@ class Run:
     def load(self, wait_seconds: float, wait=None) -> dict:
         """`wait(io, seconds)`: another wait for the insert signal than load.wait_for_insert (one that can be
         cancelled: optiscan/driver135i.py)."""
-        wait = wait or (lambda io, seconds: load_seq.wait_for_insert(io, seconds, self.clock))
+        wait = wait or (lambda io, seconds, by_status=False: load_seq.wait_for_insert(io, seconds, self.clock, by_status=by_status))
 
         def prepare(io, name):
             io.join()
             self.say(f"push the holder in until it stops (waiting {wait_seconds:.0f} s for the scanner's signal)")
-            if not wait(io, wait_seconds):
+            # a holder at the slot counts as pushed in where the start left none there (load.wait_for_insert)
+            if not wait(io, wait_seconds, name in ("started", "started, holder in")):
                 raise Aborted("before any write: no insert signal came")
             self.sleep(load_seq.PAUSE_AFTER_SIGNAL)
             state = tuple(io.read_reg(reg, BREQUEST) for reg in load_seq.AFTER_START_REGS)

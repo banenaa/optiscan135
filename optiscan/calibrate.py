@@ -27,7 +27,7 @@ import struct
 import time
 
 from . import afe, init, models, session
-from .sequence import BUFEMPTY, FEEDFSH, LAMP, LOADER, REG31, REG_STATUS, SCANFSH, START, STATUS_IDLE, Aborted, Sequence, Write, differences
+from .sequence import BUFEMPTY, FEEDFSH, LAMP, LOADER, REG31, REG_STATUS, SCANFSH, START, STATUS_IDLE, Aborted, Sequence, Write, differences, unit_variants
 
 REG32_TABLE, REG32_HOME = 0x9F, 0x9D
 DATA_READY_SECONDS = 1.0  # the vendor's limit for the first data of a scan
@@ -347,7 +347,7 @@ class FrontEnd(Sequence):
         self.send(session._end_access(0x0D))
         self.expect(REG_STATUS, self.idle)
         self.text("003=30", "003=30")
-        self.write((0x31, self.expect(0x31, REG31) | 0x80))
+        self.write((0x31, self.expect(0x31, *(unit_variants(0x31, REG31) if self.model is models.OF135I else (REG31,))) | 0x80))
         self.sleep(PAUSE_LAMP)
         self.send(session._end_access(self.shape.access))
         table, reg32 = self.shape.mode_table, int(self.shape.reg32[1][-2:], 16)

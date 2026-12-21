@@ -457,7 +457,9 @@ Other things read on the way:
 - `CAfe::MeasureOffset(level)` (level x (InputRng + 1) x 5.0 / (192.0 x gain))
   is not what gives the steps of 4 and 5: its results are one count too high.
 - `WhiteShading` calls `CAfe::AdjustGain(percent)` with `POSTGAIN` (100, 100,
-  100): no change. It logs `PreLineAutoGain` / `PostLineAutoGain`.
+  100): no change for most codes, but on a third owner's 135i it wrote the red gain once more a step lower after the
+  white lines (30 to 2f, 33 to 32; 2026-12-20, `journal/2026-12-21/135i-jlwilliamsomaha.md`): it rounds down for
+  some codes. Ours does not send it. It logs `PreLineAutoGain` / `PostLineAutoGain`.
 - `SetDarkShading` writes dark + config `AddDark` and gain 0x4000 (0x2000 if
   the chip's GAIN4 bit is clear), then `SmoothDarkShading` if
   `PixelDarkFilter` asks for it.
@@ -3947,6 +3949,42 @@ infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model
   which the editor does not offer.
 - **Not known** (a scanner's to answer): which of the two reg 0x101 reads; the level of the infrared white lines
   at our gain codes on another scanner; whether the infrared pass back lies on the colour as the 135's passes do.
+
+#### Pins that differ from one 135i to another (2026-12-21)
+
+A third owner's 135i (Apple silicon Mac, QuickScan Plus 2.8.8.1, Scanner Tester 0.5.0; `local/owners/135i-jlwilliamsomaha`,
+the analysis in `journal/2026-12-21/135i-jlwilliamsomaha.md`) reads two registers otherwise than the first owner's:
+
+| Reading | First unit | Second unit | Third unit |
+|---|---|---|---|
+| reg 0x37 at power-on | 15 | 15 | 14 (bit 0 never set; 34, 74, b4 later) |
+| reg 0x31, no holder | ff / 7f | fe | fe / 7e |
+| reg 0x31, holder in | f7 / 77 | f7 | fe / 7e (bit 3 never low, 1061 reads) |
+| reg 0x101, first read after power-on | 40 | 40 | d0 |
+| the Eject button, interrupt byte | 44 | | 48 |
+| the third film button | 04 | | 28 |
+| a holder pushed in | 08 | 08 | no byte (eleven pushes) |
+
+The vendor's program writes these registers back as it read them (reg 0x31 with only the standby bit changed: fe and 7e
+on the third unit), so its sequences are the same on all three. Ours now are too: `sequence.UNIT_PINS` names reg 0x37
+bit 0 and reg 0x31 bits 0 and 3, the 135i's checks (`start.start_kind_135i`, `ColdStart135i`, `BringOut135i`,
+`load.Load135i`, `quit.Quit135i`, `calibrate.FrontEnd`, `of135i.stage`) take them either way, and `Sequence.set_bit`
+writes what was read. Bit 3 of reg 0x31 therefore no longer tells a holder from none; the status (reg 0x101) and reg 0x32
+still do. With the readings taken so, the third unit's start (no holder, and with the holder at the slot), load, scan
+at 3600 and 1200, scan with infrared (Toggle), stop in a pass and quit are the recorded ones
+(`tests/test_135i_units.py` replays the start, the load and the quit; the scan was checked in scratch).
+
+A holder pushed in sends no interrupt byte on that unit. The program there clears bit 6 of reg 0x35 (`0x35 = bb`,
+`CAsic::LoaderEjectSel`) and reads regs 0x35 and 0x32 every 0.9 s: bit 6 of reg 0x32 then reads 1 with no holder at the
+slot and 0 with one, and it loads 0.5 s after the change. Ours does not write reg 0x35: where its start left no holder
+at the slot (stages "started" and "started, holder in") the load's wait takes reg 0x101 with the loader bit as the push
+(`load.wait_for_insert(by_status=True)`), reads only. Its settings keys (`LoaderEjectSwitch`, `LoaderReadyReg`) are not in
+our copy of the 135i's plist (2.8.8.2): his file most likely differs; not seen.
+
+Still refused on it, as on any 135i, before any write: a start with reg 0x101 = f0 or e0 (the holder pulled out by hand
+after a quit or a stop: the program sends a way back to the home sensor there, 0.23 s) and with reg 0x37 = 74 (bit 6;
+also 75 on the first unit, never a start of ours). The vendor's own load fails on it when nobody pushes the holder
+(f8 after the way in, then a 3090-step move out), as ours did twice on the first unit.
 
 #### Trials by owners, written 2026-12-19
 

@@ -130,13 +130,15 @@ class Real:
                 return self._run_8200i(io, command, out, progress, cancelled)
             run = of135i.Run(io, out, say=said.append)
 
-            def wait(io, seconds):
+            def wait(io, seconds, by_status=False):
                 end = time.monotonic() + seconds
                 while time.monotonic() < end:
                     if cancelled and cancelled():
                         raise Aborted("before any write: the wait for the holder was cancelled")
                     got = io.read_interrupt(500)
                     if got == load_seq.INSERT_SIGNAL:
+                        return True
+                    if got is None and by_status and load_seq.holder_at_slot(io):  # a 135i that sends no byte for it
                         return True
                     if got is not None:
                         raise Aborted(f"before any write: the scanner sent the signal {got:02x}, not the one of a holder pushed in")

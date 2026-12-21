@@ -38,7 +38,8 @@ import time
 from . import models, motor_tables, moves
 from .sequence import (
     BUFEMPTY, FEEDFSH, HOME_SENSOR, LAMP, LOADER, LOADER_INTERRUPT, MOTORENB, PAUSE_AFTER_STOP,
-    PWRBIT, REG31, REG_STATUS, SCANFSH, STATUS_IDLE, TABLE_ADDRESSES, Aborted, Sequence, differences,
+    PWRBIT, REG31, REG_STATUS, SCANFSH, STATUS_IDLE, TABLE_ADDRESSES, Aborted, Sequence, differences, same_unit,
+    unit_variants,
 )
 from .tables import BASE_REGS, EXT_REGS
 
@@ -109,15 +110,28 @@ def after_eject_problem(state: tuple, holder: bool | None = True) -> str | None:
     return "the scanner is not as the eject leaves it: " + differ if differ else None
 
 
-def wait_for_insert(io, seconds: float, clock=time.monotonic, drop_others: bool = False) -> bool:
+def holder_at_slot(io) -> bool:
+    """Whether reg 0x101 has the loader's sensor on (a holder at the slot) and the motor off. Read only."""
+    status = io.read_reg(REG_STATUS, 0xA0)
+    return bool(status & LOADER) and not status & MOTORENB
+
+
+def wait_for_insert(io, seconds: float, clock=time.monotonic, drop_others: bool = False, by_status: bool = False) -> bool:
     """Wait for the insert signal on the interrupt endpoint. `io.read_interrupt`
     returns one byte, or None when nothing came in its timeout. Another byte
     stops the wait, as no recording has one; with `drop_others` (after the
-    eject, where the person may press a button of the scanner) it is let pass."""
+    eject, where the person may press a button of the scanner) it is let pass.
+
+    `by_status` (a 135i started with no holder): reg 0x101 showing the holder at the slot counts as the signal too. A
+    third owner's 135i sent no byte for a holder pushed in, eleven times out of eleven; the vendor's program on it
+    found the holder by reading (reg 0x32 there) and loaded 0.5 s later (docs/protocol.md, "Pins that differ from
+    one 135i to another")."""
     end = clock() + seconds
     while clock() < end:
         got = io.read_interrupt(500)
         if got is None:
+            if by_status and holder_at_slot(io):
+                return True
             continue
         if got != INSERT_SIGNAL:
             if drop_others:
@@ -250,6 +264,9 @@ def after_start_problem_135i(state: tuple, warm: bool = False) -> str | None:
     with the holder pushed in afterwards; `warm`: the start with the start-up move (start.ColdStart135i)."""
     if state[-1] & MOTORENB:
         return "the motor is running (reg 0x101 bit 0)"
+    i = AFTER_START_REGS.index(0x31)
+    if same_unit(0x31, state[i], REG31):  # the pins of the unit (sequence.UNIT_PINS)
+        state = (*state[:i], REG31, *state[i + 1:])
     differ = differences(AFTER_START_REGS, state, AFTER_WARM_START_135I if warm else AFTER_START_135I)
     return "the scanner is not as the start and a holder pushed in leave it: " + differ if differ else None
 
@@ -314,7 +331,7 @@ class Load135i(Load):
         lights = ((0x36, 0xFC), (0x3A, 0x00), (0x36, 0xFC), (0x33, 0x0E))
         for pair in lights:
             self.write(pair)
-        self.expect(0x31, REG31)
+        self.expect(0x31, *unit_variants(0x31, REG31))
         self.expect(0x100, REG100)
         self.expect(REG_STATUS, self.idle_status)
         if self.warm:

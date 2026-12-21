@@ -183,13 +183,15 @@ class Driver135i(Driver):
         if after_eject or signalled:
             raise Refused("the load after an eject is not written for a 135i: switch it off for 30 s and on, then Connect")
 
-        def wait(io, seconds: float) -> bool:
+        def wait(io, seconds: float, by_status: bool = False) -> bool:
             end = self._clock() + seconds
             while self._clock() < end:
                 if self._cancel.is_set():
                     raise Aborted("before any write: cancelled")
                 got = io.read_interrupt(500)
                 if got == load_seq.INSERT_SIGNAL:
+                    return True
+                if got is None and by_status and load_seq.holder_at_slot(io):  # a unit that sends no byte for it
                     return True
                 if got is not None:
                     raise Aborted(f"before any write: the interrupt endpoint sent {got:02x}, the recordings have 08")

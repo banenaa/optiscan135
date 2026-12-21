@@ -44,7 +44,7 @@ class Stage(unittest.TestCase):
             ({**LOADED, "032": 0x1D, "033": 0x8E}, "the load of the holder stopped"),
             ({**LOADED, "100": 0xF3}, "idle scanner"),
             ({**LOADED, "032": 0x9D}, "on no recording"),
-            ({**AFTER_SCAN, "031": 0x7F}, "not as the quit leaves"),
+            ({**AFTER_SCAN, "031": 0x75}, "not as the quit leaves"),  # 7f passes: bit 3 is a pin of the unit (UNIT_PINS)
             ({**COLD, "037": 0x21}, "on no recording"),
         ):
             name, why = of135i.stage(state)

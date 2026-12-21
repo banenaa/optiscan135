@@ -22,6 +22,25 @@ PWRBIT, BUFEMPTY, FEEDFSH, SCANFSH, LOADER, LAMP, MOTORENB = 0x80, 0x40, 0x20, 0
 STATUS_IDLE = PWRBIT | BUFEMPTY | SCANFSH | LOADER  # 0xd8, the holder at the slot, the lamp off (0xdc with it on)
 REG31 = 0xF7  # reg 0x31 with a holder in (after the load and after a scan)
 
+# Pins of a 135i that are not the same on every unit (docs/protocol.md, "Pins that differ from one 135i to another"):
+# reg 0x37 bit 0 (15 at power-on on two units, 14 on a third) and reg 0x31 bits 0 and 3 (ff with no holder and f7
+# with one on the first unit; fe and f7 on the second; fe with and without on the third). A 135i's sequences take
+# these bits as they read them, and what they write there is what was read (Sequence.set_bit), as the vendor's
+# program does. Never applied to the 135.
+UNIT_PINS = {0x31: 0x09, 0x37: 0x01}
+
+
+def unit_variants(reg: int, value: int) -> tuple:
+    """`value` of reg `reg` with its UNIT_PINS either way: what a 135i may read for it."""
+    pins = UNIT_PINS.get(reg, 0)
+    return tuple(sorted({value & ~pins | p for p in range(256) if not p & ~pins}))
+
+
+def same_unit(reg: int, got: int, recorded: int) -> bool:
+    """Whether `got` is `recorded` but for UNIT_PINS of reg `reg` (a 135i)."""
+    pins = UNIT_PINS.get(reg, 0)
+    return got | pins == recorded | pins
+
 # Register bits named in the vendor config (ScanInfoVID_07B3_PID_1422.plist).
 STANDBY = (0x31, 0x80)           # StandbyReg "0x31,0x80"
 HOME_SENSOR = (0x32, 0x02)       # LoaderHomeSensorReg "0x32,0x02,0"
@@ -172,9 +191,10 @@ class Sequence:
         if reply != b"\x00":
             raise Aborted(f"{self.where}: read 0x8e/0x0000 gave {reply.hex()}")
 
-    def set_bit(self, reg_mask: tuple[int, int], on: bool, known: int) -> None:
+    def set_bit(self, reg_mask: tuple[int, int], on: bool, known: int | tuple) -> None:
+        """Reads the register, refuses a value not `known` (one value or several), writes it back with the bit."""
         reg, mask = reg_mask
-        value = self.expect(reg, known)
+        value = self.expect(reg, *(known if isinstance(known, tuple) else (known,)))
         self.write((reg, value | mask if on else value & ~mask))
 
     def upload(self, address: int, data: bytes) -> None:

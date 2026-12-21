@@ -48,7 +48,7 @@ from . import models, motor_tables, moves
 from .sequence import (  # noqa: F401  (re-exported: tests and __main__ use them from here)
     BREQUEST, BUFEMPTY, FEEDFSH, HOME_SENSOR, LOADER, LOADER_INTERRUPT, MOTORENB,
     PAUSE_AFTER_STOP, PWRBIT, REG_STATUS, SCANFSH, STANDBY, START, TABLE_ADDRESSES,
-    Aborted, BEFORE_ANY_WRITE, Bulk, Sequence, Write, emergency_stop,
+    Aborted, BEFORE_ANY_WRITE, Bulk, Sequence, Write, emergency_stop, same_unit, unit_variants,
 )
 from .tables import BASE_REGS, EXT_REGS
 
@@ -224,9 +224,9 @@ def start_kind_135i(gpio: int, reg37: int, reg101: int) -> str:
     else raises ValueError with the reason."""
     if reg101 & MOTORENB:
         raise ValueError("the motor is running (reg 0x101 bit 0)")
-    if gpio not in (0x00, 0x01) or reg37 & ~REG37_135I_KEPT != COLD_135I[0x37]:
+    if gpio not in (0x00, 0x01) or not same_unit(0x37, reg37 & ~REG37_135I_KEPT, COLD_135I[0x37]):
         raise ValueError("gpio %02x and reg 0x37 = %02x are on no recording of a start" % (gpio, reg37))
-    if reg37 == COLD_135I[0x37] and reg101 == COLD_135I[REG_STATUS]:
+    if same_unit(0x37, reg37, COLD_135I[0x37]) and reg101 == COLD_135I[REG_STATUS]:
         return "cold"
     if reg101 == COLD_135I[REG_STATUS] | LOADER:
         raise ValueError("a holder is at the slot of a scanner just switched on: no recording of a 135i starts "
@@ -280,8 +280,8 @@ class ColdStart135i(ColdStart):
         self.sleep(PAUSE_135I_BEFORE_WRITES)
         self._to_the_sensors(reg37)
         reg31, reg32 = (PINS_135I_WARM if self.holder else PINS_135I)[self.holder]
-        self.set_bit(STANDBY, False, reg31)
-        self.set_bit(STANDBY, True, reg31 & ~STANDBY[1])
+        self.set_bit(STANDBY, False, unit_variants(0x31, reg31))
+        self.set_bit(STANDBY, True, unit_variants(0x31, reg31 & ~STANDBY[1]))
         self.set_bit(HOME_SENSOR, False, reg32)
         self.expect(REG_STATUS, STATUS_HOLDER)  # the home sensor selected: the bit is set with no holder
         self.write((0x36, 0xFC))
@@ -349,20 +349,20 @@ class BringOut135i(ColdStart135i):
         self.holder, self.idle_status, self.kind = True, STATUS_HOLDER, "brought out" if self.again else "cold, holder"
         reg31, reg32 = PINS_135I[True]
         if self.again:
-            self.expect(0x31, reg31)
+            self.expect(0x31, *unit_variants(0x31, reg31))
             self.expect(0x32, *self._pins(reg32))
             self.expect(REG_STATUS, STATUS_HOLDER | FEEDFSH)
         else:
             gpio = self.io.read_gpio(BREQUEST)
             self.sleep(PAUSE_135I_AFTER_GPIO)
             reg37, reg101 = self.read(0x37), self.read(REG_STATUS)
-            if gpio not in (0x00, 0x01) or (reg37, reg101) != (COLD_135I[0x37], COLD_135I[REG_STATUS] | LOADER):
+            if gpio not in (0x00, 0x01) or not same_unit(0x37, reg37, COLD_135I[0x37]) or reg101 != COLD_135I[REG_STATUS] | LOADER:
                 raise Aborted(BEFORE_ANY_WRITE + ": gpio %02x, reg 0x37 = %02x, 0x101 = %02x: not a scanner just switched "
                               "on with a holder in it" % (gpio, reg37, reg101))
             self.sleep(PAUSE_135I_BEFORE_WRITES)
             self._to_the_sensors(reg37)
-            self._bit(STANDBY, False, reg31)
-            self._bit(STANDBY, True, reg31 & ~STANDBY[1])
+            self._bit(STANDBY, False, *unit_variants(0x31, reg31))
+            self._bit(STANDBY, True, *unit_variants(0x31, reg31 & ~STANDBY[1]))
             self._bit(HOME_SENSOR, False, *self._pins(reg32))
             self.beyond_home = self.expect(REG_STATUS, STATUS_HOLDER, STATUS_NO_HOLDER) == STATUS_NO_HOLDER
             self.write((0x36, 0xFC))
