@@ -184,6 +184,8 @@ Telling other people with this scanner about it helps as much.
   every fact: Plustek's driver read in Ghidra, recordings of its USB traffic, and trials on the
   scanner.
 - [docs/editor.md](docs/editor.md): what the parts of the editor do.
+- [docs/architecture.md](docs/architecture.md): how the parts fit together, the route from Preview to
+  an exported file, and where a change belongs.
 - [docs/plan.md](docs/plan.md): what comes next.
 - [CONTRIBUTING.md](CONTRIBUTING.md): running the tests and the editor without a scanner, and the
   rules for anything that moves the motor.
