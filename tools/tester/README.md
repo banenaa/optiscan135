@@ -98,6 +98,13 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.9.0** (2026-12-21). After the first owner's run of 0.8.0, in which every step went through on a real 135i. The driver
+  inside has what that run asked for: a load whose rollers missed the holder can be made again, the scanner is known after
+  a holder taken out and put back, after a stopped scan and after an eject, and the passes of a strip are planned so that
+  no frame loses its edge. Ticked now is what tries that: three loads in a row, the holder taken out and put back, a scan
+  with an eject twice, a scan stopped early twice, the two frames again, and two new rounds: a strip of six frames, and a
+  frame at exposures 1, 2 and 4. About 35 minutes. What has gone through before is still there, not ticked. The 8200i's
+  trials are unchanged. Run only on the made-up scanner.
 - **0.8.0** (2026-12-21). What is still not known of the 135i, in thirteen steps; about 45 minutes with all of them, and
   they can be made in several sittings. New: the start, the load and the way out three times without switching off
   (the load stopped in two of five tries on one scanner); a start with the holder in the slot and closed again; two

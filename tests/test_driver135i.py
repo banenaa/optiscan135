@@ -284,6 +284,15 @@ class RoundsOfTheTester(unittest.TestCase):
             for p, (y0, y1) in zip([p for p in r["passes"] if not p.get("crossing")], [frames.WINDOWS[n][:2] for n in (4, 1, 1)]):
                 self.assertTrue(p["at_line"] < y0 and p["at_line"] + p["lines"] + framescan.FAR_END_EARLY > y1)
             self.assertNotIn("stay", r["passes"][-1])          # the chip brings the holder home
+        for name, order in (("six", [(6, 1, True), (5, 1, True), (4, 1, True), (3, 1, True), (2, 1, True), (1, 1, True)]),
+                            ("sweeps", [(5, 1, True), (5, 2, False), (5, 4, True), (2, 1, True)])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                _, r = self.round_(folder, name)
+                numbers = [n for n, _ in strip135i.SWEEPS[name]]
+                made = [p for p in r["passes"] if not p.get("crossing")]
+                self.assertEqual([(numbers[p["frame"] - 1], p["exposure"], p.get("reverse", False)) for p in made], order)
+                files = sorted(p.name for p in (Path(folder) / "out/frames").glob("frame-*.raw") if not p.name.endswith("-sensor.raw"))
+                self.assertEqual(len(files), len(r["passes"]), files)   # the crossings too
         with tempfile.TemporaryDirectory() as folder:
             _, r = self.round_(folder, "infrared")
             self.assertEqual([p["dpi"] for p in r["passes"] if p.get("infrared")], [1800])

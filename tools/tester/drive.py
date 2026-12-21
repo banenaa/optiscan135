@@ -13,13 +13,13 @@ from pathlib import Path
 
 # command of a trial -> the driver's step it stands for (optiscan/models.py: STEPS)
 GATE = {"start": "start", "load": "load", "scan:1200": "scan", "scan:3600": "scan", "scan:cancel": "scan", "infrared": "infrared", "eject": "eject", "quit": "quit", "out": "out",
-        "strip:preview": "preview", "strip:frames": "preview", "strip:infrared": "preview", "strip:cancel": "preview",
+        "strip:preview": "preview", "strip:frames": "preview", "strip:six": "preview", "strip:sweeps": "preview", "strip:infrared": "preview", "strip:cancel": "preview",
         "start8200": "8200i-start", "scan8200:600": "8200i-scan", "scan8200:1200": "8200i-scan",
         "scan8200:3600": "8200i-scan", "scan8200:cancel": "8200i-scan", "scan8200:infrared": "8200i-infrared"}
 OPENS = {"preview": "preview,frames"}   # the lock opened for a command, where it is more than its step (a strip: the pass and the way back)
 NAMES = {"stage": "Read the state", "start": "Start the scanner", "load": "Take the holder in", "scan:1200": "Scan at 1200 dpi",
          "scan:3600": "Scan at 3600 dpi", "scan:cancel": "Scan and stop early", "infrared": "Scan with infrared", "eject": "Eject the holder", "quit": "Bring the holder out", "out": "Move the holder an inch out",
-         "strip:preview": "Make a preview", "strip:frames": "Scan two frames", "strip:infrared": "Scan a frame and its infrared", "strip:cancel": "Preview and stop early",
+         "strip:preview": "Make a preview", "strip:frames": "Scan two frames", "strip:six": "Scan six frames", "strip:sweeps": "Scan a frame three times", "strip:infrared": "Scan a frame and its infrared", "strip:cancel": "Preview and stop early",
          "start8200": "Start the scanner", "scan8200:600": "Scan a preview", "scan8200:1200": "Scan at 1200 dpi",
          "scan8200:3600": "Scan at 3600 dpi", "scan8200:cancel": "Scan and stop early", "scan8200:infrared": "Scan with infrared"}
 STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", "warm, holder": "closed by a program, a holder in the slot",
@@ -232,8 +232,8 @@ class Pretend:
     """A made-up 135i or 8200i that goes from stage to stage as the commands say."""
 
     AFTER = {"start": "started", "load": "loaded", "scan:1200": "after scan", "scan:3600": "after scan", "scan:cancel": "scan stopped", "infrared": "after scan",
-             "strip:preview": "after scan", "strip:frames": "after scan", "strip:infrared": "after scan", "strip:cancel": "scan stopped",
-             "eject": "other", "quit": "warm, holder", "out": "brought out", "start8200": "ready"}
+             "strip:preview": "after scan", "strip:frames": "after scan", "strip:six": "after scan", "strip:sweeps": "after scan", "strip:infrared": "after scan", "strip:cancel": "scan stopped",
+             "eject": "ejected", "quit": "warm, holder", "out": "brought out", "start8200": "ready"}
 
     def __init__(self, seconds: float = 0.0, product: int = 0x1436):
         self.stage, self.seconds, self.stops = "not started" if product == 0x1825 else "cold", seconds, set()   # `stops`: commands that stop half-way
@@ -262,7 +262,7 @@ class Pretend:
             (out / ("toggle.raw" if command == "infrared" else "pass.raw")).write_bytes(bytes(lines * 24 * 6))
             (out / "pass.json").write_text(json.dumps({"line_pixels": 24}))
         if command.startswith("strip"):
-            for name, dpi in (("preview/pass", 300), *((("frames/frame-1", 3600),) if command in ("strip:frames", "strip:infrared") else ())):
+            for name, dpi in (("preview/pass", 300), *((("frames/frame-1", 3600),) if command in ("strip:frames", "strip:six", "strip:sweeps", "strip:infrared") else ())):
                 (out / name).parent.mkdir(exist_ok=True)
                 (out / f"{name}.raw").write_bytes(bytes(24 * 24 * 6))
                 (out / f"{name}.json").write_text(json.dumps({"line_pixels": 24, "dpi": dpi}))

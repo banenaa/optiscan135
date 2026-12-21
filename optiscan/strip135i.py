@@ -6,13 +6,16 @@ call, with the holder home at its end, so that an owner starts it with one butto
 - "preview": the pass at 300 dpi to the far end, then the holder home without a scan;
 - "frames": the preview, then frame 5 at exposure 2 and frame 2 at exposures 1 and 2 on the way back: passes backward and
   forward, the crossings between them, the turns, two exposures laid on each other;
+- "six": the preview, then all six frames at exposure 1 in one row of passes backward, with no crossing between them;
+- "sweeps": the preview, then frame 5 at exposures 1, 2 and 4 (back, forward, back) and frame 2 after a crossing: OptiScan;
 - "infrared": the preview, whose calibration takes the white lines of the infrared light too, then frame 5 in colour
   and by that light alone at 1800 lines an inch;
 - "cancel": the preview ended a quarter into its pass, as the editor's Stop does it: the chip brings the holder home.
 
 The calls, the plan of the passes (framescan.from_where), the fast moves and the files are the editor's. Each round is one
-run of passes, so each needs the holder loaded afresh. All four rounds ran on an
-owner's 135i on 2026-12-21; the plan of the passes was changed after it (framescan.ahead_of)."""
+run of passes, so each needs the holder loaded afresh. The rounds preview,
+frames, infrared and cancel ran on an owner's 135i on 2026-12-21; the plan of the passes was changed after it
+(framescan.ahead_of), and six and sweeps are new: none of that has run on a 135i."""
 
 from __future__ import annotations
 
@@ -24,8 +27,9 @@ from . import frames, framescan, moves, of135i
 from .driver import Refused, Stopped
 from .driver135i import Driver135i
 
-ROUNDS = ("preview", "frames", "infrared", "cancel")
-SWEEPS = {"frames": ((2, (1, 2)), (5, (2,))), "infrared": ((5, (1,)),)}  # (frame of the strip, its exposures)
+ROUNDS = ("preview", "frames", "six", "sweeps", "infrared", "cancel")
+SWEEPS = {"frames": ((2, (1, 2)), (5, (2,))), "six": tuple((n, (1,)) for n in range(1, 7)),
+          "sweeps": ((2, (1,)), (5, (1, 2, 4))), "infrared": ((5, (1,)),)}  # (frame of the strip, its exposures)
 INFRARED_DPI = 1800
 MARGIN = 130   # lines of 3600 dpi around a frame's window
 STOP_AT = 0.25

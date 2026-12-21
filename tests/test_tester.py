@@ -392,8 +392,10 @@ class TestOurDriverOnA135i(TesterCase):
 
     def test_the_steps(self):
         steps = self.run_.steps()
-        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "again", "slot", "low", "plain", "infrared", "cancel",
-                                                 "strip", "frames", "light", "stopstrip", "stuck", "pack"])
+        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "again", "backin", "slot", "ejected", "cancel", "low", "plain", "infrared",
+                                                 "strip", "frames", "six", "sweeps", "light", "stopstrip", "stuck", "pack"])
+        self.assertEqual([s.id for s in steps if s.kind == "drive" and s.usual],
+                         ["state", "again", "backin", "ejected", "cancel", "frames", "six", "sweeps"])
         commands = {s.id: s.commands for s in steps if s.kind == "drive"}
         self.assertEqual(commands["state"], ("stage",))
         self.assertEqual(commands["infrared"], ("start", "load", "infrared", "quit"))
@@ -434,9 +436,10 @@ class TestOurDriverOnA135i(TesterCase):
         self.assertIn("Two strips in a row at 1200 dpi, scan:1200: done", self.run_.report())
 
     def test_a_scan_that_stops_early(self):
-        for command, after in (("start", "started"), ("load", "loaded"), ("scan:cancel", "scan stopped"), ("quit", "warm, holder")):
-            result = self.drive("cancel", command)
-            self.assertEqual((result["runs"][-1]["result"], result["stage"]["stage"]), ("done", after))
+        for _ in range(2):
+            for command, after in (("start", "started"), ("load", "loaded"), ("scan:cancel", "scan stopped"), ("quit", "warm, holder")):
+                result = self.drive("cancel", command)
+                self.assertEqual((result["runs"][-1]["result"], result["stage"]["stage"]), ("done", after))
         self.assertEqual(result["status"], "check")
         for command in ("scan:1200", "scan:3600", "infrared", "scan8200:600", "load", "strip:preview", "strip:frames"):
             self.assertTrue(command.startswith(drive.STOPPABLE))
@@ -444,7 +447,8 @@ class TestOurDriverOnA135i(TesterCase):
             self.assertFalse(command.startswith(drive.STOPPABLE))
 
     def test_the_rounds_over_a_strip(self):
-        for step, command, small in (("strip", "strip:preview", ["small-preview.raw"]), ("frames", "strip:frames", ["small-frame-1.raw", "small-preview.raw"])):
+        for step, command, small in (("strip", "strip:preview", ["small-preview.raw"]), ("frames", "strip:frames", ["small-frame-1.raw", "small-preview.raw"]),
+                                     ("six", "strip:six", ["small-frame-1.raw", "small-preview.raw"]), ("sweeps", "strip:sweeps", ["small-frame-1.raw", "small-preview.raw"])):
             for c in ("start", "load", command, "quit"):
                 result = self.drive(step, c)
                 self.assertEqual(result["runs"][-1]["result"], "done")
