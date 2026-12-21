@@ -121,6 +121,29 @@ class Turning(Bed):
         self.assertEqual(out["frames"][1], {"by": "hand", "confidence": None, "turned": False})
         self.assertEqual(self.scan.turned_by(), {"1": "hand", "2": "auto"})
 
+    def test_a_frame_turned_by_hand_is_left_alone_after_the_cut_gave_it_another_number(self):
+        self.scan.put_frame_settings(2, {**self.scan.settings(2), "rotation": 180})
+        windows = [list(w) for w in self.scan.windows]
+        self.scan.put_cut(windows[1:], origin=list(range(2, len(windows) + 1)))  # frame 1 is taken out: frame 2 is frame 1 now
+        self.scan = self.open()
+        self.assertEqual(self.rotation(1), 180)
+        out = self.run_with_model({n: 1 for n in self.scan.density})
+        self.assertEqual(self.rotation(1), 180)
+        self.assertEqual(out["frames"][1], {"by": "hand", "confidence": None, "turned": False})
+
+    def test_a_frame_drawn_anew_in_the_cut_is_put_upright_when_the_scan_opens(self):
+        self.scan.put_frame_settings(2, {**self.scan.settings(2), "rotation": 180})  # the person turns frame 2
+        windows = [list(w) for w in self.scan.windows]
+        origin = list(range(1, len(windows) + 1))
+        origin[1] = None  # frame 2 is taken out and drawn anew at its place: a new frame, which nobody has turned
+        self.scan.put_cut(windows, origin=origin)
+        self.scan = self.open()
+        self.assertEqual(self.rotation(2), 0)
+        with self.pictures({n: 1 for n in self.scan.density}), mock.patch.object(orient, "available", return_value=True), \
+                mock.patch.object(orient, "run", scorer()), mock.patch.object(server, "AUTO_TURN", True):
+            self.assertIn(2, self.scan.turn_new())
+        self.assertEqual(self.scan.turned_by()["2"], "auto")
+
     def test_a_settings_request_that_keeps_the_turn_is_no_turn_by_hand(self):
         self.scan.put_frame_settings(1, {**self.scan.settings(1), "brightness": 0.1})
         self.assertEqual(self.scan.turned_by(), {})

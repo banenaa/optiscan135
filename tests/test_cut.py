@@ -128,6 +128,20 @@ class Cutting(unittest.TestCase):
         s.put_cut([list(self.found[0])])
         self.assertEqual(json.loads((self.folder / "edit.json").read_text())["frames"], {"1": {"brightness": 1}})
 
+    def test_turn_records_follow_their_frame(self):
+        (self.folder / "turns.json").write_text(json.dumps({"1": "auto", "2": "hand"}))
+        s = self.scan()
+        w = [list(x) for x in self.found]
+        # frame 1 is taken out: frame 2, turned by hand, is frame 1 now, and the new frame 2 is one nobody has turned
+        s.put_cut([w[1], [w[1][1] + 300, w[1][1] + 600, w[1][2], w[1][3]]], origin=[2, None])
+        self.assertEqual(json.loads((self.folder / "turns.json").read_text()), {"1": "hand"})
+
+    def test_without_origin_the_turn_record_of_a_frame_no_longer_there_is_forgotten(self):
+        (self.folder / "turns.json").write_text(json.dumps({"1": "hand", "2": "auto"}))
+        s = self.scan()
+        s.put_cut([list(self.found[0])])
+        self.assertEqual(json.loads((self.folder / "turns.json").read_text()), {"1": "hand"})
+
     def test_a_bad_cut_changes_nothing(self):
         s = self.scan()
         with self.assertRaises(ValueError):
