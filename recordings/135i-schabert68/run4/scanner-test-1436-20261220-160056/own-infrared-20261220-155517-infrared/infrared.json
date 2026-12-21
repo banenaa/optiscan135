@@ -1,0 +1,43 @@
+{
+ "model": "OpticFilm 135i",
+ "step": "infrared",
+ "log": "usb-20261220-155517-infrared.log",
+ "before": {
+  "gpio": 0,
+  "037": 21,
+  "031": 247,
+  "032": 29,
+  "100": 240,
+  "101": 216,
+  "001": 34,
+  "002": 8,
+  "003": 0,
+  "009": 0,
+  "033": 142
+ },
+ "after": {
+  "gpio": 0,
+  "037": 53,
+  "031": 247,
+  "032": 191,
+  "100": 240,
+  "101": 220,
+  "001": 34,
+  "002": 120,
+  "003": 48,
+  "009": 0,
+  "033": 46
+ },
+ "stage_after": "other",
+ "stopped": "scan set-up: reg 0x032 reads 9f, the vendor traces have b7 or 97",
+ "status": [
+  [
+   "before any write",
+   216
+  ],
+  [
+   "scan set-up",
+   220
+  ]
+ ]
+}

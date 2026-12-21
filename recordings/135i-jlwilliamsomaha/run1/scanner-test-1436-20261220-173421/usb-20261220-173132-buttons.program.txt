@@ -1,0 +1,6 @@
+2026-12-20 17:31:33.103 QuickScan Plus[19892:8360463] select tab item { Adjust }
+2026-12-20 17:31:33.103 QuickScan Plus[19892:8360463] select tab item { Scan }
+2026-12-20 17:31:33.122 QuickScan Plus[19892:8360463] select tab item { Negative }
+2026-12-20 17:31:34.439 QuickScan Plus[19892:8360463] Delete Temp Crash Folder:file://~/Library/Application%20Support/Plustek/QuickScanPlus_OpticFilm135i/CrashTempFolder -> Error: “CrashTempFolder” couldn’t be removed.
+2026-12-20 17:31:44.073 QuickScan Plus[19892:8360463] preference did change
+2026-12-20 17:32:08.262 QuickScan Plus[19892:8360463] select tab item { Positive }

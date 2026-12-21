@@ -1,0 +1,55 @@
+{
+ "model": "OpticFilm 135i",
+ "step": "start",
+ "log": "usb-20261219-183425-start.log",
+ "before": {
+  "gpio": 0,
+  "037": 21,
+  "031": 255,
+  "032": 194,
+  "100": 112,
+  "101": 64,
+  "001": 0,
+  "002": 0,
+  "003": 143,
+  "009": 0,
+  "033": 6
+ },
+ "after": {
+  "gpio": 0,
+  "037": 21,
+  "031": 255,
+  "032": 3,
+  "100": 112,
+  "101": 208,
+  "001": 34,
+  "002": 120,
+  "003": 0,
+  "009": 0,
+  "033": 142
+ },
+ "stage_after": "started",
+ "stopped": null,
+ "status": [
+  [
+   "before any write",
+   64
+  ],
+  [
+   "start-up registers",
+   208
+  ],
+  [
+   "sensors",
+   216
+  ],
+  [
+   "sensors",
+   208
+  ]
+ ],
+ "holder": false,
+ "kind": "cold",
+ "beyond_home": false,
+ "move_seconds": null
+}

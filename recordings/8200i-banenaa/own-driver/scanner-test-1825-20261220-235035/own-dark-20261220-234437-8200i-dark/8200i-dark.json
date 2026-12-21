@@ -1,0 +1,183 @@
+{
+ "model": "OpticFilm 8200i Ai",
+ "step": "8200i-dark",
+ "log": "usb-20261220-234437-8200i-dark.log",
+ "before": {
+  "gpio": 0,
+  "00b": 76,
+  "016": 39,
+  "017": 12,
+  "030": 111,
+  "034": 128,
+  "001": 34,
+  "002": 120,
+  "003": 0,
+  "006": 24,
+  "031": 126,
+  "032": 254,
+  "033": 31,
+  "037": 176,
+  "100": 176,
+  "101": 216
+ },
+ "after": {
+  "gpio": 0,
+  "00b": 76,
+  "016": 39,
+  "017": 12,
+  "030": 111,
+  "034": 128,
+  "001": 2,
+  "002": 0,
+  "003": 0,
+  "006": 240,
+  "031": 126,
+  "032": 242,
+  "033": 7,
+  "037": 176,
+  "100": 48,
+  "101": 208
+ },
+ "stage_after": "away",
+ "stopped": null,
+ "wrote": true,
+ "seconds": 1.318,
+ "status": [
+  [
+   "the one step to end",
+   221
+  ],
+  [
+   "the one step to end",
+   253
+  ],
+  [
+   "the one step to end",
+   245
+  ],
+  [
+   "the one step to end",
+   244
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   193
+  ],
+  [
+   "data in the buffer",
+   225
+  ],
+  [
+   "data in the buffer",
+   161
+  ],
+  [
+   "the lines to end",
+   209
+  ],
+  [
+   "the lines to end",
+   208
+  ]
+ ]
+}

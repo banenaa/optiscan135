@@ -1,0 +1,1 @@
+~/Library/Application Support/Plustek/Debug_Info.txt

@@ -1,0 +1,70 @@
+{
+ "model": "OpticFilm 135i",
+ "step": "load",
+ "log": "usb-20261220-154638-load.log",
+ "before": {
+  "gpio": 1,
+  "037": 21,
+  "031": 247,
+  "032": 7,
+  "100": 240,
+  "101": 216,
+  "001": 34,
+  "002": 120,
+  "003": 0,
+  "009": 0,
+  "033": 142
+ },
+ "after": {
+  "gpio": 0,
+  "037": 149,
+  "031": 247,
+  "032": 5,
+  "100": 240,
+  "101": 216,
+  "001": 34,
+  "002": 28,
+  "003": 0,
+  "009": 0,
+  "033": 14
+ },
+ "stage_after": "loaded",
+ "stopped": null,
+ "status": [
+  [
+   "before any write",
+   216
+  ],
+  [
+   "load, forward",
+   217
+  ],
+  [
+   "load, forward",
+   209
+  ],
+  [
+   "load, forward",
+   241
+  ],
+  [
+   "load, forward",
+   240
+  ],
+  [
+   "load, back to the home sensor",
+   209
+  ],
+  [
+   "load, back to the home sensor",
+   217
+  ],
+  [
+   "load, back to the home sensor",
+   216
+  ]
+ ],
+ "forward_seconds": 1.5984712850040523,
+ "back_seconds": 1.0959478980003041,
+ "sensor_back_seconds": 0.9839853149969713
+}

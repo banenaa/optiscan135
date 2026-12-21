@@ -1,0 +1,13 @@
+t=0.000011 NOTE log opened for the OpticFilm 135i
+t=0.000568 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=01
+t=0.000949 CTL IN rt=c0 rq=a0 val=008e idx=3722 len=2 ret=0 data=1555
+t=0.001271 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=7755
+t=0.001574 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=1f55
+t=0.001899 CTL IN rt=c0 rq=a0 val=018e idx=0022 len=2 ret=0 data=f055
+t=0.002213 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=f855
+t=0.002549 CTL IN rt=c0 rq=a0 val=008e idx=0122 len=2 ret=0 data=2255
+t=0.002857 CTL IN rt=c0 rq=a0 val=008e idx=0222 len=2 ret=0 data=1855
+t=0.003184 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=0.003491 CTL IN rt=c0 rq=a0 val=008e idx=0922 len=2 ret=0 data=0055
+t=0.003788 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=8e55
+t=0.003835 NOTE stage warm, holder

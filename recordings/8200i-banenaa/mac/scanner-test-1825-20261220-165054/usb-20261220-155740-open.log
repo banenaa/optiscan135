@@ -1,0 +1,88 @@
+t=0.000000 NOTE usbtrace loaded pid=85217
+t=3.370370 NOTE plug-in created kind=device
+t=3.370398 NOTE device interface wrapped
+t=3.371255 CTL IN rt=80 rq=06 val=030b idx=0409 len=512 ret=0 data=2403460069006c006d0020005300630061006e006e00650072002800410032004d002900
+t=3.371292 CTL IN rt=80 rq=06 val=030c idx=0409 len=512 ret=0 data=120332003000320034003100310031003300
+t=3.386096 NOTE plug-in created kind=device
+t=3.386114 NOTE device interface wrapped
+t=3.386128 NOTE device USBDeviceOpen ret=0
+t=3.386150 NOTE device SetConfiguration 1 ret=0
+t=3.386283 NOTE plug-in created kind=interface
+t=3.386293 NOTE interface interface wrapped
+t=3.386322 NOTE interface USBInterfaceOpen ret=0
+t=3.487418 NOTE device USBDeviceClose ret=0
+t=3.489487 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=3.489902 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=3.490435 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0e00
+t=3.491285 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=64 ret=0 data=0122027803200402054806180700080009000a400b6c0c000d00110012041308140115801627170c181019021a001b001c001d001e101f00200c2100221a2300
+t=3.492040 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=64 ret=0 data=241a2500260027002b202c122dc0306f3100322233043480352f360437c0384439003a003bff3cff3d003e003f014f0352075309540b5501560357055a125b00
+t=3.492819 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=64 ret=0 data=5c405e1f5f05600061006320677f687f6901700171027203730474007500760077007800790f7aff7bff7cff7d007e2a7ff88000812282008301841885008600
+t=3.493498 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=40 ret=0 data=87009300940095009d08a012a400a520a600a700a800a900aa00ab30b800b938ba00bd00be00bf00
+t=3.494019 CTL OUT rt=40 rq=a0 val=008c idx=0010 len=1 ret=0 data=0e
+t=3.494501 CTL OUT rt=40 rq=a0 val=008c idx=0013 len=1 ret=0 data=0e
+t=3.494914 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0b84
+t=3.495333 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=130f
+t=3.495744 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0b8c
+t=3.596370 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0a40
+t=3.596895 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51005d005ef8
+t=3.597373 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51015d005e80
+t=3.597858 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51025d005e00
+t=3.598299 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51035d005e00
+t=3.598729 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51045d005e00
+t=3.599166 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51055d005e00
+t=3.599589 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51065d005e00
+t=3.600016 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51075d005e00
+t=3.651439 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=00
+t=3.652018 CTL IN rt=c0 rq=a0 val=008e idx=0000 len=1 ret=0 data=00
+t=3.653124 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=64 ret=0 data=0122027803200402054806180700080009000a400b6c0c000d00110012041308140115801627170c181019021a001b001c001d001e101f00200c2100221a2300
+t=3.653898 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=64 ret=0 data=241a2500260027002b202c122dc0306f3100322233043480352f360437c0384439003a003bff3cff3d003e003f014f0352075309540b5501560357055a125b00
+t=3.654696 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=64 ret=0 data=5c405e1f5f05600061006320677f687f6901700171027203730474007500760077007800790f7aff7bff7cff7d007e2a7ff88000812282008301841885008600
+t=3.655343 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=40 ret=0 data=87009300940095009d08a012a400a520a600a700a800a900aa00ab30b800b938ba00bd00be00bf00
+t=3.655816 CTL OUT rt=40 rq=a0 val=008c idx=0010 len=1 ret=0 data=0e
+t=3.656290 CTL OUT rt=40 rq=a0 val=008c idx=0013 len=1 ret=0 data=0e
+t=3.656547 CTL IN rt=c0 rq=a0 val=008e idx=1322 len=2 ret=0 data=0855
+t=3.656897 CTL IN rt=c0 rq=a0 val=008e idx=0b22 len=2 ret=0 data=6c55
+t=3.657300 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d855
+t=3.657661 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d855
+t=3.658237 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0300
+t=3.658645 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0b6c
+t=3.659121 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51005d005ef8
+t=3.659559 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51015d005e80
+t=3.659998 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51025d005e00
+t=3.660425 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51035d005e00
+t=3.660855 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51045d005e00
+t=3.661287 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51055d005e00
+t=3.661704 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51065d005e00
+t=3.662129 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=6 ret=0 data=51075d005e00
+t=3.662568 CTL OUT rt=40 rq=a0 val=0082 idx=0001 len=8 ret=0 data=00ff0f0022000000
+t=3.662695 BULK OUT pipe=2 len=512 ret=0 off=0
+t=3.663111 CTL IN rt=c0 rq=a0 val=008e idx=0018 len=1 ret=0 data=02
+t=3.663623 CTL OUT rt=40 rq=a0 val=0082 idx=0001 len=8 ret=0 data=01ff0f0022000000
+t=3.663722 BULK OUT pipe=2 len=512 ret=0 off=512
+t=3.664022 CTL IN rt=c0 rq=a0 val=008e idx=0018 len=1 ret=0 data=02
+t=3.664427 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=1f55
+t=3.664945 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=330f
+t=3.665199 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=1f55
+t=3.665680 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=3317
+t=3.676596 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=1f55
+t=3.677142 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=331f
+t=3.677416 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=1f55
+t=3.677941 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=331f
+t=3.678430 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=1f55
+t=3.678997 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=330f
+t=3.679264 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=1f55
+t=3.679783 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=3317
+t=3.682446 NOTE plug-in created kind=device
+t=3.682459 NOTE device interface wrapped
+t=3.682490 CTL IN rt=80 rq=06 val=030b idx=0409 len=512 ret=0 data=2403460069006c006d0020005300630061006e006e00650072002800410032004d002900
+t=3.682508 CTL IN rt=80 rq=06 val=030c idx=0409 len=512 ret=0 data=120332003000320034003100310031003300
+t=9.144027 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0300
+t=9.144465 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0300
+t=9.144728 CTL IN rt=c0 rq=a0 val=008e idx=0e22 len=2 ret=0 data=0055
+t=9.145340 CTL OUT rt=02 rq=01 val=0000 idx=0081 len=0 ret=0 data=
+t=9.145506 NOTE interface ClearPipeStall 1 ret=0
+t=9.146029 CTL OUT rt=02 rq=01 val=0000 idx=0002 len=0 ret=0 data=
+t=9.146178 NOTE interface ClearPipeStall 2 ret=0
+t=9.150664 CTL OUT rt=02 rq=01 val=0000 idx=0083 len=0 ret=0 data=
+t=9.154381 NOTE interface ClearPipeStall 3 ret=0
+t=9.154448 NOTE interface USBInterfaceClose ret=0

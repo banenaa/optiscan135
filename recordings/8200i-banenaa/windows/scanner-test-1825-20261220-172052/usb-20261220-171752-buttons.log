@@ -1,0 +1,491 @@
+t=0.000000 NOTE recorded with USBPcap
+t=0.000000 CTL IN rt=80 rq=06 val=0100 idx=0000 len=18 ret=0 data=12010002ffffff40b307251802070a0b0c01
+t=0.000000 CTL IN rt=80 rq=06 val=0200 idx=0000 len=39 ret=0 data=09022700010100c0050904000003ffffff00070581020002000705020200020007058303010008
+t=0.000000 CTL OUT rt=00 rq=09 val=0001 idx=0000 len=0 ret=0 data=
+t=6.433430 CTL IN rt=80 rq=06 val=0100 idx=0000 len=18 ret=0 data=12010002ffffff40b307251802070a0b0c01
+t=6.454131 CTL IN rt=80 rq=06 val=0100 idx=0000 len=18 ret=0 data=12010002ffffff40b307251802070a0b0c01
+t=6.462782 CTL IN rt=c0 rq=0c val=008a idx=26fe len=1 ret=0 data=00
+t=6.573044 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=6.589091 CTL IN rt=c0 rq=04 val=008e idx=3722 len=2 ret=0 data=b055
+t=6.590005 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=64 ret=0 data=0122027803200402054806180700080009000a400b6c0c000d00110012041308140115801627170c181019021a001b001c001d001e101f00200c2100221a2300
+t=6.590216 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.591053 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=64 ret=0 data=241a2500260027002b202c122dc0306f3100322233043480352f361c37c0384439003a003bff3cff3d003e003f014f0352075309540b5501560357055a125b00
+t=6.591260 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.592095 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=64 ret=0 data=5c405e1f5f05600061006320677f687f6901700171027203730474007500760077007800790f7aff7bff7cff7d007e2a7ff88000812282008301841885008600
+t=6.592306 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.593011 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=40 ret=0 data=87009300940095009d08a012a400a520a600a700a800a900aa00ab30b800b938ba00bd00be00bf00
+t=6.593233 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.593788 CTL OUT rt=40 rq=0c val=008c idx=0010 len=1 ret=0 data=0c
+t=6.593987 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.594519 CTL OUT rt=40 rq=0c val=008c idx=0013 len=1 ret=0 data=0c
+t=6.594743 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.595233 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0b44
+t=6.595427 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.595920 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=130f
+t=6.596123 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.596604 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0b4c
+t=6.596813 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.597123 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d855
+t=6.597451 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d855
+t=6.597935 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0310
+t=6.598133 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.598604 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0300
+t=6.598802 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.599304 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51005d005ef8
+t=6.599517 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.600012 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51015d005e80
+t=6.600209 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.600703 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51025d005e00
+t=6.600987 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.601512 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51035d005e00
+t=6.601757 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.602252 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51045d005e00
+t=6.602467 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.603014 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51055d005e00
+t=6.603266 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.603767 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51065d005e00
+t=6.603979 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.604497 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51075d005e00
+t=6.604710 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.605031 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d855
+t=6.605781 CTL IN rt=c0 rq=04 val=008e idx=0122 len=2 ret=0 data=2255
+t=6.606122 CTL IN rt=c0 rq=04 val=008e idx=0222 len=2 ret=0 data=7855
+t=6.606473 CTL IN rt=c0 rq=04 val=008e idx=0322 len=2 ret=0 data=0055
+t=6.606780 CTL IN rt=c0 rq=04 val=008e idx=0422 len=2 ret=0 data=0255
+t=6.607114 CTL IN rt=c0 rq=04 val=008e idx=0522 len=2 ret=0 data=4855
+t=6.607437 CTL IN rt=c0 rq=04 val=008e idx=0622 len=2 ret=0 data=1855
+t=6.607765 CTL IN rt=c0 rq=04 val=008e idx=0722 len=2 ret=0 data=0055
+t=6.608071 CTL IN rt=c0 rq=04 val=008e idx=0822 len=2 ret=0 data=0055
+t=6.608403 CTL IN rt=c0 rq=04 val=008e idx=0922 len=2 ret=0 data=0055
+t=6.608724 CTL IN rt=c0 rq=04 val=008e idx=0a22 len=2 ret=0 data=4055
+t=6.609029 CTL IN rt=c0 rq=04 val=008e idx=0b22 len=2 ret=0 data=4c55
+t=6.609332 CTL IN rt=c0 rq=04 val=008e idx=0c22 len=2 ret=0 data=0055
+t=6.609661 CTL IN rt=c0 rq=04 val=008e idx=0d22 len=2 ret=0 data=0055
+t=6.609966 CTL IN rt=c0 rq=04 val=008e idx=0e22 len=2 ret=0 data=0055
+t=6.610286 CTL IN rt=c0 rq=04 val=008e idx=0f22 len=2 ret=0 data=0055
+t=6.610591 CTL IN rt=c0 rq=04 val=008e idx=1022 len=2 ret=0 data=0055
+t=6.610913 CTL IN rt=c0 rq=04 val=008e idx=1122 len=2 ret=0 data=0055
+t=6.611237 CTL IN rt=c0 rq=04 val=008e idx=1222 len=2 ret=0 data=0455
+t=6.611560 CTL IN rt=c0 rq=04 val=008e idx=1322 len=2 ret=0 data=0f55
+t=6.611883 CTL IN rt=c0 rq=04 val=008e idx=1422 len=2 ret=0 data=0155
+t=6.612195 CTL IN rt=c0 rq=04 val=008e idx=1522 len=2 ret=0 data=8055
+t=6.612516 CTL IN rt=c0 rq=04 val=008e idx=1622 len=2 ret=0 data=2755
+t=6.612821 CTL IN rt=c0 rq=04 val=008e idx=1722 len=2 ret=0 data=0c55
+t=6.613133 CTL IN rt=c0 rq=04 val=008e idx=1822 len=2 ret=0 data=1055
+t=6.613455 CTL IN rt=c0 rq=04 val=008e idx=1922 len=2 ret=0 data=0255
+t=6.613779 CTL IN rt=c0 rq=04 val=008e idx=1a22 len=2 ret=0 data=0055
+t=6.614080 CTL IN rt=c0 rq=04 val=008e idx=1b22 len=2 ret=0 data=0055
+t=6.614388 CTL IN rt=c0 rq=04 val=008e idx=1c22 len=2 ret=0 data=0055
+t=6.614702 CTL IN rt=c0 rq=04 val=008e idx=1d22 len=2 ret=0 data=0055
+t=6.615036 CTL IN rt=c0 rq=04 val=008e idx=1e22 len=2 ret=0 data=1055
+t=6.615341 CTL IN rt=c0 rq=04 val=008e idx=1f22 len=2 ret=0 data=0055
+t=6.615666 CTL IN rt=c0 rq=04 val=008e idx=2022 len=2 ret=0 data=0c55
+t=6.615986 CTL IN rt=c0 rq=04 val=008e idx=2122 len=2 ret=0 data=0055
+t=6.616325 CTL IN rt=c0 rq=04 val=008e idx=2222 len=2 ret=0 data=1a55
+t=6.616636 CTL IN rt=c0 rq=04 val=008e idx=2322 len=2 ret=0 data=0055
+t=6.616938 CTL IN rt=c0 rq=04 val=008e idx=2422 len=2 ret=0 data=1a55
+t=6.617239 CTL IN rt=c0 rq=04 val=008e idx=2522 len=2 ret=0 data=0055
+t=6.617576 CTL IN rt=c0 rq=04 val=008e idx=2622 len=2 ret=0 data=0055
+t=6.617884 CTL IN rt=c0 rq=04 val=008e idx=2722 len=2 ret=0 data=0055
+t=6.618194 CTL IN rt=c0 rq=04 val=008e idx=2822 len=2 ret=0 data=0055
+t=6.618492 CTL IN rt=c0 rq=04 val=008e idx=2922 len=2 ret=0 data=2d55
+t=6.618799 CTL IN rt=c0 rq=04 val=008e idx=2a22 len=2 ret=0 data=a155
+t=6.619123 CTL IN rt=c0 rq=04 val=008e idx=2b22 len=2 ret=0 data=2055
+t=6.619449 CTL IN rt=c0 rq=04 val=008e idx=2c22 len=2 ret=0 data=1255
+t=6.619816 CTL IN rt=c0 rq=04 val=008e idx=2d22 len=2 ret=0 data=c055
+t=6.620139 CTL IN rt=c0 rq=04 val=008e idx=2e22 len=2 ret=0 data=0955
+t=6.620458 CTL IN rt=c0 rq=04 val=008e idx=2f22 len=2 ret=0 data=0055
+t=6.620791 CTL IN rt=c0 rq=04 val=008e idx=3022 len=2 ret=0 data=6f55
+t=6.621113 CTL IN rt=c0 rq=04 val=008e idx=3122 len=2 ret=0 data=7e55
+t=6.621413 CTL IN rt=c0 rq=04 val=008e idx=3222 len=2 ret=0 data=fe55
+t=6.621737 CTL IN rt=c0 rq=04 val=008e idx=3322 len=2 ret=0 data=0755
+t=6.622038 CTL IN rt=c0 rq=04 val=008e idx=3422 len=2 ret=0 data=8055
+t=6.622342 CTL IN rt=c0 rq=04 val=008e idx=3522 len=2 ret=0 data=2f55
+t=6.622644 CTL IN rt=c0 rq=04 val=008e idx=3622 len=2 ret=0 data=1c55
+t=6.622970 CTL IN rt=c0 rq=04 val=008e idx=3722 len=2 ret=0 data=b055
+t=6.623303 CTL IN rt=c0 rq=04 val=008e idx=3822 len=2 ret=0 data=4455
+t=6.623599 CTL IN rt=c0 rq=04 val=008e idx=3922 len=2 ret=0 data=0055
+t=6.623953 CTL IN rt=c0 rq=04 val=008e idx=3a22 len=2 ret=0 data=0055
+t=6.624287 CTL IN rt=c0 rq=04 val=008e idx=3b22 len=2 ret=0 data=ff55
+t=6.624613 CTL IN rt=c0 rq=04 val=008e idx=3c22 len=2 ret=0 data=ff55
+t=6.624913 CTL IN rt=c0 rq=04 val=008e idx=3d22 len=2 ret=0 data=0055
+t=6.625218 CTL IN rt=c0 rq=04 val=008e idx=3e22 len=2 ret=0 data=0055
+t=6.625539 CTL IN rt=c0 rq=04 val=008e idx=3f22 len=2 ret=0 data=0155
+t=6.625862 CTL IN rt=c0 rq=04 val=008e idx=4022 len=2 ret=0 data=0055
+t=6.626198 CTL IN rt=c0 rq=04 val=008e idx=4122 len=2 ret=0 data=0055
+t=6.626497 CTL IN rt=c0 rq=04 val=008e idx=4222 len=2 ret=0 data=0055
+t=6.626825 CTL IN rt=c0 rq=04 val=008e idx=4322 len=2 ret=0 data=0055
+t=6.627138 CTL IN rt=c0 rq=04 val=008e idx=4422 len=2 ret=0 data=0055
+t=6.627466 CTL IN rt=c0 rq=04 val=008e idx=4522 len=2 ret=0 data=0055
+t=6.627781 CTL IN rt=c0 rq=04 val=008e idx=4622 len=2 ret=0 data=0055
+t=6.628093 CTL IN rt=c0 rq=04 val=008e idx=4722 len=2 ret=0 data=0055
+t=6.628407 CTL IN rt=c0 rq=04 val=008e idx=4822 len=2 ret=0 data=0055
+t=6.628705 CTL IN rt=c0 rq=04 val=008e idx=4922 len=2 ret=0 data=0055
+t=6.629032 CTL IN rt=c0 rq=04 val=008e idx=4a22 len=2 ret=0 data=0055
+t=6.629349 CTL IN rt=c0 rq=04 val=008e idx=4b22 len=2 ret=0 data=0055
+t=6.629644 CTL IN rt=c0 rq=04 val=008e idx=4c22 len=2 ret=0 data=0055
+t=6.629953 CTL IN rt=c0 rq=04 val=008e idx=4d22 len=2 ret=0 data=0055
+t=6.630258 CTL IN rt=c0 rq=04 val=008e idx=4e22 len=2 ret=0 data=0055
+t=6.630577 CTL IN rt=c0 rq=04 val=008e idx=4f22 len=2 ret=0 data=0355
+t=6.630913 CTL IN rt=c0 rq=04 val=008e idx=5022 len=2 ret=0 data=0055
+t=6.631238 CTL IN rt=c0 rq=04 val=008e idx=5122 len=2 ret=0 data=0755
+t=6.631560 CTL IN rt=c0 rq=04 val=008e idx=5222 len=2 ret=0 data=0755
+t=6.631884 CTL IN rt=c0 rq=04 val=008e idx=5322 len=2 ret=0 data=0955
+t=6.632206 CTL IN rt=c0 rq=04 val=008e idx=5422 len=2 ret=0 data=0b55
+t=6.632509 CTL IN rt=c0 rq=04 val=008e idx=5522 len=2 ret=0 data=0155
+t=6.632823 CTL IN rt=c0 rq=04 val=008e idx=5622 len=2 ret=0 data=0355
+t=6.633144 CTL IN rt=c0 rq=04 val=008e idx=5722 len=2 ret=0 data=0555
+t=6.633476 CTL IN rt=c0 rq=04 val=008e idx=5822 len=2 ret=0 data=0055
+t=6.633779 CTL IN rt=c0 rq=04 val=008e idx=5922 len=2 ret=0 data=0055
+t=6.634080 CTL IN rt=c0 rq=04 val=008e idx=5a22 len=2 ret=0 data=1255
+t=6.634411 CTL IN rt=c0 rq=04 val=008e idx=5b22 len=2 ret=0 data=0055
+t=6.634716 CTL IN rt=c0 rq=04 val=008e idx=5c22 len=2 ret=0 data=4055
+t=6.635041 CTL IN rt=c0 rq=04 val=008e idx=5d22 len=2 ret=0 data=0055
+t=6.635371 CTL IN rt=c0 rq=04 val=008e idx=5e22 len=2 ret=0 data=0055
+t=6.635679 CTL IN rt=c0 rq=04 val=008e idx=5f22 len=2 ret=0 data=0555
+t=6.635986 CTL IN rt=c0 rq=04 val=008e idx=6022 len=2 ret=0 data=0055
+t=6.636310 CTL IN rt=c0 rq=04 val=008e idx=6122 len=2 ret=0 data=0055
+t=6.636635 CTL IN rt=c0 rq=04 val=008e idx=6222 len=2 ret=0 data=0055
+t=6.636974 CTL IN rt=c0 rq=04 val=008e idx=6322 len=2 ret=0 data=2055
+t=6.637281 CTL IN rt=c0 rq=04 val=008e idx=6422 len=2 ret=0 data=0055
+t=6.637593 CTL IN rt=c0 rq=04 val=008e idx=6522 len=2 ret=0 data=0055
+t=6.637919 CTL IN rt=c0 rq=04 val=008e idx=6622 len=2 ret=0 data=0055
+t=6.638225 CTL IN rt=c0 rq=04 val=008e idx=6722 len=2 ret=0 data=7f55
+t=6.638533 CTL IN rt=c0 rq=04 val=008e idx=6822 len=2 ret=0 data=7f55
+t=6.638862 CTL IN rt=c0 rq=04 val=008e idx=6922 len=2 ret=0 data=0155
+t=6.639215 CTL IN rt=c0 rq=04 val=008e idx=6a22 len=2 ret=0 data=0055
+t=6.639528 CTL IN rt=c0 rq=04 val=008e idx=6b22 len=2 ret=0 data=0055
+t=6.639843 CTL IN rt=c0 rq=04 val=008e idx=6c22 len=2 ret=0 data=0055
+t=6.640156 CTL IN rt=c0 rq=04 val=008e idx=6d22 len=2 ret=0 data=0055
+t=6.640476 CTL IN rt=c0 rq=04 val=008e idx=6e22 len=2 ret=0 data=0055
+t=6.640778 CTL IN rt=c0 rq=04 val=008e idx=6f22 len=2 ret=0 data=0055
+t=6.641103 CTL IN rt=c0 rq=04 val=008e idx=7022 len=2 ret=0 data=0155
+t=6.641413 CTL IN rt=c0 rq=04 val=008e idx=7122 len=2 ret=0 data=0255
+t=6.641742 CTL IN rt=c0 rq=04 val=008e idx=7222 len=2 ret=0 data=0355
+t=6.642058 CTL IN rt=c0 rq=04 val=008e idx=7322 len=2 ret=0 data=0455
+t=6.642385 CTL IN rt=c0 rq=04 val=008e idx=7422 len=2 ret=0 data=0055
+t=6.642693 CTL IN rt=c0 rq=04 val=008e idx=7522 len=2 ret=0 data=0055
+t=6.643010 CTL IN rt=c0 rq=04 val=008e idx=7622 len=2 ret=0 data=0055
+t=6.643341 CTL IN rt=c0 rq=04 val=008e idx=7722 len=2 ret=0 data=0055
+t=6.643661 CTL IN rt=c0 rq=04 val=008e idx=7822 len=2 ret=0 data=0055
+t=6.643966 CTL IN rt=c0 rq=04 val=008e idx=7922 len=2 ret=0 data=0f55
+t=6.644289 CTL IN rt=c0 rq=04 val=008e idx=7a22 len=2 ret=0 data=0355
+t=6.644615 CTL IN rt=c0 rq=04 val=008e idx=7b22 len=2 ret=0 data=ff55
+t=6.644948 CTL IN rt=c0 rq=04 val=008e idx=7c22 len=2 ret=0 data=ff55
+t=6.645268 CTL IN rt=c0 rq=04 val=008e idx=7d22 len=2 ret=0 data=0055
+t=6.645592 CTL IN rt=c0 rq=04 val=008e idx=7e22 len=2 ret=0 data=2a55
+t=6.645904 CTL IN rt=c0 rq=04 val=008e idx=7f22 len=2 ret=0 data=f855
+t=6.646224 CTL IN rt=c0 rq=04 val=008e idx=8022 len=2 ret=0 data=0055
+t=6.646553 CTL IN rt=c0 rq=04 val=008e idx=8122 len=2 ret=0 data=2255
+t=6.646863 CTL IN rt=c0 rq=04 val=008e idx=8222 len=2 ret=0 data=0055
+t=6.647164 CTL IN rt=c0 rq=04 val=008e idx=8322 len=2 ret=0 data=0155
+t=6.647498 CTL IN rt=c0 rq=04 val=008e idx=8422 len=2 ret=0 data=1855
+t=6.647830 CTL IN rt=c0 rq=04 val=008e idx=8522 len=2 ret=0 data=0055
+t=6.648172 CTL IN rt=c0 rq=04 val=008e idx=8622 len=2 ret=0 data=0055
+t=6.648476 CTL IN rt=c0 rq=04 val=008e idx=8722 len=2 ret=0 data=0055
+t=6.648783 CTL IN rt=c0 rq=04 val=008e idx=8822 len=2 ret=0 data=0055
+t=6.649090 CTL IN rt=c0 rq=04 val=008e idx=8922 len=2 ret=0 data=0055
+t=6.649403 CTL IN rt=c0 rq=04 val=008e idx=8a22 len=2 ret=0 data=0055
+t=6.649737 CTL IN rt=c0 rq=04 val=008e idx=8b22 len=2 ret=0 data=0055
+t=6.650054 CTL IN rt=c0 rq=04 val=008e idx=8c22 len=2 ret=0 data=0055
+t=6.650384 CTL IN rt=c0 rq=04 val=008e idx=8d22 len=2 ret=0 data=0055
+t=6.650704 CTL IN rt=c0 rq=04 val=008e idx=8e22 len=2 ret=0 data=0055
+t=6.651008 CTL IN rt=c0 rq=04 val=008e idx=8f22 len=2 ret=0 data=0055
+t=6.651329 CTL IN rt=c0 rq=04 val=008e idx=9022 len=2 ret=0 data=0055
+t=6.651638 CTL IN rt=c0 rq=04 val=008e idx=9122 len=2 ret=0 data=0055
+t=6.651940 CTL IN rt=c0 rq=04 val=008e idx=9222 len=2 ret=0 data=0055
+t=6.652245 CTL IN rt=c0 rq=04 val=008e idx=9322 len=2 ret=0 data=0055
+t=6.652578 CTL IN rt=c0 rq=04 val=008e idx=9422 len=2 ret=0 data=0055
+t=6.652905 CTL IN rt=c0 rq=04 val=008e idx=9522 len=2 ret=0 data=0055
+t=6.653207 CTL IN rt=c0 rq=04 val=008e idx=9622 len=2 ret=0 data=0055
+t=6.653506 CTL IN rt=c0 rq=04 val=008e idx=9722 len=2 ret=0 data=0055
+t=6.653820 CTL IN rt=c0 rq=04 val=008e idx=9822 len=2 ret=0 data=0055
+t=6.654141 CTL IN rt=c0 rq=04 val=008e idx=9922 len=2 ret=0 data=1f55
+t=6.654466 CTL IN rt=c0 rq=04 val=008e idx=9a22 len=2 ret=0 data=0055
+t=6.654784 CTL IN rt=c0 rq=04 val=008e idx=9b22 len=2 ret=0 data=3f55
+t=6.655115 CTL IN rt=c0 rq=04 val=008e idx=9c22 len=2 ret=0 data=3f55
+t=6.655444 CTL IN rt=c0 rq=04 val=008e idx=9d22 len=2 ret=0 data=0855
+t=6.655762 CTL IN rt=c0 rq=04 val=008e idx=9e22 len=2 ret=0 data=0055
+t=6.656081 CTL IN rt=c0 rq=04 val=008e idx=9f22 len=2 ret=0 data=0055
+t=6.656385 CTL IN rt=c0 rq=04 val=008e idx=a022 len=2 ret=0 data=1255
+t=6.656696 CTL IN rt=c0 rq=04 val=008e idx=a122 len=2 ret=0 data=b055
+t=6.657022 CTL IN rt=c0 rq=04 val=008e idx=a222 len=2 ret=0 data=0055
+t=6.657324 CTL IN rt=c0 rq=04 val=008e idx=a322 len=2 ret=0 data=0055
+t=6.657642 CTL IN rt=c0 rq=04 val=008e idx=a422 len=2 ret=0 data=0055
+t=6.657966 CTL IN rt=c0 rq=04 val=008e idx=a522 len=2 ret=0 data=2055
+t=6.658300 CTL IN rt=c0 rq=04 val=008e idx=a622 len=2 ret=0 data=0055
+t=6.658621 CTL IN rt=c0 rq=04 val=008e idx=a722 len=2 ret=0 data=0055
+t=6.658950 CTL IN rt=c0 rq=04 val=008e idx=a822 len=2 ret=0 data=0055
+t=6.659260 CTL IN rt=c0 rq=04 val=008e idx=a922 len=2 ret=0 data=0055
+t=6.659578 CTL IN rt=c0 rq=04 val=008e idx=aa22 len=2 ret=0 data=0055
+t=6.659881 CTL IN rt=c0 rq=04 val=008e idx=ab22 len=2 ret=0 data=3055
+t=6.660198 CTL IN rt=c0 rq=04 val=008e idx=ac22 len=2 ret=0 data=0055
+t=6.660534 CTL IN rt=c0 rq=04 val=008e idx=ad22 len=2 ret=0 data=0155
+t=6.660840 CTL IN rt=c0 rq=04 val=008e idx=ae22 len=2 ret=0 data=0055
+t=6.661158 CTL IN rt=c0 rq=04 val=008e idx=af22 len=2 ret=0 data=ff55
+t=6.661455 CTL IN rt=c0 rq=04 val=008e idx=b022 len=2 ret=0 data=0055
+t=6.661756 CTL IN rt=c0 rq=04 val=008e idx=b122 len=2 ret=0 data=0055
+t=6.662075 CTL IN rt=c0 rq=04 val=008e idx=b222 len=2 ret=0 data=0055
+t=6.662381 CTL IN rt=c0 rq=04 val=008e idx=b322 len=2 ret=0 data=0055
+t=6.662714 CTL IN rt=c0 rq=04 val=008e idx=b422 len=2 ret=0 data=0055
+t=6.663017 CTL IN rt=c0 rq=04 val=008e idx=b522 len=2 ret=0 data=0055
+t=6.663345 CTL IN rt=c0 rq=04 val=008e idx=b622 len=2 ret=0 data=0055
+t=6.663682 CTL IN rt=c0 rq=04 val=008e idx=b722 len=2 ret=0 data=0055
+t=6.664011 CTL IN rt=c0 rq=04 val=008e idx=b822 len=2 ret=0 data=0055
+t=6.664330 CTL IN rt=c0 rq=04 val=008e idx=b922 len=2 ret=0 data=3855
+t=6.664636 CTL IN rt=c0 rq=04 val=008e idx=ba22 len=2 ret=0 data=0055
+t=6.664947 CTL IN rt=c0 rq=04 val=008e idx=bb22 len=2 ret=0 data=0055
+t=6.665247 CTL IN rt=c0 rq=04 val=008e idx=bc22 len=2 ret=0 data=ff55
+t=6.665574 CTL IN rt=c0 rq=04 val=008e idx=bd22 len=2 ret=0 data=0055
+t=6.665878 CTL IN rt=c0 rq=04 val=008e idx=be22 len=2 ret=0 data=0055
+t=6.666207 CTL IN rt=c0 rq=04 val=008e idx=bf22 len=2 ret=0 data=0055
+t=6.666529 CTL IN rt=c0 rq=04 val=008e idx=c022 len=2 ret=0 data=0055
+t=6.666843 CTL IN rt=c0 rq=04 val=008e idx=c122 len=2 ret=0 data=0055
+t=6.667167 CTL IN rt=c0 rq=04 val=008e idx=c222 len=2 ret=0 data=0055
+t=6.667466 CTL IN rt=c0 rq=04 val=008e idx=c322 len=2 ret=0 data=0055
+t=6.667787 CTL IN rt=c0 rq=04 val=008e idx=c422 len=2 ret=0 data=0055
+t=6.668091 CTL IN rt=c0 rq=04 val=008e idx=c522 len=2 ret=0 data=0055
+t=6.668410 CTL IN rt=c0 rq=04 val=008e idx=c622 len=2 ret=0 data=0055
+t=6.668721 CTL IN rt=c0 rq=04 val=008e idx=c722 len=2 ret=0 data=0055
+t=6.669042 CTL IN rt=c0 rq=04 val=008e idx=c822 len=2 ret=0 data=0055
+t=6.669365 CTL IN rt=c0 rq=04 val=008e idx=c922 len=2 ret=0 data=0055
+t=6.669680 CTL IN rt=c0 rq=04 val=008e idx=ca22 len=2 ret=0 data=0055
+t=6.670015 CTL IN rt=c0 rq=04 val=008e idx=cb22 len=2 ret=0 data=0055
+t=6.670322 CTL IN rt=c0 rq=04 val=008e idx=cc22 len=2 ret=0 data=0055
+t=6.670644 CTL IN rt=c0 rq=04 val=008e idx=cd22 len=2 ret=0 data=0055
+t=6.670946 CTL IN rt=c0 rq=04 val=008e idx=ce22 len=2 ret=0 data=0055
+t=6.671281 CTL IN rt=c0 rq=04 val=008e idx=cf22 len=2 ret=0 data=0055
+t=6.671592 CTL IN rt=c0 rq=04 val=008e idx=d022 len=2 ret=0 data=0a55
+t=6.671918 CTL IN rt=c0 rq=04 val=008e idx=d122 len=2 ret=0 data=0a55
+t=6.672244 CTL IN rt=c0 rq=04 val=008e idx=d222 len=2 ret=0 data=0a55
+t=6.672548 CTL IN rt=c0 rq=04 val=008e idx=d322 len=2 ret=0 data=0055
+t=6.672869 CTL IN rt=c0 rq=04 val=008e idx=d422 len=2 ret=0 data=0055
+t=6.673200 CTL IN rt=c0 rq=04 val=008e idx=d522 len=2 ret=0 data=0055
+t=6.673508 CTL IN rt=c0 rq=04 val=008e idx=d622 len=2 ret=0 data=0055
+t=6.673831 CTL IN rt=c0 rq=04 val=008e idx=d722 len=2 ret=0 data=0055
+t=6.674166 CTL IN rt=c0 rq=04 val=008e idx=d822 len=2 ret=0 data=0055
+t=6.674492 CTL IN rt=c0 rq=04 val=008e idx=d922 len=2 ret=0 data=0055
+t=6.674817 CTL IN rt=c0 rq=04 val=008e idx=da22 len=2 ret=0 data=0055
+t=6.675140 CTL IN rt=c0 rq=04 val=008e idx=db22 len=2 ret=0 data=8255
+t=6.675471 CTL IN rt=c0 rq=04 val=008e idx=dc22 len=2 ret=0 data=0055
+t=6.675791 CTL IN rt=c0 rq=04 val=008e idx=dd22 len=2 ret=0 data=0055
+t=6.676091 CTL IN rt=c0 rq=04 val=008e idx=de22 len=2 ret=0 data=0055
+t=6.676413 CTL IN rt=c0 rq=04 val=008e idx=df22 len=2 ret=0 data=0055
+t=6.676728 CTL IN rt=c0 rq=04 val=008e idx=e022 len=2 ret=0 data=0055
+t=6.677053 CTL IN rt=c0 rq=04 val=008e idx=e122 len=2 ret=0 data=6855
+t=6.677366 CTL IN rt=c0 rq=04 val=008e idx=e222 len=2 ret=0 data=0b55
+t=6.677665 CTL IN rt=c0 rq=04 val=008e idx=e322 len=2 ret=0 data=0055
+t=6.677990 CTL IN rt=c0 rq=04 val=008e idx=e422 len=2 ret=0 data=0b55
+t=6.678300 CTL IN rt=c0 rq=04 val=008e idx=e522 len=2 ret=0 data=0155
+t=6.678613 CTL IN rt=c0 rq=04 val=008e idx=e622 len=2 ret=0 data=1555
+t=6.678948 CTL IN rt=c0 rq=04 val=008e idx=e722 len=2 ret=0 data=9955
+t=6.679270 CTL IN rt=c0 rq=04 val=008e idx=e822 len=2 ret=0 data=1555
+t=6.679595 CTL IN rt=c0 rq=04 val=008e idx=e922 len=2 ret=0 data=9a55
+t=6.679916 CTL IN rt=c0 rq=04 val=008e idx=ea22 len=2 ret=0 data=2055
+t=6.680238 CTL IN rt=c0 rq=04 val=008e idx=eb22 len=2 ret=0 data=3255
+t=6.680576 CTL IN rt=c0 rq=04 val=008e idx=ec22 len=2 ret=0 data=2055
+t=6.680885 CTL IN rt=c0 rq=04 val=008e idx=ed22 len=2 ret=0 data=3355
+t=6.681186 CTL IN rt=c0 rq=04 val=008e idx=ee22 len=2 ret=0 data=2a55
+t=6.681508 CTL IN rt=c0 rq=04 val=008e idx=ef22 len=2 ret=0 data=cb55
+t=6.681822 CTL IN rt=c0 rq=04 val=008e idx=f022 len=2 ret=0 data=2a55
+t=6.682132 CTL IN rt=c0 rq=04 val=008e idx=f122 len=2 ret=0 data=cc55
+t=6.682454 CTL IN rt=c0 rq=04 val=008e idx=f222 len=2 ret=0 data=3555
+t=6.682790 CTL IN rt=c0 rq=04 val=008e idx=f322 len=2 ret=0 data=6455
+t=6.683090 CTL IN rt=c0 rq=04 val=008e idx=f422 len=2 ret=0 data=3555
+t=6.683410 CTL IN rt=c0 rq=04 val=008e idx=f522 len=2 ret=0 data=6555
+t=6.683719 CTL IN rt=c0 rq=04 val=008e idx=f622 len=2 ret=0 data=3f55
+t=6.684039 CTL IN rt=c0 rq=04 val=008e idx=f722 len=2 ret=0 data=fd55
+t=6.684346 CTL IN rt=c0 rq=04 val=008e idx=f822 len=2 ret=0 data=0555
+t=6.684666 CTL IN rt=c0 rq=04 val=008e idx=f922 len=2 ret=0 data=0055
+t=6.684988 CTL IN rt=c0 rq=04 val=008e idx=fa22 len=2 ret=0 data=0055
+t=6.685290 CTL IN rt=c0 rq=04 val=008e idx=fb22 len=2 ret=0 data=0055
+t=6.685591 CTL IN rt=c0 rq=04 val=008e idx=fc22 len=2 ret=0 data=0055
+t=6.685912 CTL IN rt=c0 rq=04 val=008e idx=fd22 len=2 ret=0 data=1055
+t=6.686216 CTL IN rt=c0 rq=04 val=008e idx=fe22 len=2 ret=0 data=0055
+t=6.686536 CTL IN rt=c0 rq=04 val=008e idx=ff22 len=2 ret=0 data=0055
+t=6.686842 CTL IN rt=c0 rq=04 val=018e idx=0022 len=2 ret=0 data=b055
+t=6.687166 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d855
+t=6.687489 CTL IN rt=c0 rq=04 val=018e idx=0222 len=2 ret=0 data=0055
+t=6.687831 CTL IN rt=c0 rq=04 val=018e idx=0322 len=2 ret=0 data=0055
+t=6.688160 CTL IN rt=c0 rq=04 val=018e idx=0422 len=2 ret=0 data=0055
+t=6.688471 CTL IN rt=c0 rq=04 val=018e idx=0522 len=2 ret=0 data=0055
+t=6.688794 CTL IN rt=c0 rq=04 val=018e idx=0622 len=2 ret=0 data=0055
+t=6.689093 CTL IN rt=c0 rq=04 val=018e idx=0722 len=2 ret=0 data=0055
+t=6.689397 CTL IN rt=c0 rq=04 val=018e idx=0822 len=2 ret=0 data=1f55
+t=6.689787 CTL IN rt=c0 rq=04 val=018e idx=0922 len=2 ret=0 data=bf55
+t=6.690120 CTL IN rt=c0 rq=04 val=018e idx=0a22 len=2 ret=0 data=cc55
+t=6.690429 CTL IN rt=c0 rq=04 val=018e idx=0b22 len=2 ret=0 data=0055
+t=6.690749 CTL IN rt=c0 rq=04 val=018e idx=0c22 len=2 ret=0 data=0855
+t=6.691053 CTL IN rt=c0 rq=04 val=018e idx=0d22 len=2 ret=0 data=f555
+t=6.691374 CTL IN rt=c0 rq=04 val=018e idx=0e22 len=2 ret=0 data=0455
+t=6.691702 CTL IN rt=c0 rq=04 val=018e idx=0f22 len=2 ret=0 data=0055
+t=6.692010 CTL IN rt=c0 rq=04 val=018e idx=1022 len=2 ret=0 data=0055
+t=6.692327 CTL IN rt=c0 rq=04 val=018e idx=1122 len=2 ret=0 data=0055
+t=6.692674 CTL IN rt=c0 rq=04 val=018e idx=1222 len=2 ret=0 data=0055
+t=6.692994 CTL IN rt=c0 rq=04 val=018e idx=1322 len=2 ret=0 data=0055
+t=6.693323 CTL IN rt=c0 rq=04 val=018e idx=1422 len=2 ret=0 data=8055
+t=6.693641 CTL IN rt=c0 rq=04 val=018e idx=1522 len=2 ret=0 data=8055
+t=6.693945 CTL IN rt=c0 rq=04 val=018e idx=1622 len=2 ret=0 data=0055
+t=6.694258 CTL IN rt=c0 rq=04 val=018e idx=1722 len=2 ret=0 data=0055
+t=6.694571 CTL IN rt=c0 rq=04 val=018e idx=1822 len=2 ret=0 data=0055
+t=6.694883 CTL IN rt=c0 rq=04 val=018e idx=1922 len=2 ret=0 data=0055
+t=6.695200 CTL IN rt=c0 rq=04 val=018e idx=1a22 len=2 ret=0 data=0055
+t=6.695532 CTL IN rt=c0 rq=04 val=018e idx=1b22 len=2 ret=0 data=0055
+t=6.695851 CTL IN rt=c0 rq=04 val=018e idx=1c22 len=2 ret=0 data=0055
+t=6.696177 CTL IN rt=c0 rq=04 val=018e idx=1d22 len=2 ret=0 data=0055
+t=6.696487 CTL IN rt=c0 rq=04 val=018e idx=1e22 len=2 ret=0 data=0055
+t=6.696830 CTL IN rt=c0 rq=04 val=018e idx=1f22 len=2 ret=0 data=0055
+t=6.697161 CTL IN rt=c0 rq=04 val=018e idx=2022 len=2 ret=0 data=0a55
+t=6.698159 CTL OUT rt=40 rq=04 val=0082 idx=0001 len=8 ret=0 data=00ff0f0022000000
+t=6.698423 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.698569 BULK OUT pipe=2 len=64 ret=0 off=0
+t=6.698768 CTL IN rt=c0 rq=0c val=008e idx=0018 len=1 ret=0 data=02
+t=6.699245 CTL OUT rt=40 rq=04 val=0082 idx=0001 len=8 ret=0 data=01ff0f0022000000
+t=6.699452 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.699583 BULK OUT pipe=2 len=64 ret=0 off=64
+t=6.699784 CTL IN rt=c0 rq=0c val=008e idx=0018 len=1 ret=0 data=02
+t=6.700098 CTL IN rt=c0 rq=0c val=008e idx=0000 len=1 ret=0 data=00
+t=6.700404 CTL IN rt=c0 rq=04 val=008e idx=3322 len=2 ret=0 data=0755
+t=6.700887 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3307
+t=6.701080 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.701412 CTL IN rt=c0 rq=04 val=008e idx=3322 len=2 ret=0 data=0755
+t=6.701887 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3307
+t=6.702080 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.713413 CTL IN rt=c0 rq=04 val=008e idx=3322 len=2 ret=0 data=0755
+t=6.713906 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3317
+t=6.714112 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.714433 CTL IN rt=c0 rq=04 val=008e idx=3322 len=2 ret=0 data=1755
+t=6.714908 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=331f
+t=6.715121 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=6.774646 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=6.960771 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=7.146987 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=7.333069 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=7.519182 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=7.705791 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=7.891953 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=8.078046 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=8.264684 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=8.450806 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=8.636926 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=8.823573 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=9.009704 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=9.195895 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=9.382462 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=9.568598 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=9.754709 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=9.941814 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=10.127968 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=10.314121 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=10.500742 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=10.686240 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=10.872360 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=11.058966 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=11.245106 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=11.431197 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=11.617807 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=11.803959 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=11.990085 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=12.176680 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=12.362834 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=12.548712 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=12.735172 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=12.921314 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=13.107442 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=13.294063 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=13.480186 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=13.666427 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=13.852808 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=14.038932 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=14.225107 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=14.411253 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=14.597872 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=14.784015 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=14.970581 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=15.156750 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=15.343182 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=15.469647 BULK IN pipe=3 len=1 ret=0 off=128 kind=int
+t=15.638317 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=15.824338 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=16.010904 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=16.197069 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=16.383261 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=16.569806 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=16.755917 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=16.941867 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=17.128062 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=17.314240 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=17.500412 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=17.686982 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=17.873107 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=18.060210 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=18.246297 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=18.432413 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=18.619557 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=18.805649 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=18.991527 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=19.178078 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=19.364045 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=19.550158 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=19.736463 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=19.922699 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=20.108764 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=20.295403 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=20.482045 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=20.668664 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=20.854274 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=21.040394 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=21.226458 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=21.413586 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=21.599173 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=21.785363 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=21.971170 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.157275 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.329641 BULK IN pipe=3 len=1 ret=0 off=129 kind=int
+t=22.498984 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.685056 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.871721 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.057614 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.243558 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.429450 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.615971 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.802130 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.988767 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.174852 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.360975 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.547101 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.733710 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.919809 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.105914 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.292616 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.478750 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.665283 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.851907 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.038032 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.224652 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.410828 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.596873 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.783502 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.969350 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.156060 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.341900 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.527857 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.714525 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.900702 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.086895 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.273670 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.460313 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.646525 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.832609 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.018798 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.205077 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.391190 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.577397 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.764063 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.950266 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.136936 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.323083 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.508925 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.695019 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.881174 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=31.067230 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int

@@ -4,8 +4,8 @@ Nothing here talks to a scanner: optiscan/driver8200i.py sends these lists, with
 motor tables) in another machine: the holder is pushed by hand and a carriage moves inside, so the 135's moves
 (start, load, quit, eject) must never be sent to it.
 
-Written from one owner's recordings of VueScan 9.8.60 on Windows (GitHub issue 15, 2026-12-20; local/owners/, not in
-the repository). tests/test_of8200i.py rebuilds every whole scan of them from this module, transfer for transfer, and
+Written from one owner's recordings of VueScan 9.8.60 on Windows (GitHub issue 15, 2026-12-20; the logs in
+recordings/). tests/test_of8200i.py rebuilds every whole scan of them from this module, transfer for transfer, and
 works the codes and tables out of the recorded image data. docs/protocol.md, "The OpticFilm 8200i Ai", says what is
 known, what the Mac program does otherwise, and what is missing for a driver.
 

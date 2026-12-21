@@ -1,0 +1,11 @@
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+                                 Dload  Upload   Total   Spent    Left  Speed
+
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+100  130k    0     0  100  130k      0   245k --:--:-- --:--:-- --:--:--  245k2026-12-21 00:03:01.310 VueScan[46062:39703907] TSM AdjustCapsLockLEDForKeyTransitionHandling - _ISSetPhysicalKeyboardCapsLockLED Inhibit
+
+100  130k    0     0  100  130k      0  86954  0:00:01  0:00:01 --:--:-- 86953
+100  130k    0     0  100  130k      0  52586  0:00:02  0:00:02 --:--:-- 52568
+100  130k    0     0  100  130k      0  37724  0:00:03  0:00:03 --:--:-- 37724
+100  130k  100    14  100  130k      3  35550  0:00:04  0:00:03  0:00:01 35552
+{"success": 1}

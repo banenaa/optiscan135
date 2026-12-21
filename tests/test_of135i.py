@@ -1,6 +1,6 @@
 """The 135i from the command line (optiscan/of135i.py): the stage is told from reads alone, a step is sent only
 when the build was made to try it and the state is one a recording starts from, and every transfer of a step lands
-in a log of the usbtrace format. The replays need the owner's recordings (local/owners/, not in the repository)."""
+in a log of the usbtrace format. The replays use the owner's recordings (tests/owners.py)."""
 
 import json
 import tempfile

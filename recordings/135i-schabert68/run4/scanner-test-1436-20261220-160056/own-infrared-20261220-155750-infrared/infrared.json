@@ -1,0 +1,159 @@
+{
+ "model": "OpticFilm 135i",
+ "step": "infrared",
+ "log": "usb-20261220-155750-infrared.log",
+ "before": {
+  "gpio": 0,
+  "037": 21,
+  "031": 247,
+  "032": 5,
+  "100": 240,
+  "101": 216,
+  "001": 34,
+  "002": 28,
+  "003": 0,
+  "009": 0,
+  "033": 14
+ },
+ "after": {
+  "gpio": 0,
+  "037": 53,
+  "031": 247,
+  "032": 181,
+  "100": 241,
+  "101": 221,
+  "001": 34,
+  "002": 0,
+  "003": 48,
+  "009": 0,
+  "033": 14
+ },
+ "stage_after": "other",
+ "stopped": "white lines: reg 0x100 reads f1, the vendor traces have f0",
+ "status": [
+  [
+   "before any write",
+   216
+  ],
+  [
+   "scan set-up",
+   220
+  ],
+  [
+   "black at unit gain, offsets 0x80",
+   205
+  ],
+  [
+   "black at unit gain, offsets 0x80",
+   237
+  ],
+  [
+   "black at unit gain, offsets 0x80",
+   173
+  ],
+  [
+   "black at unit gain, offsets 0x80",
+   220
+  ],
+  [
+   "black at unit gain, offsets 0xff",
+   205
+  ],
+  [
+   "black at unit gain, offsets 0xff",
+   237
+  ],
+  [
+   "black at unit gain, offsets 0xff",
+   173
+  ],
+  [
+   "black at unit gain, offsets 0xff",
+   220
+  ],
+  [
+   "white line",
+   205
+  ],
+  [
+   "white line",
+   237
+  ],
+  [
+   "white line",
+   173
+  ],
+  [
+   "white line",
+   220
+  ],
+  [
+   "black at the new gain, offsets 0x80",
+   205
+  ],
+  [
+   "black at the new gain, offsets 0x80",
+   237
+  ],
+  [
+   "black at the new gain, offsets 0x80",
+   173
+  ],
+  [
+   "black at the new gain, offsets 0x80",
+   220
+  ],
+  [
+   "black at the new gain, offsets 0xff",
+   205
+  ],
+  [
+   "black at the new gain, offsets 0xff",
+   237
+  ],
+  [
+   "black at the new gain, offsets 0xff",
+   173
+  ],
+  [
+   "black at the new gain, offsets 0xff",
+   220
+  ],
+  [
+   "dark lines",
+   201
+  ],
+  [
+   "dark lines",
+   233
+  ],
+  [
+   "dark lines",
+   169
+  ],
+  [
+   "dark lines",
+   216
+  ],
+  [
+   "white lines",
+   220
+  ],
+  [
+   "white lines",
+   205
+  ],
+  [
+   "white lines",
+   237
+  ],
+  [
+   "white lines",
+   173
+  ],
+  [
+   "white lines",
+   221
+  ]
+ ]
+}

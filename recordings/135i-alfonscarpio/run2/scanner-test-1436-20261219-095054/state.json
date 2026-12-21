@@ -1,0 +1,63 @@
+{
+ "tester": "0.5.1",
+ "started": 1797670002.2638302,
+ "scanner": {
+  "product": 5174,
+  "version": 1794,
+  "usb_name": "Film Scanner(A81)",
+  "name": "OpticFilm 135i"
+ },
+ "program": {
+  "path": "VueScan",
+  "name": "VueScan",
+  "kind": "VueScan",
+  "version": "9.8.60.08"
+ },
+ "chosen": [
+  "lock"
+ ],
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "recorder": {
+   "status": "done"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "lock": {
+   "status": "done",
+   "measured": {
+    "commands": 8168,
+    "image_bytes": 96782592,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 414,
+    "seconds": 133.3
+   },
+   "files": [
+    "usb-20261219-094814-lock.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-094814-lock.log",
+   "infrared": {
+    "toggle": 3,
+    "separate": 0
+   },
+   "warnings": [
+    "Infrared was on in this recording, and this step needs a scan without it. Switch the infrared dust removal off in the program and record again."
+   ],
+   "odd": false,
+   "note": ""
+  }
+ },
+ "archive": null
+}

@@ -1,0 +1,127 @@
+{
+ "tester": "0.5.1",
+ "started": 1797664007.662537,
+ "scanner": {
+  "product": 5174,
+  "version": 1794,
+  "usb_name": "Film Scanner(A81)",
+  "name": "OpticFilm 135i"
+ },
+ "program": {
+  "path": "VueScan",
+  "name": "VueScan",
+  "kind": "VueScan",
+  "version": "9.8.60.08"
+ },
+ "chosen": [
+  "open",
+  "plain",
+  "irpreview",
+  "lock"
+ ],
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "recorder": {
+   "status": "done"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "open": {
+   "status": "done",
+   "measured": {
+    "commands": 141,
+    "image_bytes": 0,
+    "signals": 0,
+    "errors": 0,
+    "disconnects": 128,
+    "seconds": 33.0
+   },
+   "files": [
+    "usb-20261219-081954-open.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-081954-open.log",
+   "odd": false,
+   "note": ""
+  },
+  "plain": {
+   "files": [
+    "usb-20261219-082104-plain.log",
+    "usb-20261219-082217-plain.log"
+   ],
+   "status": "done",
+   "measured": {
+    "commands": 6224,
+    "image_bytes": 114731520,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 167,
+    "seconds": 83.4,
+    "unanswered": 1
+   },
+   "stopped": false,
+   "kept": "usb-20261219-082217-plain.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "preview 600 dpi and scan at 3600 dpi"
+  },
+  "irpreview": {
+   "status": "done",
+   "measured": {
+    "commands": 4122,
+    "image_bytes": 13627392,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 156,
+    "seconds": 54.0
+   },
+   "files": [
+    "usb-20261219-082425-irpreview.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-082425-irpreview.log",
+   "infrared": {
+    "toggle": 1,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "preview 600 dpi. In the image preview I see that the infrarred dust removal have been used"
+  },
+  "lock": {
+   "status": "done",
+   "measured": {
+    "commands": 13742,
+    "image_bytes": 29439912,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 717,
+    "seconds": 190.5
+   },
+   "files": [
+    "usb-20261219-082822-lock.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-082822-lock.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "Preview 600 dpi Scan 1200 dpi Exposute 1.781 Scan 1200 dpi Exposure 3,6"
+  }
+ },
+ "archive": null
+}

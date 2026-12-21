@@ -1,7 +1,6 @@
 """The 135i's own sequences (cold start without a holder, the load of a holder pushed in afterwards, the quit) must
 do, transfer for transfer and pause for pause, what the vendor's program did to an owner's 135i. The owner's
-recordings are not in the repository (local/owners/): the replays are skipped where they are absent; what needs no
-recording runs everywhere."""
+recordings are in recordings/ (the logs) and local/owners/ (with the image data, not in git): tests/owners.py."""
 
 import re
 import struct
@@ -13,8 +12,9 @@ from optiscan.sequence import START, Aborted, Bulk, Write
 from optiscan.tables import BASE_REGS
 from trace_io import TraceIo, interrupts
 from trace_io import load as load_trace
+from owners import owner
 
-OWNER = Path(__file__).parent.parent / "local/owners/135i-schabert68"
+OWNER = owner("135i-schabert68")
 RUN2 = OWNER / "run2/scanner-test-1436-20261218-191042"
 OPEN1 = OWNER / "logs/usb-20261217-171429-open.log"     # power-on, no holder; holder pushed in; program closed
 PLAIN1 = OWNER / "logs/usb-20261217-171531-plain.log"   # the scanner left initialised by OPEN1, the holder in
@@ -534,7 +534,7 @@ class ScanMatchesRecordings(unittest.TestCase):
                 pauses_are_the_vendors(self, io, 2, delta=0.012)
 
 
-OWNER2 = Path(__file__).parent.parent / "local/owners/135i-alfonscarpio"
+OWNER2 = owner("135i-alfonscarpio")
 STOPPED = sorted(OWNER2.glob("logs/usb-*-cancel.log")) + sorted(OWNER2.glob("run2/*/usb-*-cancel.log"))
 
 
@@ -653,11 +653,11 @@ class Session(unittest.TestCase):
                 self.assertEqual(sum(item[1] for item in ours[at_pass:] if item[0] == "BULKIN"), 36219 * 5256 * 6)
 
 
-LOCK3 = (Path(__file__).parent.parent / "local/owners/135i-alfonscarpio/run2/scanner-test-1436-20261219-083234"
+LOCK3 = (owner("135i-alfonscarpio") / "run2/scanner-test-1436-20261219-083234"
          / "usb-20261219-082822-lock.log")  # VueScan: a frame at 1200, then again with three times the exposure
 
 
-@unittest.skipUnless(LOCK3.exists(), "the second 135i owner's recordings of 2026-12-19 are not here")
+@unittest.skipUnless(LOCK3.with_name(LOCK3.name + ".bulk").exists(), "the second 135i owner's bulk data of 2026-12-19 is not here")
 class ALongerExposureOnRecord(unittest.TestCase):
     """The only pass of a 135i on record with a line period other than the vendor's: what VueScan sent for it is
     what scan.pass_registers and scan.scan_table make for exposure 3."""

@@ -1,0 +1,6 @@
+2026-12-18 18:53:36.168 QuickScan Plus[1935:31976] Delete Temp Crash Folder:file://~/Library/Application%20Support/Plustek/QuickScanPlus_OpticFilm135i/CrashTempFolder -> Error: “CrashTempFolder” couldn’t be removed.
+SetDuplexScanBuf:m_FrontBuf = 0xb53b7e0 !! 
+2026-12-18 19:00:24.270 QuickScan Plus[1935:31976] 1234
+Framework Path = /Applications/Plustek/OpticFilm135i/ScanApi.framework
+~/Library/Application Support/Plustek/Debug_Info.txtapiStartScan1SetDuplexScanBuf sensordpi = 7200 
+close CloseInterruptDetect Loop

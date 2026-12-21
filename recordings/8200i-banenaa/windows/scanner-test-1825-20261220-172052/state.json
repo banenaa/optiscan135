@@ -1,0 +1,247 @@
+{
+ "tester": "0.6.1",
+ "started": 1797760512.3375006,
+ "scanner": {
+  "product": 6181,
+  "version": 1794,
+  "usb_name": "Film Scanner (A2F)",
+  "name": "OpticFilm 8200i (new)"
+ },
+ "program": {
+  "path": "VueScan",
+  "name": "VueScan",
+  "kind": "VueScan",
+  "version": "9.8.60.09"
+ },
+ "chosen": [
+  "open",
+  "plain",
+  "infrared",
+  "low",
+  "top",
+  "slides",
+  "exposure",
+  "ladder",
+  "empty",
+  "cancel",
+  "buttons"
+ ],
+ "label": "OpticFilm 8200i Ai",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "recorder": {
+   "status": "done"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "open": {
+   "files": [
+    "usb-20261220-170300-open.log",
+    "usb-20261220-170355-open.log"
+   ],
+   "kept": "usb-20261220-170355-open.log",
+   "status": "done",
+   "measured": {
+    "commands": 368,
+    "image_bytes": 0,
+    "signals": 0,
+    "errors": 0,
+    "disconnects": 40,
+    "seconds": 20.1
+   },
+   "stopped": false,
+   "odd": false,
+   "note": ""
+  },
+  "plain": {
+   "status": "done",
+   "measured": {
+    "commands": 3495,
+    "image_bytes": 115019136,
+    "signals": 4,
+    "errors": 0,
+    "disconnects": 367,
+    "seconds": 116.6
+   },
+   "files": [
+    "usb-20261220-170430-plain.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-170430-plain.log",
+   "odd": false,
+   "note": ""
+  },
+  "infrared": {
+   "status": "done",
+   "measured": {
+    "commands": 6730,
+    "image_bytes": 230038272,
+    "signals": 8,
+    "errors": 0,
+    "disconnects": 224,
+    "seconds": 123.4
+   },
+   "files": [
+    "usb-20261220-170653-infrared.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-170653-infrared.log",
+   "odd": false,
+   "note": ""
+  },
+  "low": {
+   "status": "done",
+   "measured": {
+    "commands": 3531,
+    "image_bytes": 18586416,
+    "signals": 4,
+    "errors": 0,
+    "disconnects": 250,
+    "seconds": 79.3
+   },
+   "files": [
+    "usb-20261220-170908-low.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-170908-low.log",
+   "odd": false,
+   "note": ""
+  },
+  "top": {
+   "status": "done",
+   "measured": {
+    "commands": 3512,
+    "image_bytes": 431119656,
+    "signals": 4,
+    "errors": 0,
+    "disconnects": 155,
+    "seconds": 131.0
+   },
+   "files": [
+    "usb-20261220-171035-top.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171035-top.log",
+   "odd": false,
+   "note": ""
+  },
+  "slides": {
+   "status": "done",
+   "measured": {
+    "commands": 3513,
+    "image_bytes": 18606336,
+    "signals": 4,
+    "errors": 0,
+    "disconnects": 129,
+    "seconds": 56.0
+   },
+   "files": [
+    "usb-20261220-171256-slides.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171256-slides.log",
+   "odd": false,
+   "note": ""
+  },
+  "exposure": {
+   "status": "done",
+   "measured": {
+    "commands": 5138,
+    "image_bytes": 32634852,
+    "signals": 6,
+    "errors": 0,
+    "disconnects": 140,
+    "seconds": 74.3
+   },
+   "files": [
+    "usb-20261220-171403-exposure.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171403-exposure.log",
+   "odd": false,
+   "note": ""
+  },
+  "ladder": {
+   "status": "done",
+   "measured": {
+    "commands": 5087,
+    "image_bytes": 84984612,
+    "signals": 6,
+    "errors": 0,
+    "disconnects": 445,
+    "seconds": 133.5
+   },
+   "files": [
+    "usb-20261220-171525-ladder.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171525-ladder.log",
+   "odd": false,
+   "note": ""
+  },
+  "buttons": {
+   "status": "done",
+   "measured": {
+    "commands": 355,
+    "image_bytes": 0,
+    "signals": 2,
+    "errors": 0,
+    "disconnects": 131,
+    "seconds": 31.1
+   },
+   "files": [
+    "usb-20261220-171752-buttons.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171752-buttons.log",
+   "odd": false,
+   "note": ""
+  },
+  "cancel": {
+   "status": "done",
+   "measured": {
+    "commands": 3504,
+    "image_bytes": 39542712,
+    "signals": 4,
+    "errors": 0,
+    "disconnects": 203,
+    "seconds": 68.2
+   },
+   "files": [
+    "usb-20261220-171833-cancel.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171833-cancel.log",
+   "odd": false,
+   "note": ""
+  },
+  "empty": {
+   "status": "done",
+   "measured": {
+    "commands": 3613,
+    "image_bytes": 10535444,
+    "signals": 4,
+    "errors": 0,
+    "disconnects": 102,
+    "seconds": 46.4
+   },
+   "files": [
+    "usb-20261220-171957-empty.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171957-empty.log",
+   "odd": false,
+   "note": ""
+  }
+ },
+ "archive": null
+}

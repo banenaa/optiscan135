@@ -1,0 +1,13 @@
+t=0.000012 NOTE log opened for the OpticFilm 135i
+t=0.000632 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=01
+t=0.000994 CTL IN rt=c0 rq=a0 val=008e idx=3722 len=2 ret=0 data=1555
+t=0.001384 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=ff55
+t=0.001762 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=0355
+t=0.002159 CTL IN rt=c0 rq=a0 val=018e idx=0022 len=2 ret=0 data=7055
+t=0.002528 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d055
+t=0.002900 CTL IN rt=c0 rq=a0 val=008e idx=0122 len=2 ret=0 data=2255
+t=0.003224 CTL IN rt=c0 rq=a0 val=008e idx=0222 len=2 ret=0 data=7855
+t=0.003549 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=0.003873 CTL IN rt=c0 rq=a0 val=008e idx=0922 len=2 ret=0 data=0055
+t=0.004204 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=8e55
+t=0.004249 NOTE stage started

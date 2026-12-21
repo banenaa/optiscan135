@@ -1,0 +1,33 @@
+t=0.000006 NOTE log opened for the OpticFilm 135i
+t=0.000806 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=00
+t=0.001212 CTL IN rt=c0 rq=a0 val=008e idx=3722 len=2 ret=0 data=1555
+t=0.001582 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=f755
+t=0.001932 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=1d55
+t=0.002347 CTL IN rt=c0 rq=a0 val=018e idx=0022 len=2 ret=0 data=f055
+t=0.002720 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d855
+t=0.003118 CTL IN rt=c0 rq=a0 val=008e idx=0122 len=2 ret=0 data=2255
+t=0.003610 CTL IN rt=c0 rq=a0 val=008e idx=0222 len=2 ret=0 data=0855
+t=0.004105 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=0.004539 CTL IN rt=c0 rq=a0 val=008e idx=0922 len=2 ret=0 data=0055
+t=0.004894 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=8e55
+t=0.004927 NOTE stage loaded
+t=0.004942 NOTE step quit
+t=0.006097 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0300
+t=0.006619 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=0300
+t=0.006963 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=f755
+t=0.007471 CTL OUT rt=40 rq=a0 val=0083 idx=0000 len=2 ret=0 data=3177
+t=0.007848 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d855
+t=0.008183 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=1d55
+t=0.008505 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d855
+t=0.008532 NOTE stopped: sensors: reg 0x032 reads 1d, the vendor traces have 05
+t=0.008900 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=00
+t=0.009195 CTL IN rt=c0 rq=a0 val=008e idx=3722 len=2 ret=0 data=1555
+t=0.009499 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=7755
+t=0.009833 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=1d55
+t=0.010161 CTL IN rt=c0 rq=a0 val=018e idx=0022 len=2 ret=0 data=f055
+t=0.010464 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d855
+t=0.010776 CTL IN rt=c0 rq=a0 val=008e idx=0122 len=2 ret=0 data=2255
+t=0.011070 CTL IN rt=c0 rq=a0 val=008e idx=0222 len=2 ret=0 data=0855
+t=0.011360 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=0.011655 CTL IN rt=c0 rq=a0 val=008e idx=0922 len=2 ret=0 data=0055
+t=0.011932 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=8e55

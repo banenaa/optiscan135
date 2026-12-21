@@ -1,0 +1,51 @@
+{
+ "model": "OpticFilm 135i",
+ "step": "load",
+ "log": "usb-20261220-155509-load.log",
+ "before": {
+  "gpio": 1,
+  "037": 21,
+  "031": 247,
+  "032": 7,
+  "100": 240,
+  "101": 216,
+  "001": 34,
+  "002": 120,
+  "003": 0,
+  "009": 0,
+  "033": 142
+ },
+ "after": {
+  "gpio": 0,
+  "037": 21,
+  "031": 247,
+  "032": 29,
+  "100": 240,
+  "101": 216,
+  "001": 34,
+  "002": 8,
+  "003": 0,
+  "009": 0,
+  "033": 142
+ },
+ "stage_after": "loaded",
+ "stopped": "load, forward: reg 0x101 is f8 after the move, the vendor traces have f0",
+ "status": [
+  [
+   "before any write",
+   216
+  ],
+  [
+   "load, forward",
+   217
+  ],
+  [
+   "load, forward",
+   249
+  ],
+  [
+   "load, forward",
+   248
+  ]
+ ]
+}

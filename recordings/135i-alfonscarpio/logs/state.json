@@ -1,0 +1,256 @@
+{
+ "tester": "0.4.1",
+ "started": 1797538226.9466355,
+ "scanner": {
+  "product": 5174,
+  "version": 1794,
+  "usb_name": "Film Scanner(A81)",
+  "name": "OpticFilm 135i"
+ },
+ "program": {
+  "path": "VueScan",
+  "name": "VueScan",
+  "kind": "VueScan",
+  "version": "9.8.60.08"
+ },
+ "chosen": [
+  "open",
+  "plain",
+  "infrared",
+  "low",
+  "top",
+  "panorama",
+  "exposure",
+  "ladder",
+  "empty",
+  "cancel",
+  "buttons"
+ ],
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "recorder": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "open": {
+   "status": "done",
+   "measured": {
+    "commands": 474,
+    "image_bytes": 0,
+    "signals": 2,
+    "errors": 0,
+    "disconnects": 82,
+    "seconds": 55.5
+   },
+   "files": [
+    "usb-20261217-211541-open.log",
+    "usb-20261217-230338-open.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": ""
+  },
+  "plain": {
+   "status": "done",
+   "measured": {
+    "commands": 4795,
+    "image_bytes": 114854496,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 185,
+    "seconds": 81.5
+   },
+   "files": [
+    "usb-20261217-211707-plain.log",
+    "usb-20261217-215104-plain.log",
+    "usb-20261217-230510-plain.log",
+    "usb-20261217-230706-plain.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "preview at 600 dpi and scan at 3600 dpi"
+  },
+  "infrared": {
+   "status": "done",
+   "measured": {
+    "commands": 5986,
+    "image_bytes": 358097664,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 198,
+    "seconds": 113.4
+   },
+   "files": [
+    "usb-20261217-212543-infrared.log",
+    "usb-20261217-212946-infrared.log",
+    "usb-20261217-214036-infrared.log",
+    "usb-20261217-214318-infrared.log",
+    "usb-20261217-230855-infrared.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "preview at 600 dpi Scan at 3600 dpi Infrared on at Medium \"strenght\""
+  },
+  "low": {
+   "status": "done",
+   "measured": {
+    "commands": 4074,
+    "image_bytes": 17962044,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 156,
+    "seconds": 65.4
+   },
+   "files": [
+    "usb-20261217-215457-low.log",
+    "usb-20261217-231137-low.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "preview at 600 dpi Scan at 1200 dpi no infrarred"
+  },
+  "top": {
+   "status": "done",
+   "measured": {
+    "commands": 5829,
+    "image_bytes": 434825148,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 162,
+    "seconds": 107.6
+   },
+   "files": [
+    "usb-20261217-215647-top.log",
+    "usb-20261217-231321-top.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "Preview at 600 DPI, Scan at 7200 DPI"
+  },
+  "panorama": {
+   "status": "done",
+   "measured": {
+    "commands": 7509,
+    "image_bytes": 63241824,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 258,
+    "seconds": 136.2
+   },
+   "files": [
+    "usb-20261217-221431-panorama.log",
+    "usb-20261217-221505-panorama.log",
+    "usb-20261217-222026-panorama.log",
+    "usb-20261217-231540-panorama.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "Standard holder but with the cental bars cut to have a big central space for panorama. Two panoramic pictures scanned at 1200 DPI"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "exposure": {
+   "status": "done",
+   "measured": {
+    "commands": 5087,
+    "image_bytes": 29694720,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 264,
+    "seconds": 98.1
+   },
+   "files": [
+    "usb-20261217-222558-exposure.log",
+    "usb-20261217-223014-exposure.log",
+    "usb-20261217-223202-exposure.log",
+    "usb-20261217-231918-exposure.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "Preview at 600 dpi, two passes at 1200 dpi (Vuescan do not have a multi-exposure option but it is possible to select several passes. Passes selected 2."
+  },
+  "ladder": {
+   "status": "done",
+   "measured": {
+    "commands": 6697,
+    "image_bytes": 108981300,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 221,
+    "seconds": 94.5
+   },
+   "files": [
+    "usb-20261217-223438-ladder.log",
+    "usb-20261217-223611-ladder.log",
+    "usb-20261217-223831-ladder.log",
+    "usb-20261217-232205-ladder.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "600 dpi-1800 dpi- 2400 dpi"
+  },
+  "empty": {
+   "status": "done",
+   "measured": {
+    "commands": 4016,
+    "image_bytes": 5438976,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 112,
+    "seconds": 60.0
+   },
+   "files": [
+    "usb-20261217-224126-empty.log",
+    "usb-20261217-232402-empty.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "preview at 600 and scan empty at 1200 dpi"
+  },
+  "cancel": {
+   "status": "done",
+   "measured": {
+    "commands": 4695,
+    "image_bytes": 111247200,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 152,
+    "seconds": 77.4
+   },
+   "files": [
+    "usb-20261217-224445-cancel.log",
+    "usb-20261217-232540-cancel.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "preview at 600 dpi and scan at 3600 dpi. "
+  },
+  "buttons": {
+   "status": "done",
+   "measured": {
+    "commands": 1840,
+    "image_bytes": 0,
+    "signals": 6,
+    "errors": 0,
+    "disconnects": 140,
+    "seconds": 40.2
+   },
+   "files": [
+    "usb-20261217-224648-buttons.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "Positive, Negative, Custom, Eject"
+  }
+ },
+ "archive": null
+}

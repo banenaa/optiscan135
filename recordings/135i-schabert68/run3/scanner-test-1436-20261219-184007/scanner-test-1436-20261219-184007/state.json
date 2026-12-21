@@ -1,0 +1,288 @@
+{
+ "tester": "0.6.0",
+ "started": 1797705141.176522,
+ "scanner": {
+  "product": 5174,
+  "version": 1794,
+  "usb_name": "Film Scanner(A81)",
+  "name": "OpticFilm 135i"
+ },
+ "program": {
+  "path": "optiscan:driver",
+  "name": "OptiScan's own driver (trial)",
+  "kind": "OptiScan driver",
+  "version": "0.6.0"
+ },
+ "chosen": null,
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "state": {
+   "stage": {
+    "stage": "cold",
+    "why": "",
+    "registers": {
+     "gpio": "00",
+     "037": "15",
+     "031": "ff",
+     "032": "c2",
+     "100": "70",
+     "101": "40",
+     "001": "00",
+     "002": "00",
+     "003": "8f",
+     "009": "00",
+     "033": "06"
+    }
+   },
+   "status": "done"
+  },
+  "moves": {
+   "runs": [
+    {
+     "command": "start",
+     "at": 1797705266.5328178,
+     "result": "done",
+     "text": "",
+     "after": "started",
+     "seconds": 1.0855050086975098,
+     "said": [],
+     "move_seconds": null,
+     "folder": "own-moves-20261219-183425-start",
+     "small": []
+    },
+    {
+     "command": "load",
+     "at": 1797705290.361342,
+     "result": "done",
+     "text": "",
+     "after": "loaded",
+     "seconds": 10.409499883651733,
+     "said": [
+      "push the holder in until it stops (waiting 90 s for the scanner's signal)"
+     ],
+     "folder": "own-moves-20261219-183439-load",
+     "small": []
+    },
+    {
+     "command": "quit",
+     "at": 1797705300.4664,
+     "result": "done",
+     "text": "",
+     "after": "warm, holder",
+     "seconds": 1.7636921405792236,
+     "said": [],
+     "move_seconds": 0.8778217409999343,
+     "folder": "own-moves-20261219-183458-quit",
+     "small": []
+    },
+    {
+     "command": "start",
+     "at": 1797705314.096713,
+     "result": "refused",
+     "text": "the scanner is not where `start` starts from (cold, warm, warm, holder): it reads as \"other\": reg 0x101 = f0 (with reg 0x37 = 15) is on no recording of a start; switch the scanner off and on first",
+     "seconds": 0.004805088043212891,
+     "folder": "own-moves-20261219-183514-start",
+     "small": []
+    }
+   ],
+   "status": "done",
+   "stage": {
+    "stage": "other",
+    "why": "reg 0x101 = f0 (with reg 0x37 = 15) is on no recording of a start; switch the scanner off and on first",
+    "registers": {
+     "gpio": "00",
+     "037": "15",
+     "031": "7f",
+     "032": "1b",
+     "100": "70",
+     "101": "f0",
+     "001": "22",
+     "002": "18",
+     "003": "00",
+     "009": "00",
+     "033": "8e"
+    }
+   },
+   "odd": false,
+   "note": ""
+  },
+  "low": {
+   "runs": [
+    {
+     "command": "start",
+     "at": 1797705342.938176,
+     "result": "refused",
+     "text": "the scanner is not where `start` starts from (cold, warm, warm, holder): it reads as \"other\": reg 0x101 = f0 (with reg 0x37 = 15) is on no recording of a start; switch the scanner off and on first",
+     "seconds": 0.0052738189697265625,
+     "folder": "own-low-20261219-183542-start",
+     "small": []
+    },
+    {
+     "command": "load",
+     "at": 1797705355.444801,
+     "result": "refused",
+     "text": "the scanner is not where `load` starts from (started, started, holder): it reads as \"other\": reg 0x101 = f0 (with reg 0x37 = 15) is on no recording of a start; switch the scanner off and on first",
+     "seconds": 0.006111860275268555,
+     "folder": "own-low-20261219-183555-load",
+     "small": []
+    },
+    {
+     "command": "load",
+     "at": 1797705369.058422,
+     "result": "refused",
+     "text": "the scanner is not where `load` starts from (started, started, holder): it reads as \"warm, holder\"",
+     "seconds": 0.005766868591308594,
+     "folder": "own-low-20261219-183609-load",
+     "small": []
+    },
+    {
+     "command": "scan:1200",
+     "at": 1797705409.236968,
+     "result": "refused",
+     "text": "the scanner is not where `scan` starts from (loaded): it reads as \"warm, holder\"",
+     "seconds": 0.005678653717041016,
+     "folder": "own-low-20261219-183649-scan",
+     "small": []
+    },
+    {
+     "command": "quit",
+     "at": 1797705419.489884,
+     "result": "refused",
+     "text": "the scanner is not where `quit` starts from (started, loaded, after scan): it reads as \"warm, holder\"",
+     "seconds": 0.006362199783325195,
+     "folder": "own-low-20261219-183659-quit",
+     "small": []
+    },
+    {
+     "command": "start",
+     "at": 1797705505.010703,
+     "result": "done",
+     "text": "",
+     "after": "started",
+     "seconds": 1.0952181816101074,
+     "said": [],
+     "move_seconds": null,
+     "folder": "own-low-20261219-183823-start",
+     "small": []
+    },
+    {
+     "command": "load",
+     "at": 1797705518.0735738,
+     "result": "refused",
+     "text": "the scanner is not where `load` starts from (started, started, holder): it reads as \"other\": regs 0x32 = 07 and 0x101 = d8 together are on no recording",
+     "seconds": 0.004765987396240234,
+     "folder": "own-low-20261219-183838-load",
+     "small": []
+    }
+   ],
+   "status": "skipped",
+   "stage": {
+    "stage": "other",
+    "why": "regs 0x32 = 07 and 0x101 = d8 together are on no recording",
+    "registers": {
+     "gpio": "01",
+     "037": "15",
+     "031": "f7",
+     "032": "07",
+     "100": "f0",
+     "101": "d8",
+     "001": "22",
+     "002": "78",
+     "003": "00",
+     "009": "00",
+     "033": "8e"
+    }
+   }
+  },
+  "plain": {
+   "runs": [
+    {
+     "command": "start",
+     "at": 1797705549.4629729,
+     "result": "refused",
+     "text": "the scanner is not where `start` starts from (cold, warm, warm, holder): it reads as \"started\"",
+     "seconds": 0.005196809768676758,
+     "folder": "own-plain-20261219-183909-start",
+     "small": []
+    },
+    {
+     "command": "load",
+     "at": 1797705563.2618282,
+     "result": "refused",
+     "text": "the scanner is not where `load` starts from (started, started, holder): it reads as \"other\": regs 0x32 = 07 and 0x101 = d8 together are on no recording",
+     "seconds": 0.0047609806060791016,
+     "folder": "own-plain-20261219-183923-load",
+     "small": []
+    }
+   ],
+   "status": "skipped",
+   "stage": {
+    "stage": "other",
+    "why": "regs 0x32 = 07 and 0x101 = d8 together are on no recording",
+    "registers": {
+     "gpio": "01",
+     "037": "15",
+     "031": "f7",
+     "032": "07",
+     "100": "f0",
+     "101": "d8",
+     "001": "22",
+     "002": "78",
+     "003": "00",
+     "009": "00",
+     "033": "8e"
+    }
+   }
+  },
+  "infrared": {
+   "runs": [
+    {
+     "command": "start",
+     "at": 1797705586.1802602,
+     "result": "refused",
+     "text": "the scanner is not where `start` starts from (cold, warm, warm, holder): it reads as \"started\"",
+     "seconds": 0.0052509307861328125,
+     "folder": "own-infrared-20261219-183946-start",
+     "small": []
+    },
+    {
+     "command": "load",
+     "at": 1797705595.620872,
+     "result": "refused",
+     "text": "the scanner is not where `load` starts from (started, started, holder): it reads as \"other\": regs 0x32 = 07 and 0x101 = d8 together are on no recording",
+     "seconds": 0.005167961120605469,
+     "folder": "own-infrared-20261219-183955-load",
+     "small": []
+    }
+   ],
+   "status": "skipped",
+   "stage": {
+    "stage": "other",
+    "why": "regs 0x32 = 07 and 0x101 = d8 together are on no recording",
+    "registers": {
+     "gpio": "01",
+     "037": "95",
+     "031": "f7",
+     "032": "07",
+     "100": "f0",
+     "101": "d8",
+     "001": "22",
+     "002": "78",
+     "003": "00",
+     "009": "00",
+     "033": "8e"
+    }
+   }
+  }
+ },
+ "archive": null
+}

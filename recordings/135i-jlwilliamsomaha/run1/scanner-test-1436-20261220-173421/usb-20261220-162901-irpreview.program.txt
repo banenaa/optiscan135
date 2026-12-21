@@ -1,0 +1,6 @@
+2026-12-20 16:29:02.068 QuickScan Plus[19385:8272640] select tab item { Negative }
+2026-12-20 16:29:04.706 QuickScan Plus[19385:8272640] select tab item { Scan }
+2026-12-20 16:29:04.729 QuickScan Plus[19385:8272640] select tab item { Adjust }
+2026-12-20 16:29:04.780 QuickScan Plus[19385:8272640] Delete Temp Crash Folder:file://~/Library/Application%20Support/Plustek/QuickScanPlus_OpticFilm135i/CrashTempFolder -> Error: “CrashTempFolder” couldn’t be removed.
+Framework Path = /Applications/Plustek/OpticFilm135i/ScanApi.framework
+~/Library/Application Support/Plustek/Debug_Info.txtclose CloseInterruptDetect Loop

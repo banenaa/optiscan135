@@ -1,0 +1,174 @@
+{
+ "tester": "0.5.1",
+ "started": 1797667909.8862753,
+ "scanner": {
+  "product": 5174,
+  "version": 1794,
+  "usb_name": "Film Scanner(A81)",
+  "name": "OpticFilm 135i"
+ },
+ "program": {
+  "path": "QuickScan Plus",
+  "name": "QuickScan Plus",
+  "kind": "QuickScan Plus",
+  "version": ""
+ },
+ "chosen": [
+  "open",
+  "top",
+  "panorama",
+  "ladder",
+  "empty",
+  "cancel"
+ ],
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "recorder": {
+   "status": "done"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "open": {
+   "status": "done",
+   "measured": {
+    "commands": 814,
+    "image_bytes": 0,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 69,
+    "seconds": 15.9,
+    "unanswered": 1
+   },
+   "files": [
+    "usb-20261219-091401-open.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-091401-open.log",
+   "odd": false,
+   "note": ""
+  },
+  "top": {
+   "status": "done",
+   "measured": {
+    "commands": 34511,
+    "image_bytes": 3761904864,
+    "signals": 0,
+    "errors": 0,
+    "disconnects": 1143,
+    "seconds": 749.7
+   },
+   "files": [
+    "usb-20261219-091429-top.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-091429-top.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": ""
+  },
+  "panorama": {
+   "files": [
+    "usb-20261219-092959-panorama.log",
+    "usb-20261219-093142-panorama.log"
+   ],
+   "kept": "usb-20261219-093142-panorama.log",
+   "status": "done",
+   "measured": {
+    "commands": 1462,
+    "image_bytes": 126238608,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 105,
+    "seconds": 69.1,
+    "unanswered": 1
+   },
+   "stopped": false,
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "I use standard 35 mm holder that I cut the central bars to have a one big central space. Quickscan do not have a panorama option and do not detect the panorama. It cut the panorama in 6 35 mm frames"
+  },
+  "ladder": {
+   "files": [
+    "usb-20261219-093357-ladder.log",
+    "usb-20261219-093433-ladder.log",
+    "usb-20261219-093447-ladder.log"
+   ],
+   "kept": "usb-20261219-093447-ladder.log",
+   "status": "done",
+   "measured": {
+    "commands": 10371,
+    "image_bytes": 1085187984,
+    "signals": 0,
+    "errors": 0,
+    "disconnects": 382,
+    "seconds": 259.8,
+    "unanswered": 1
+   },
+   "stopped": false,
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "600 -1800 -2400 dpi"
+  },
+  "empty": {
+   "status": "done",
+   "measured": {
+    "commands": 2882,
+    "image_bytes": 128973072,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 155,
+    "seconds": 80.2,
+    "unanswered": 1
+   },
+   "files": [
+    "usb-20261219-093954-empty.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-093954-empty.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": ""
+  },
+  "cancel": {
+   "status": "done",
+   "measured": {
+    "commands": 3054,
+    "image_bytes": 246276480,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 74,
+    "seconds": 50.1
+   },
+   "files": [
+    "usb-20261219-094146-cancel.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261219-094146-cancel.log",
+   "odd": false,
+   "note": ""
+  }
+ },
+ "archive": null
+}

@@ -1,0 +1,15 @@
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+                                 Dload  Upload   Total   Spent    Left  Speed
+
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0
+100  133k    0     0  100  133k      0  69887  0:00:01  0:00:01 --:--:-- 69860
+100  133k    0     0  100  133k      0  46155  0:00:02  0:00:02 --:--:-- 46149
+100  133k    0     0  100  133k      0  34451  0:00:03  0:00:03 --:--:-- 34446
+100  133k    0     0  100  133k      0  27495  0:00:04  0:00:04 --:--:-- 27494
+100  133k    0     0  100  133k      0  22874  0:00:05  0:00:05 --:--:-- 24401
+100  133k  100    14  100  133k      2  20022  0:00:07  0:00:06  0:00:01     2
+100  133k  100    14  100  133k      2  20020  0:00:07  0:00:06  0:00:01     3
+{"success": 1}~/Library/Application Support/Plustek/Debug_Info.txtStartScanThread : first set bulk length -- 0 lines, 6272640 bytes !!
+StartScanThread : first set bulk length -- 0 lines, 22808400 bytes !!
+StartScanThread : first set bulk length -- 0 lines, 22808400 bytes !!

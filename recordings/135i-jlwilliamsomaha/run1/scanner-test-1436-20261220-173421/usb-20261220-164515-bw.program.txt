@@ -1,0 +1,71 @@
+2026-12-20 16:45:15.605 QuickScan Plus[19530:8295534] select tab item { Negative }
+2026-12-20 16:45:16.649 QuickScan Plus[19530:8295534] select tab item { Adjust }
+2026-12-20 16:45:16.650 QuickScan Plus[19530:8295534] select tab item { Scan }
+2026-12-20 16:45:16.700 QuickScan Plus[19530:8295534] Delete Temp Crash Folder:file://~/Library/Application%20Support/Plustek/QuickScanPlus_OpticFilm135i/CrashTempFolder -> Error: “CrashTempFolder” couldn’t be removed.
+2026-12-20 16:45:41.470 QuickScan Plus[19530:8295534] preference did change
+2026-12-20 16:48:36.908 QuickScan Plus[19530:8297835] rect : (
+    "{{15.84, 549.60000000000002}, {67.200000000000003, 100.56}}",
+    "{{15.84, 442.31999999999999}, {67.200000000000003, 100.31999999999999}}",
+    "{{15.84, 335.04000000000002}, {67.200000000000003, 100.08}}",
+    "{{15.84, 227.75999999999999}, {67.200000000000003, 99.840000000000003}}",
+    "{{15.84, 120.48000000000003}, {67.200000000000003, 99.840000000000003}}",
+    "{{15.84, 56.879999999999939}, {66.960000000000008, 56.160000000000004}}"
+)
+2026-12-20 16:48:51.059 QuickScan Plus[19530:8295534] select tab item { View }
+2026-12-20 16:48:51.065 QuickScan Plus[19530:8295534] 1234
+2026-12-20 16:48:51.065 QuickScan Plus[19530:8295534] select thumbnail at index:0
+2026-12-20 16:48:51.065 QuickScan Plus[19530:8295534] select thumbnail at index:1
+2026-12-20 16:48:51.065 QuickScan Plus[19530:8295534] select thumbnail at index:2
+2026-12-20 16:48:51.065 QuickScan Plus[19530:8295534] select thumbnail at index:3
+2026-12-20 16:48:51.065 QuickScan Plus[19530:8295534] select thumbnail at index:4
+2026-12-20 16:48:51.065 QuickScan Plus[19530:8295534] select thumbnail at index:5
+2026-12-20 16:49:10.450 QuickScan Plus[19530:8295534] deselect thumbnail at index:0
+2026-12-20 16:49:10.451 QuickScan Plus[19530:8295534] deselect thumbnail at index:1
+2026-12-20 16:49:10.451 QuickScan Plus[19530:8295534] deselect thumbnail at index:2
+2026-12-20 16:49:10.451 QuickScan Plus[19530:8295534] deselect thumbnail at index:4
+2026-12-20 16:49:10.451 QuickScan Plus[19530:8295534] deselect thumbnail at index:5
+2026-12-20 16:49:10.451 QuickScan Plus[19530:8295534] select thumbnail at index:3
+g_ShadingPrev.offset[R] = 0x14,g_ShadingPrev.offset[G] = 0x1b, g_ShadingPrev.offset[B] = 0x17
+g_ShadingPrev.gain[R] = 47,g_ShadingPrev.gain[G] = 38, g_ShadingPrev.gain[B] = 43
+2026-12-20 16:51:36.606 QuickScan Plus[19530:8296132] rect : (
+    "{{15.84, 549.60000000000002}, {67.200000000000003, 100.56}}",
+    "{{15.84, 442.31999999999999}, {67.200000000000003, 100.31999999999999}}",
+    "{{15.84, 335.04000000000002}, {67.200000000000003, 100.08}}",
+    "{{15.84, 227.75999999999999}, {67.200000000000003, 99.840000000000003}}",
+    "{{15.84, 120.48000000000003}, {67.200000000000003, 99.840000000000003}}",
+    "{{15.84, 57.119999999999976}, {66.960000000000008, 55.919999999999995}}"
+)
+2026-12-20 16:51:50.724 QuickScan Plus[19530:8295534] select thumbnail at index:3
+2026-12-20 16:51:50.724 QuickScan Plus[19530:8295534] select thumbnail at index:6
+2026-12-20 16:51:50.724 QuickScan Plus[19530:8295534] select thumbnail at index:7
+2026-12-20 16:51:50.724 QuickScan Plus[19530:8295534] select thumbnail at index:8
+2026-12-20 16:51:50.724 QuickScan Plus[19530:8295534] select thumbnail at index:9
+2026-12-20 16:51:50.724 QuickScan Plus[19530:8295534] select thumbnail at index:10
+2026-12-20 16:51:50.725 QuickScan Plus[19530:8295534] select thumbnail at index:11
+2026-12-20 16:52:05.106 QuickScan Plus[19530:8295534] preference did change
+2026-12-20 16:52:08.871 QuickScan Plus[19530:8295534] deselect thumbnail at index:3
+2026-12-20 16:52:08.871 QuickScan Plus[19530:8295534] deselect thumbnail at index:6
+2026-12-20 16:52:08.871 QuickScan Plus[19530:8295534] deselect thumbnail at index:7
+2026-12-20 16:52:08.871 QuickScan Plus[19530:8295534] deselect thumbnail at index:8
+2026-12-20 16:52:08.871 QuickScan Plus[19530:8295534] deselect thumbnail at index:10
+2026-12-20 16:52:08.871 QuickScan Plus[19530:8295534] deselect thumbnail at index:11
+2026-12-20 16:52:08.871 QuickScan Plus[19530:8295534] select thumbnail at index:9
+SetDuplexScanBuf:m_FrontBuf = 0xb2bff00 !! 
+2026-12-20 16:56:52.810 QuickScan Plus[19530:8305002] rect : (
+    "{{15.84, 546}, {67.200000000000003, 100.31999999999999}}",
+    "{{15.84, 438.24000000000001}, {67.200000000000003, 100.56}}",
+    "{{15.84, 330.95999999999998}, {67.200000000000003, 100.31999999999999}}",
+    "{{15.84, 223.67999999999998}, {67.200000000000003, 100.08}}",
+    "{{15.84, 116.40000000000003}, {67.200000000000003, 100.08}}",
+    "{{15.84, 53.039999999999978}, {66.960000000000008, 56.160000000000004}}"
+)
+2026-12-20 16:57:17.221 QuickScan Plus[19530:8295534] select thumbnail at index:9
+2026-12-20 16:57:17.221 QuickScan Plus[19530:8295534] select thumbnail at index:12
+2026-12-20 16:57:17.221 QuickScan Plus[19530:8295534] select thumbnail at index:13
+2026-12-20 16:57:17.221 QuickScan Plus[19530:8295534] select thumbnail at index:14
+2026-12-20 16:57:17.221 QuickScan Plus[19530:8295534] select thumbnail at index:15
+2026-12-20 16:57:17.221 QuickScan Plus[19530:8295534] select thumbnail at index:16
+2026-12-20 16:57:17.221 QuickScan Plus[19530:8295534] select thumbnail at index:17
+Framework Path = /Applications/Plustek/OpticFilm135i/ScanApi.framework
+~/Library/Application Support/Plustek/Debug_Info.txtapiStartScan1apiStartScan1apiStartScan1SetDuplexScanBuf sensordpi = 7200 
+close CloseInterruptDetect Loop

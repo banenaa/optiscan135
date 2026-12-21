@@ -1,7 +1,7 @@
 """A 135i whose pins read otherwise than the first owner's (optiscan/sequence.py, UNIT_PINS): reg 0x37 = 14 from
 power-on, reg 0x31 = fe with and without a holder (a third owner's unit, 2026-12-20). Its sequences must still be the
-recorded ones, and what is not on record must still be refused before any write. The recordings are not in the
-repository (local/owners/): the replays are skipped where they are absent; what needs no recording runs everywhere."""
+recorded ones, and what is not on record must still be refused before any write. The recordings are in
+recordings/ (tests/owners.py)."""
 
 import unittest
 from pathlib import Path
@@ -10,8 +10,9 @@ from optiscan import load, of135i, quit, start
 from optiscan.sequence import START, Aborted, same_unit, unit_variants
 from trace_io import TraceIo
 from test_135i import LAMP_OFF, Io135i
+from owners import owner
 
-THIRD = Path(__file__).parent.parent / "local/owners/135i-jlwilliamsomaha/run1/scanner-test-1436-20261220-173421"
+THIRD = owner("135i-jlwilliamsomaha") / "run1/scanner-test-1436-20261220-173421"
 LOGS = {p.name.split("-")[-1][:-4]: p for p in THIRD.glob("usb-*.log")}
 recorded = unittest.skipUnless(LOGS, "the third 135i owner's recordings are not here")
 

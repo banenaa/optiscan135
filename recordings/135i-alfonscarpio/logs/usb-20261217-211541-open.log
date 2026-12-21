@@ -1,0 +1,265 @@
+t=0.000000 NOTE recorded with USBPcap
+t=0.000000 CTL IN rt=80 rq=06 val=0100 idx=0000 len=18 ret=0 data=12010002ffffff40b307361402070a0b0c01
+t=0.000000 CTL IN rt=80 rq=06 val=0200 idx=0000 len=39 ret=0 data=09022700010100c0050904000003ffffff00070581020002000705020200020007058303010008
+t=0.000000 CTL OUT rt=00 rq=09 val=0001 idx=0000 len=0 ret=0 data=
+t=22.029071 CTL IN rt=80 rq=06 val=0100 idx=0000 len=18 ret=0 data=12010002ffffff40b307361402070a0b0c01
+t=22.052255 CTL IN rt=80 rq=06 val=0100 idx=0000 len=18 ret=0 data=12010002ffffff40b307361402070a0b0c01
+t=22.077102 CTL IN rt=c0 rq=0c val=008a idx=26fe len=1 ret=0 data=00
+t=22.173546 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.194805 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=64 ret=0 data=0122027803200402054806180700080009000a480b6c0c000d00110012041308140115801601170c181419001a001b001c001d001e101f00200c2100221a2300
+t=22.195244 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.196275 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=64 ret=0 data=241a2500260027002b202c122dc030ee3180321f338e348035fb36fc3721386039023a003b003c003d003e003f014f6352075309540b5501560357055a125b00
+t=22.196670 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.196919 CTL IN rt=c0 rq=04 val=008e idx=3722 len=2 ret=0 data=3555
+t=22.197734 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=64 ret=0 data=5c005e1f5f07600061006320677f687f690170067109720873097400750076007700780079007a007b007c007d007e757f308000812282008301841885008600
+t=22.198233 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.199290 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=40 ret=0 data=87009300940095009d08a009a400a520a600a700a800a900aa00ab30b800b938ba00bd00be00bf00
+t=22.199841 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.200654 CTL OUT rt=40 rq=0c val=008c idx=0010 len=1 ret=0 data=0d
+t=22.201131 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.201889 CTL OUT rt=40 rq=0c val=008c idx=0013 len=1 ret=0 data=0d
+t=22.202382 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.203121 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0b64
+t=22.203610 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.204342 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=130f
+t=22.204817 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.205615 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0b6c
+t=22.206101 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.206823 CTL OUT rt=40 rq=0c val=008b idx=0007 len=1 ret=0 data=01
+t=22.207292 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.207943 CTL OUT rt=40 rq=04 val=008b idx=0009 len=4 ret=0 data=00000000
+t=22.208231 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.208745 CTL IN rt=c0 rq=04 val=008a idx=0010 len=3 ret=0 data=c84013
+t=22.210019 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=00000100
+t=22.210424 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.211895 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=ffffffffffffffff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.212536 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=40000100
+t=22.212855 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.213560 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.214185 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=80000100
+t=22.214546 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.215280 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.215910 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=c0000100
+t=22.216266 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.217010 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.217732 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=00010100
+t=22.218097 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.218844 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.219459 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=40010100
+t=22.219794 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.220541 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.221145 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=80010100
+t=22.221528 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.222270 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.222915 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=c0010100
+t=22.223186 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.223845 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.224455 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=00020100
+t=22.224762 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.225526 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.226222 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=40020100
+t=22.226558 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.227255 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.227861 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=80020100
+t=22.228175 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.228875 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.229524 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=c0020100
+t=22.229824 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.230507 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.231150 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=00030100
+t=22.231436 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.232111 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.232741 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=40030100
+t=22.233041 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.233718 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+t=22.234302 CTL OUT rt=40 rq=04 val=008b idx=000b len=4 ret=0 data=80030100
+t=22.234603 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.235283 CTL IN rt=c0 rq=04 val=008a idx=000f len=64 ret=0 data=0000000000000000000000000000000000000000000000000000000000000000000000000000f0ffffffffffffffffffffffffffffffffffffffffffffffffff
+t=22.235716 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d055
+t=22.236131 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d055
+t=22.236716 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0310
+t=22.236993 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.237569 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0300
+t=22.237866 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.238447 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51005d005ef8
+t=22.238722 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.239351 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51015d005e80
+t=22.239605 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.240182 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51025d005e00
+t=22.240450 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.240957 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51035d005e00
+t=22.241232 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.241735 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51045d005e00
+t=22.241979 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.242511 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51055d005e00
+t=22.242794 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.243299 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51065d005e00
+t=22.243534 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.244061 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=6 ret=0 data=51075d005e00
+t=22.244315 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.244709 CTL IN rt=c0 rq=0c val=008e idx=0000 len=1 ret=0 data=00
+t=22.245088 CTL IN rt=c0 rq=04 val=008e idx=3122 len=2 ret=0 data=fe55
+t=22.245632 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=317e
+t=22.245918 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.273137 CTL IN rt=c0 rq=04 val=008e idx=3122 len=2 ret=0 data=7e55
+t=22.273786 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=31fe
+t=22.274048 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.274474 CTL IN rt=c0 rq=04 val=008e idx=3222 len=2 ret=0 data=0355
+t=22.275052 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3201
+t=22.275355 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.275776 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d855
+t=22.276324 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=36fc
+t=22.276633 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.277244 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=338e
+t=22.277546 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.277958 CTL IN rt=c0 rq=04 val=008e idx=3222 len=2 ret=0 data=0555
+t=22.278556 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3207
+t=22.278914 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.279306 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d055
+t=22.279664 CTL IN rt=c0 rq=04 val=008e idx=3222 len=2 ret=0 data=0355
+t=22.280225 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3203
+t=22.280510 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=22.357348 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.524191 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.706368 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=22.889660 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.073424 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.255885 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.440511 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.608720 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.790971 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=23.973888 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.142709 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.325038 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.493692 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.675931 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=24.859361 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.043021 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.217946 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.410091 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.578323 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.760836 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=25.944191 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.127688 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.311275 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.479589 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.661864 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.829936 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=26.999580 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.163432 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.345898 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.514501 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.696395 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=27.864214 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.030840 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.198147 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.365222 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.547376 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.714929 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=28.897949 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.066617 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.248401 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.416617 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.583819 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.766194 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=29.949481 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.133085 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.316452 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.484376 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.651352 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=30.833569 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=31.001794 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=31.184021 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=31.351754 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=31.519506 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=31.703553 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=31.869950 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=32.051544 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=32.221561 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=32.403651 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=32.570297 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=32.752527 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=32.920732 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=33.087618 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=33.268382 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=33.438130 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=33.604981 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=33.778047 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=33.954400 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=34.122454 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=34.307714 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=34.474210 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=34.657522 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=34.838899 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=35.009042 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=35.190550 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=35.359204 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=35.540359 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=35.723537 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=35.897559 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=36.075631 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=36.244648 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=36.442162 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=36.611125 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=36.792369 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=36.961234 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=37.128982 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=37.309376 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=37.492584 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=37.664029 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=37.842872 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=38.015126 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=38.209696 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=38.378808 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=38.560686 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=38.729152 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=38.915981 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=39.077484 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=39.250708 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=39.444781 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=39.612564 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=39.795979 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=39.979726 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=40.163299 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=40.350163 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=40.518561 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=40.713494 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=40.880371 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=41.063777 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=41.231160 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=41.414047 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=41.582187 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=41.749435 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=41.948429 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=42.116110 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=42.297134 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=42.466434 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=42.649961 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=42.817664 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=42.999414 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=43.199940 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=43.368000 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=43.535271 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=43.717296 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=43.898913 BULK IN pipe=3 len=0 ret=c0010000 off=- kind=int
+t=43.921953 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0300
+t=43.922431 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0300
+t=43.922761 CTL IN rt=c0 rq=04 val=008e idx=3122 len=2 ret=0 data=ff55
+t=43.923341 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=317f
+t=43.923636 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=43.924036 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d055
+t=43.924435 CTL IN rt=c0 rq=04 val=008e idx=3222 len=2 ret=0 data=0355
+t=43.924955 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3201
+t=43.925243 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=43.925696 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d855
+t=43.926243 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=36fc
+t=43.926516 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=43.927061 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=338e
+t=43.927320 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=43.927712 CTL IN rt=c0 rq=04 val=008e idx=3222 len=2 ret=0 data=0555
+t=43.928304 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=3207
+t=43.928593 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55
+t=43.929016 CTL IN rt=c0 rq=04 val=018e idx=0122 len=2 ret=0 data=d055
+t=43.929485 CTL IN rt=c0 rq=04 val=008e idx=3122 len=2 ret=0 data=7f55
+t=43.930058 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=317f
+t=43.930303 CTL IN rt=c0 rq=0c val=008e idx=0020 len=1 ret=0 data=55

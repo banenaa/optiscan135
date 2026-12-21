@@ -19,6 +19,7 @@ from tools.tester import drive, entry, infrared, pcap, plan, server, windows
 from tools.tester import run as run_module
 from tools.tester.mac import Mac, Pretend, Problem, Unread, devices_of
 from tools.tester.run import Run, measure
+from owners import owner
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -345,18 +346,18 @@ class TestInfrared(unittest.TestCase):
         self.assertFalse(infrared.present(Path("/nonexistent/x.log")))
         self.assertEqual(self.passes("t=1.0 CTL OUT rt=40 rq=04 val=0083 idx=0000 len=2 ret=0 data=0c0", "t=2 BULK IN pipe=1 len="), {"toggle": 0, "separate": 0})
 
-    OWNERS = ROOT / "local" / "owners" / "135i-alfonscarpio" / "logs"
+    OWNERS = owner("135i-alfonscarpio") / "logs"
 
-    @unittest.skipUnless(OWNERS.is_dir(), "an owner's recordings, which are not in the repository")
+    @unittest.skipUnless(OWNERS.is_dir(), "an owner's recordings are not here")
     def test_recordings_of_an_owner(self):
         seen = {p.name[4:-4]: infrared.present(p) for p in self.OWNERS.glob("usb-*.log")}
         self.assertTrue(seen["20261217-230855-infrared"])
         self.assertFalse(seen["20261217-230706-plain"])
         self.assertEqual([k for k, v in seen.items() if v and k > "20261217-23"], ["20261217-230855-infrared"])   # the clean sitting
 
-    FIRST_RUN = ROOT / "local" / "owners" / "135i-schabert68" / "logs"   # the first archive of that owner, unpacked
+    FIRST_RUN = owner("135i-schabert68") / "logs"   # the first archive of that owner, unpacked
 
-    @unittest.skipUnless(FIRST_RUN.is_dir(), "an owner's recordings, which are not in the repository")
+    @unittest.skipUnless(FIRST_RUN.is_dir(), "an owner's recordings are not here")
     def test_a_scan_called_infrared_that_has_none(self):
         logs = sorted(self.FIRST_RUN.glob("usb-*.log"))
         self.assertIn("usb-20261217-175840-infrared.log", [p.name for p in logs])

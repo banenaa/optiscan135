@@ -1,0 +1,143 @@
+2026-12-20 17:11:52.934 QuickScan Plus[19674:8328840] select tab item { Adjust }
+2026-12-20 17:11:52.934 QuickScan Plus[19674:8328840] select tab item { Scan }
+2026-12-20 17:11:52.952 QuickScan Plus[19674:8328840] select tab item { Positive }
+2026-12-20 17:11:54.021 QuickScan Plus[19674:8328840] Delete Temp Crash Folder:file://~/Library/Application%20Support/Plustek/QuickScanPlus_OpticFilm135i/CrashTempFolder -> Error: “CrashTempFolder” couldn’t be removed.
+2026-12-20 17:12:04.210 QuickScan Plus[19674:8328840] select tab item { Negative }
+2026-12-20 17:12:14.413 QuickScan Plus[19674:8328840] preference did change
+2026-12-20 17:13:31.617 QuickScan Plus[19674:8330482] rect : (
+    "{{17.52, 550.79999999999995}, {66.960000000000008, 100.56}}",
+    "{{17.280000000000001, 443.04000000000002}, {67.200000000000003, 100.8}}",
+    "{{17.280000000000001, 335.75999999999999}, {67.200000000000003, 100.56}}",
+    "{{17.280000000000001, 228.47999999999996}, {67.200000000000003, 100.31999999999999}}",
+    "{{17.280000000000001, 121.20000000000002}, {67.200000000000003, 100.31999999999999}}",
+    "{{17.52, 13.920000000000002}, {66.960000000000008, 100.31999999999999}}"
+)
+2026-12-20 17:13:33.795 QuickScan Plus[19674:8328840] select tab item { View }
+2026-12-20 17:13:33.798 QuickScan Plus[19674:8328840] 1234
+2026-12-20 17:13:33.798 QuickScan Plus[19674:8328840] select thumbnail at index:0
+2026-12-20 17:13:33.798 QuickScan Plus[19674:8328840] select thumbnail at index:1
+2026-12-20 17:13:33.798 QuickScan Plus[19674:8328840] select thumbnail at index:2
+2026-12-20 17:13:33.798 QuickScan Plus[19674:8328840] select thumbnail at index:3
+2026-12-20 17:13:33.798 QuickScan Plus[19674:8328840] select thumbnail at index:4
+2026-12-20 17:13:33.798 QuickScan Plus[19674:8328840] select thumbnail at index:5
+2026-12-20 17:13:38.988 QuickScan Plus[19674:8328840] deselect thumbnail at index:1
+2026-12-20 17:13:38.988 QuickScan Plus[19674:8328840] deselect thumbnail at index:2
+2026-12-20 17:13:38.988 QuickScan Plus[19674:8328840] deselect thumbnail at index:3
+2026-12-20 17:13:38.988 QuickScan Plus[19674:8328840] deselect thumbnail at index:4
+2026-12-20 17:13:38.988 QuickScan Plus[19674:8328840] deselect thumbnail at index:5
+2026-12-20 17:13:38.988 QuickScan Plus[19674:8328840] select thumbnail at index:0
+2026-12-20 17:13:42.541 QuickScan Plus[19674:8328840] select tab item { Scan }
+2026-12-20 17:13:42.541 QuickScan Plus[19674:8328840] deselect thumbnail at index:0
+g_ShadingPrev.offset[R] = 0x14,g_ShadingPrev.offset[G] = 0x1a, g_ShadingPrev.offset[B] = 0x18
+g_ShadingPrev.gain[R] = 47,g_ShadingPrev.gain[G] = 38, g_ShadingPrev.gain[B] = 43
+2026-12-20 17:14:15.181 QuickScan Plus[19674:8333504] rect : (
+    "{{17.52, 550.79999999999995}, {66.960000000000008, 100.56}}",
+    "{{17.280000000000001, 443.04000000000002}, {67.200000000000003, 100.8}}",
+    "{{17.280000000000001, 335.75999999999999}, {67.200000000000003, 100.8}}",
+    "{{17.280000000000001, 228.47999999999996}, {67.200000000000003, 100.31999999999999}}",
+    "{{17.280000000000001, 121.20000000000002}, {67.200000000000003, 100.31999999999999}}",
+    "{{17.52, 13.920000000000002}, {66.960000000000008, 100.31999999999999}}"
+)
+2026-12-20 17:14:17.355 QuickScan Plus[19674:8328840] select tab item { View }
+2026-12-20 17:14:17.360 QuickScan Plus[19674:8328840] 1234
+2026-12-20 17:14:17.360 QuickScan Plus[19674:8328840] select thumbnail at index:0
+2026-12-20 17:14:17.360 QuickScan Plus[19674:8328840] select thumbnail at index:1
+2026-12-20 17:14:17.360 QuickScan Plus[19674:8328840] select thumbnail at index:2
+2026-12-20 17:14:17.360 QuickScan Plus[19674:8328840] select thumbnail at index:3
+2026-12-20 17:14:17.360 QuickScan Plus[19674:8328840] select thumbnail at index:4
+2026-12-20 17:14:17.360 QuickScan Plus[19674:8328840] select thumbnail at index:5
+2026-12-20 17:14:28.105 QuickScan Plus[19674:8328840] select tab item { Scan }
+2026-12-20 17:14:28.106 QuickScan Plus[19674:8328840] deselect thumbnail at index:0
+2026-12-20 17:14:28.106 QuickScan Plus[19674:8328840] deselect thumbnail at index:1
+2026-12-20 17:14:28.106 QuickScan Plus[19674:8328840] deselect thumbnail at index:2
+2026-12-20 17:14:28.107 QuickScan Plus[19674:8328840] deselect thumbnail at index:3
+2026-12-20 17:14:28.107 QuickScan Plus[19674:8328840] deselect thumbnail at index:4
+2026-12-20 17:14:28.107 QuickScan Plus[19674:8328840] deselect thumbnail at index:5
+2026-12-20 17:15:53.878 QuickScan Plus[19674:8334464] rect : (
+    "{{17.52, 549.84000000000003}, {66.960000000000008, 100.56}}",
+    "{{17.52, 442.07999999999998}, {66.960000000000008, 100.8}}",
+    "{{17.52, 334.80000000000001}, {66.960000000000008, 100.56}}",
+    "{{17.52, 227.52000000000001}, {66.960000000000008, 100.08}}",
+    "{{17.52, 120.23999999999999}, {66.960000000000008, 100.08}}",
+    "{{17.52, 12.719999999999942}, {66.960000000000008, 100.31999999999999}}"
+)
+2026-12-20 17:15:57.317 QuickScan Plus[19674:8328840] select tab item { View }
+2026-12-20 17:15:57.321 QuickScan Plus[19674:8328840] 1234
+2026-12-20 17:15:57.321 QuickScan Plus[19674:8328840] select thumbnail at index:0
+2026-12-20 17:15:57.321 QuickScan Plus[19674:8328840] select thumbnail at index:1
+2026-12-20 17:15:57.321 QuickScan Plus[19674:8328840] select thumbnail at index:2
+2026-12-20 17:15:57.321 QuickScan Plus[19674:8328840] select thumbnail at index:3
+2026-12-20 17:15:57.321 QuickScan Plus[19674:8328840] select thumbnail at index:4
+2026-12-20 17:15:57.321 QuickScan Plus[19674:8328840] select thumbnail at index:5
+2026-12-20 17:16:04.951 QuickScan Plus[19674:8328840] deselect thumbnail at index:1
+2026-12-20 17:16:04.951 QuickScan Plus[19674:8328840] deselect thumbnail at index:2
+2026-12-20 17:16:04.951 QuickScan Plus[19674:8328840] deselect thumbnail at index:3
+2026-12-20 17:16:04.951 QuickScan Plus[19674:8328840] deselect thumbnail at index:4
+2026-12-20 17:16:04.951 QuickScan Plus[19674:8328840] deselect thumbnail at index:5
+2026-12-20 17:16:04.951 QuickScan Plus[19674:8328840] select thumbnail at index:0
+g_ShadingPrev.offset[R] = 0xf,g_ShadingPrev.offset[G] = 0x18, g_ShadingPrev.offset[B] = 0x14
+g_ShadingPrev.gain[R] = 50,g_ShadingPrev.gain[G] = 40, g_ShadingPrev.gain[B] = 45
+2026-12-20 17:17:19.744 QuickScan Plus[19674:8331689] rect : (
+    "{{17.52, 549.84000000000003}, {66.960000000000008, 100.56}}",
+    "{{17.52, 442.07999999999998}, {66.960000000000008, 100.8}}",
+    "{{17.52, 334.80000000000001}, {66.960000000000008, 100.56}}",
+    "{{17.52, 227.52000000000001}, {66.960000000000008, 100.31999999999999}}",
+    "{{17.52, 120.23999999999999}, {66.960000000000008, 100.08}}",
+    "{{17.52, 12.719999999999942}, {66.960000000000008, 100.31999999999999}}"
+)
+2026-12-20 17:17:23.150 QuickScan Plus[19674:8328840] select thumbnail at index:0
+2026-12-20 17:17:23.150 QuickScan Plus[19674:8328840] select thumbnail at index:6
+2026-12-20 17:17:23.150 QuickScan Plus[19674:8328840] select thumbnail at index:7
+2026-12-20 17:17:23.150 QuickScan Plus[19674:8328840] select thumbnail at index:8
+2026-12-20 17:17:23.150 QuickScan Plus[19674:8328840] select thumbnail at index:9
+2026-12-20 17:17:23.150 QuickScan Plus[19674:8328840] select thumbnail at index:10
+2026-12-20 17:17:23.150 QuickScan Plus[19674:8328840] select thumbnail at index:11
+2026-12-20 17:18:21.525 QuickScan Plus[19674:8328840] select tab item { Scan }
+2026-12-20 17:18:21.526 QuickScan Plus[19674:8328840] deselect thumbnail at index:0
+2026-12-20 17:18:21.526 QuickScan Plus[19674:8328840] deselect thumbnail at index:6
+2026-12-20 17:18:21.526 QuickScan Plus[19674:8328840] deselect thumbnail at index:7
+2026-12-20 17:18:21.526 QuickScan Plus[19674:8328840] deselect thumbnail at index:8
+2026-12-20 17:18:21.526 QuickScan Plus[19674:8328840] deselect thumbnail at index:9
+2026-12-20 17:18:21.526 QuickScan Plus[19674:8328840] deselect thumbnail at index:10
+2026-12-20 17:18:21.526 QuickScan Plus[19674:8328840] deselect thumbnail at index:11
+2026-12-20 17:20:16.833 QuickScan Plus[19674:8340687] rect : (
+    "{{17.52, 549.36000000000001}, {66.960000000000008, 101.03999999999999}}",
+    "{{17.52, 442.07999999999998}, {66.960000000000008, 100.8}}",
+    "{{17.52, 334.80000000000001}, {66.960000000000008, 100.56}}",
+    "{{17.52, 227.52000000000001}, {66.960000000000008, 100.08}}",
+    "{{17.52, 120.23999999999999}, {66.960000000000008, 100.08}}",
+    "{{17.52, 12.719999999999942}, {66.960000000000008, 100.31999999999999}}"
+)
+2026-12-20 17:20:21.176 QuickScan Plus[19674:8328840] select tab item { View }
+2026-12-20 17:20:21.177 QuickScan Plus[19674:8328840] 1234
+2026-12-20 17:20:21.177 QuickScan Plus[19674:8328840] select thumbnail at index:0
+2026-12-20 17:20:21.177 QuickScan Plus[19674:8328840] select thumbnail at index:1
+2026-12-20 17:20:21.177 QuickScan Plus[19674:8328840] select thumbnail at index:2
+2026-12-20 17:20:21.177 QuickScan Plus[19674:8328840] select thumbnail at index:3
+2026-12-20 17:20:21.177 QuickScan Plus[19674:8328840] select thumbnail at index:4
+2026-12-20 17:20:21.177 QuickScan Plus[19674:8328840] select thumbnail at index:5
+2026-12-20 17:21:15.129 QuickScan Plus[19674:8328840] deselect thumbnail at index:1
+2026-12-20 17:21:15.129 QuickScan Plus[19674:8328840] deselect thumbnail at index:2
+2026-12-20 17:21:15.129 QuickScan Plus[19674:8328840] deselect thumbnail at index:3
+2026-12-20 17:21:15.130 QuickScan Plus[19674:8328840] deselect thumbnail at index:4
+2026-12-20 17:21:15.130 QuickScan Plus[19674:8328840] deselect thumbnail at index:5
+2026-12-20 17:21:15.130 QuickScan Plus[19674:8328840] select thumbnail at index:0
+g_ShadingPrev.offset[R] = 0xd,g_ShadingPrev.offset[G] = 0x18, g_ShadingPrev.offset[B] = 0x14
+g_ShadingPrev.gain[R] = 52,g_ShadingPrev.gain[G] = 40, g_ShadingPrev.gain[B] = 45
+2026-12-20 17:22:55.667 QuickScan Plus[19674:8343975] rect : (
+    "{{17.52, 549.36000000000001}, {66.960000000000008, 101.03999999999999}}",
+    "{{17.52, 442.07999999999998}, {66.960000000000008, 100.8}}",
+    "{{17.52, 334.80000000000001}, {66.960000000000008, 100.56}}",
+    "{{17.52, 227.52000000000001}, {66.960000000000008, 100.08}}",
+    "{{17.52, 120.23999999999999}, {66.960000000000008, 100.08}}",
+    "{{17.52, 12.719999999999942}, {66.960000000000008, 100.31999999999999}}"
+)
+2026-12-20 17:23:00.034 QuickScan Plus[19674:8328840] select thumbnail at index:0
+2026-12-20 17:23:00.034 QuickScan Plus[19674:8328840] select thumbnail at index:6
+2026-12-20 17:23:00.034 QuickScan Plus[19674:8328840] select thumbnail at index:7
+2026-12-20 17:23:00.034 QuickScan Plus[19674:8328840] select thumbnail at index:8
+2026-12-20 17:23:00.034 QuickScan Plus[19674:8328840] select thumbnail at index:9
+2026-12-20 17:23:00.034 QuickScan Plus[19674:8328840] select thumbnail at index:10
+2026-12-20 17:23:00.034 QuickScan Plus[19674:8328840] select thumbnail at index:11
+Framework Path = /Applications/Plustek/OpticFilm135i/ScanApi.framework
+~/Library/Application Support/Plustek/Debug_Info.txtapiStartScan1apiStartScan1apiStartScan1apiStartScan1apiStartScan1apiStartScan1close CloseInterruptDetect Loop

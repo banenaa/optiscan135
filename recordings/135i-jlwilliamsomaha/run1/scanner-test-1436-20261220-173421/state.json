@@ -1,0 +1,302 @@
+{
+ "tester": "0.5.0",
+ "started": 1797804804.895196,
+ "scanner": {
+  "product": 5174,
+  "version": 1794,
+  "usb_name": "Film Scanner(A81)",
+  "name": "OpticFilm 135i"
+ },
+ "program": {
+  "path": "/Applications/Plustek/OpticFilm135i/QuickScan Plus.app",
+  "name": "QuickScan Plus",
+  "kind": "QuickScan Plus",
+  "version": "2.8.8.1"
+ },
+ "chosen": [
+  "open",
+  "plain",
+  "infrared",
+  "irpreview",
+  "low",
+  "top",
+  "bw",
+  "slides",
+  "ladder",
+  "empty",
+  "cancel",
+  "buttons"
+ ],
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "open": {
+   "status": "done",
+   "measured": {
+    "commands": 124,
+    "image_bytes": 0,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 18.9
+   },
+   "files": [
+    "usb-20261220-161717-open.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-161717-open.log",
+   "odd": false,
+   "note": ""
+  },
+  "plain": {
+   "status": "done",
+   "measured": {
+    "commands": 6359,
+    "image_bytes": 1150318992,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 246.9
+   },
+   "files": [
+    "usb-20261220-161754-plain.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-161754-plain.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": ""
+  },
+  "infrared": {
+   "status": "done",
+   "measured": {
+    "commands": 11316,
+    "image_bytes": 2299376544,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 362.7
+   },
+   "files": [
+    "usb-20261220-162225-infrared.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-162225-infrared.log",
+   "infrared": {
+    "toggle": 1,
+    "separate": 0
+   },
+   "odd": false,
+   "note": ""
+  },
+  "irpreview": {
+   "status": "done",
+   "measured": {
+    "commands": 3532,
+    "image_bytes": 0,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 27.8
+   },
+   "files": [
+    "usb-20261220-162901-irpreview.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-162901-irpreview.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "warnings": [
+    "Infrared did not switch on in this recording: the scanner was never told to use its infrared light. Open Preference again and look whether Remove Scratch/ Dust is still ticked; a scan with infrared takes clearly longer than one without. Some versions of QuickScan Plus never switch infrared on: if it fails a second time, keep the recording and write so in the note. VueScan does switch it on; its free trial is enough for the test."
+   ],
+   "odd": false,
+   "note": "My version of QuickScan Plus does not offer a preview option; \u201cScan\u201d is the only choice."
+  },
+  "low": {
+   "status": "done",
+   "measured": {
+    "commands": 7044,
+    "image_bytes": 129645840,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 109.2
+   },
+   "files": [
+    "usb-20261220-163017-low.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-163017-low.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": ""
+  },
+  "top": {
+   "status": "done",
+   "measured": {
+    "commands": 13262,
+    "image_bytes": 4585219680,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 657.8
+   },
+   "files": [
+    "usb-20261220-163231-top.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-163231-top.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": ""
+  },
+  "bw": {
+   "status": "done",
+   "measured": {
+    "commands": 15559,
+    "image_bytes": 4528996992,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 798.7
+   },
+   "files": [
+    "usb-20261220-164515-bw.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-164515-bw.log",
+   "infrared": {
+    "toggle": 1,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "Film type is KE 06 5553, or Eastman Double-X 5222."
+  },
+  "slides": {
+   "status": "done",
+   "measured": {
+    "commands": 5860,
+    "image_bytes": 253043328,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 308.1
+   },
+   "files": [
+    "usb-20261220-170306-slides.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-170306-slides.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": ""
+  },
+  "ladder": {
+   "status": "done",
+   "measured": {
+    "commands": 12832,
+    "image_bytes": 2171099952,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 682.7
+   },
+   "files": [
+    "usb-20261220-171152-ladder.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-171152-ladder.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "600,1800,2400. I don\u2019t know how to do anything except scan the full strip. I tried to scan a single frame also, but am not sure it worked."
+  },
+  "empty": {
+   "status": "done",
+   "measured": {
+    "commands": 4429,
+    "image_bytes": 129645840,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 139.5
+   },
+   "files": [
+    "usb-20261220-172448-empty.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-172448-empty.log",
+   "infrared": {
+    "toggle": 0,
+    "separate": 0
+   },
+   "odd": false,
+   "note": "Received an error dialog saying \u201cAuto-multicrop failed? Do you want to discard this scan?\u201d I chose no, deleted all but one frame, and clicked OK."
+  },
+  "cancel": {
+   "status": "done",
+   "measured": {
+    "commands": 4428,
+    "image_bytes": 221552256,
+    "signals": 0,
+    "errors": 1,
+    "disconnects": 0,
+    "seconds": 110.7
+   },
+   "files": [
+    "usb-20261220-172902-cancel.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261220-172902-cancel.log",
+   "odd": false,
+   "note": ""
+  },
+  "buttons": {
+   "status": "done",
+   "measured": {
+    "commands": 4917,
+    "image_bytes": 0,
+    "signals": 8,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 72.5
+   },
+   "files": [
+    "usb-20261220-173132-buttons.log"
+   ],
+   "stopped": true,
+   "exit": -15,
+   "kept": "usb-20261220-173132-buttons.log",
+   "odd": false,
+   "note": "Eject, Positive, Negative, Custom, Power. After pressing Eject, the holder ejected and the scanner would not respond further, so I re-inserted the holder and pressed Positive, Negative, Custom, and Power at 5-sec intervals. Note: I have not programmed any of the buttons in the scanner prefs."
+  }
+ },
+ "archive": null
+}

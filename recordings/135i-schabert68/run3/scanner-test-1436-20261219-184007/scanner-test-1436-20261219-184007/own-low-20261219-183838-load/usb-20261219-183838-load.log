@@ -1,0 +1,13 @@
+t=0.000010 NOTE log opened for the OpticFilm 135i
+t=0.000537 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=01
+t=0.000934 CTL IN rt=c0 rq=a0 val=008e idx=3722 len=2 ret=0 data=1555
+t=0.001287 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=f755
+t=0.001652 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=0755
+t=0.002023 CTL IN rt=c0 rq=a0 val=018e idx=0022 len=2 ret=0 data=f055
+t=0.002391 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=d855
+t=0.002710 CTL IN rt=c0 rq=a0 val=008e idx=0122 len=2 ret=0 data=2255
+t=0.003036 CTL IN rt=c0 rq=a0 val=008e idx=0222 len=2 ret=0 data=7855
+t=0.003367 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=0.003699 CTL IN rt=c0 rq=a0 val=008e idx=0922 len=2 ret=0 data=0055
+t=0.004035 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=8e55
+t=0.004081 NOTE stage other regs 0x32 = 07 and 0x101 = d8 together are on no recording

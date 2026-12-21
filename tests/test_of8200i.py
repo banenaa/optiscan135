@@ -1,6 +1,7 @@
 """The scan of an OpticFilm 8200i Ai (optiscan/of8200i.py) against the owner's recordings of VueScan on Windows: every
 whole scan rebuilt transfer for transfer, and the codes and shading tables worked out of the recorded image data. The
-recordings are not in the repository (local/owners/): those tests are skipped where they are absent."""
+logs are in recordings/; the image data only in local/owners/ (not in git), so the codes and the whole scans are
+checked only where it is (tests/owners.py)."""
 
 import re
 import struct
@@ -9,8 +10,9 @@ from pathlib import Path
 
 from optiscan import afe, models, of8200i as m, shading
 from optiscan.sequence import START, Bulk
+from owners import owner
 
-OWNER = Path(__file__).parent.parent / "local/owners/8200i-banenaa/windows/scanner-test-1825-20261220-172052"
+OWNER = owner("8200i-banenaa") / "windows/scanner-test-1825-20261220-172052"
 LOGS = sorted(OWNER.glob("*.log")) if OWNER.exists() else []
 recorded = unittest.skipUnless(LOGS, "the 8200i owner's recordings are not here")
 FIRST = m._w(m.SCAN_TABLE[0]).data
@@ -154,6 +156,8 @@ class MatchesTheRecordings(unittest.TestCase):
     def test_every_whole_scan(self):
         seen = set()
         for path in LOGS:
+            if not Path(str(path) + ".bulk").exists():  # the measured levels are in the image data (recordings/ has none)
+                continue
             for n, scan in enumerate(s for s in scans(path) if s.shots and s.starts and s.shots[-1][0][0x02] == 0x30 and s.whole):
                 with self.subTest(path.name, scan=n):
                     built = ours(m.scan(scan.window, measured(scan), scan.exposure, scan.infrared))
@@ -163,6 +167,8 @@ class MatchesTheRecordings(unittest.TestCase):
                         self.assertEqual(a, b, f"transfer {i}")
                     self.assertEqual(len(built), len(theirs))
                 seen.add((scan.window.dpi, scan.exposure, scan.infrared))
+        if not seen:
+            self.skipTest("the 8200i owner's bulk data is not here")
         self.assertLessEqual({(d, 1, False) for d in m.DPIS} | {(600, 1, True), (3600, 1, True), (1200, 2, False), (3600, 2, False)}, seen)
 
     def test_a_cancelled_scan(self):

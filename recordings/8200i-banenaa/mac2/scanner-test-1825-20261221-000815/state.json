@@ -1,0 +1,145 @@
+{
+ "tester": "0.7.0",
+ "started": 1797785589.159884,
+ "scanner": {
+  "product": 6181,
+  "version": 1794,
+  "usb_name": "Film Scanner(A2M)",
+  "name": "OpticFilm 8200i (new)"
+ },
+ "program": {
+  "path": "/Applications/VueScan.app",
+  "name": "VueScan",
+  "kind": "VueScan",
+  "version": "9.8.60"
+ },
+ "chosen": [
+  "state",
+  "noholder",
+  "killed",
+  "killedstate",
+  "recover"
+ ],
+ "label": "OpticFilm 8200i Ai",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "state": {
+   "stage": {
+    "stage": "not started",
+    "why": "",
+    "registers": {
+     "gpio": "00",
+     "00b": "21",
+     "016": "33",
+     "017": "04",
+     "030": "00",
+     "034": "00",
+     "001": "00",
+     "002": "00",
+     "003": "8f",
+     "006": "00",
+     "031": "fe",
+     "032": "df",
+     "033": "1f",
+     "037": "30",
+     "100": "b0",
+     "101": "4c"
+    }
+   },
+   "status": "done"
+  },
+  "noholder": {
+   "files": [
+    "usb-20261220-235710-noholder.log",
+    "usb-20261220-235834-noholder.log"
+   ],
+   "status": "done",
+   "measured": {
+    "commands": 3618,
+    "image_bytes": 35472888,
+    "signals": 212,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 130.4
+   },
+   "stopped": false,
+   "kept": "usb-20261220-235834-noholder.log",
+   "odd": false,
+   "note": ""
+  },
+  "killed": {
+   "status": "done",
+   "measured": {
+    "commands": 3105,
+    "image_bytes": 93444856,
+    "signals": 212,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 110.1
+   },
+   "files": [
+    "usb-20261221-000124-killed.log"
+   ],
+   "stopped": false,
+   "exit": -15,
+   "kept": "usb-20261221-000124-killed.log",
+   "odd": true,
+   "note": "After the force quit the motor ran on for about 2 to 3 seconds and then stopped. The carriage did not go back. The light inside the scanner stayed on. No grinding or knocking. Then I switched the scanner off and on again, before \"Read the state after that\". When it came on I think I heard the carriage go back, but I am not sure."
+  },
+  "killedstate": {
+   "stage": {
+    "stage": "not started",
+    "why": "",
+    "registers": {
+     "gpio": "00",
+     "00b": "21",
+     "016": "33",
+     "017": "04",
+     "030": "00",
+     "034": "00",
+     "001": "00",
+     "002": "00",
+     "003": "8f",
+     "006": "00",
+     "031": "fe",
+     "032": "df",
+     "033": "1f",
+     "037": "70",
+     "100": "b0",
+     "101": "4c"
+    }
+   },
+   "status": "done"
+  },
+  "recover": {
+   "status": "done",
+   "measured": {
+    "commands": 6650,
+    "image_bytes": 33327864,
+    "signals": 1758,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 65.3
+   },
+   "files": [
+    "usb-20261221-000701-recover.log"
+   ],
+   "stopped": false,
+   "kept": "usb-20261221-000701-recover.log",
+   "odd": false,
+   "note": ""
+  }
+ },
+ "archive": null
+}

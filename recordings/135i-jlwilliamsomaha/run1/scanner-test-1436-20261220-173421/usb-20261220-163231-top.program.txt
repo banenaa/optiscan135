@@ -1,0 +1,23 @@
+2026-12-20 16:32:32.173 QuickScan Plus[19469:8280412] select tab item { Adjust }
+2026-12-20 16:32:32.184 QuickScan Plus[19469:8280412] select tab item { Negative }
+2026-12-20 16:32:33.213 QuickScan Plus[19469:8280412] select tab item { Scan }
+2026-12-20 16:32:33.259 QuickScan Plus[19469:8280412] Delete Temp Crash Folder:file://~/Library/Application%20Support/Plustek/QuickScanPlus_OpticFilm135i/CrashTempFolder -> Error: “CrashTempFolder” couldn’t be removed.
+2026-12-20 16:32:46.331 QuickScan Plus[19469:8280412] preference did change
+2026-12-20 16:33:44.937 QuickScan Plus[19469:8280615] rect : (
+    "{{0, 6433}, {10512, 10737}}",
+    "{{0, 17389}, {10512, 10518}}",
+    "{{0, 28126}, {10512, 10518}}",
+    "{{0, 38863}, {10512, 10518}}",
+    "{{0, 49600}, {10512, 10518}}",
+    "{{0, 60337}, {10512, 10758}}"
+)
+2026-12-20 16:43:19.441 QuickScan Plus[19469:8280412] select tab item { View }
+2026-12-20 16:43:19.450 QuickScan Plus[19469:8280412] 1234
+2026-12-20 16:43:19.450 QuickScan Plus[19469:8280412] select thumbnail at index:0
+2026-12-20 16:43:19.450 QuickScan Plus[19469:8280412] select thumbnail at index:1
+2026-12-20 16:43:19.450 QuickScan Plus[19469:8280412] select thumbnail at index:2
+2026-12-20 16:43:19.450 QuickScan Plus[19469:8280412] select thumbnail at index:3
+2026-12-20 16:43:19.450 QuickScan Plus[19469:8280412] select thumbnail at index:4
+2026-12-20 16:43:19.450 QuickScan Plus[19469:8280412] select thumbnail at index:5
+Framework Path = /Applications/Plustek/OpticFilm135i/ScanApi.framework
+~/Library/Application Support/Plustek/Debug_Info.txtapiStartScan1close CloseInterruptDetect Loop

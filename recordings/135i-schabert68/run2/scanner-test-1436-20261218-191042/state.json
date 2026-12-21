@@ -1,0 +1,140 @@
+{
+ "tester": "0.4.1",
+ "started": 1797619613.080624,
+ "scanner": {
+  "product": 5174,
+  "version": 1794,
+  "usb_name": "Film Scanner(A81)",
+  "name": "OpticFilm 135i"
+ },
+ "program": {
+  "path": "/Applications/Plustek/OpticFilm135i/QuickScan Plus.app",
+  "name": "QuickScan Plus",
+  "kind": "QuickScan Plus",
+  "version": "2.8.8.2"
+ },
+ "chosen": [
+  "open",
+  "plain",
+  "infrared",
+  "low",
+  "panorama",
+  "buttons"
+ ],
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "checks": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "open": {
+   "status": "done",
+   "measured": {
+    "commands": 122,
+    "image_bytes": 0,
+    "signals": 0,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 28.8
+   },
+   "files": [
+    "usb-20261218-184815-open.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": ""
+  },
+  "plain": {
+   "status": "done",
+   "measured": {
+    "commands": 6023,
+    "image_bytes": 1150318992,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 258.1
+   },
+   "files": [
+    "usb-20261218-184854-plain.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": ""
+  },
+  "infrared": {
+   "status": "done",
+   "measured": {
+    "commands": 9338,
+    "image_bytes": 2299376544,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 432.1
+   },
+   "files": [
+    "usb-20261218-185333-infrared.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": ""
+  },
+  "low": {
+   "status": "done",
+   "measured": {
+    "commands": 5538,
+    "image_bytes": 137762448,
+    "signals": 1,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 118.7
+   },
+   "files": [
+    "usb-20261218-190103-low.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": ""
+  },
+  "panorama": {
+   "status": "skipped",
+   "measured": {
+    "commands": 1743,
+    "image_bytes": 0,
+    "signals": 0,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 113.1
+   },
+   "files": [
+    "usb-20261218-190401-panorama.log"
+   ],
+   "stopped": false
+  },
+  "buttons": {
+   "status": "done",
+   "measured": {
+    "commands": 6383,
+    "image_bytes": 419284320,
+    "signals": 5,
+    "errors": 0,
+    "disconnects": 0,
+    "seconds": 215.7
+   },
+   "files": [
+    "usb-20261218-190625-buttons.log"
+   ],
+   "stopped": false,
+   "odd": false,
+   "note": "Eject, Positive, Negative, Custom, On/off button"
+  }
+ },
+ "archive": null
+}

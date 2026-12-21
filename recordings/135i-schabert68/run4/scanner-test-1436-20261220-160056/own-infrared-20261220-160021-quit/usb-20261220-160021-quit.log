@@ -1,0 +1,13 @@
+t=0.000014 NOTE log opened for the OpticFilm 135i
+t=0.000593 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=01
+t=0.000995 CTL IN rt=c0 rq=a0 val=008e idx=3722 len=2 ret=0 data=1555
+t=0.001365 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=ff55
+t=0.001774 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=c655
+t=0.002121 CTL IN rt=c0 rq=a0 val=018e idx=0022 len=2 ret=0 data=f055
+t=0.002491 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=4855
+t=0.002809 CTL IN rt=c0 rq=a0 val=008e idx=0122 len=2 ret=0 data=0055
+t=0.003146 CTL IN rt=c0 rq=a0 val=008e idx=0222 len=2 ret=0 data=0055
+t=0.003552 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=8f55
+t=0.003937 CTL IN rt=c0 rq=a0 val=008e idx=0922 len=2 ret=0 data=0055
+t=0.004292 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=0655
+t=0.004344 NOTE stage other a holder is at the slot of a scanner just switched on: no recording of a 135i starts that way; pull the holder out, start, then push it in
