@@ -16,7 +16,7 @@ const post = async (url, body) => {
   return { status: res.status, data: await res.json() };
 };
 
-let snap = null, timer = 0, started = false, seenLast, opened = null;
+let snap = null, timer = 0, started = false, seenLast, seenFrames, opened = null;
 const live = { canvas: null, ctx: null, rows: [], shown: 0, width: 121, height: 0, revision: 0, line: null };  // rows: fetched; shown: how many of them are painted
 const tell = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
@@ -389,7 +389,7 @@ function apply(s) {
   if (before?.busy && !s.busy) starter = null;
   snap = s;
   window.dispatchEvent(new CustomEvent("optiscan:snapshot", { detail: s }));
-  if (seenLast === undefined) seenLast = s.last_scan;
+  if (seenLast === undefined) { seenLast = s.last_scan; seenFrames = s.last_frames; }
   if (before && s.loads !== before.loads) loadPlan();  // a holder loaded again: the frames of the open preview may be of other film
   const busy = s.busy;
   const status = $("sc-status");
@@ -439,7 +439,9 @@ function apply(s) {
   for (const id of ["sc-dpi", "sc-side"]) $(id).disabled = !!busy;
   // The raw rows show while a pass runs, and stay after one that ended with nothing to open (stopped, cancelled); a
   // finished scan is opened, and its strip with the frame boxes takes the place back (the cut table needs them).
-  const opening = !busy && before?.busy === "scan" && s.last_scan && s.last_scan !== seenLast && !s.error;  // the page is about to load anew with this scan: the rows stay till then
+  // `opening`: the page is about to load anew with this scan: the rows stay till then. An 8200i's frame goes into the folder
+  // of the frame before it: there the number of frames tells that the scan has grown.
+  const opening = !busy && before?.busy === "scan" && s.last_scan && (s.last_scan !== seenLast || s.last_frames !== seenFrames) && !s.error;
   // The rows the page holds are those of one pass (pass.id). A pass that was asked for starts a moment after the
   // server says it is busy: rows pulled in between were the pass before's, and the new one's never came, no picture
   // and no line (the author, 2026-12-12). Rows of another pass are dropped here.
@@ -463,6 +465,7 @@ function apply(s) {
   seenButton = pressed;
   if (opening) {
     seenLast = s.last_scan;
+    seenFrames = s.last_frames;
     pullRows().then(() => post("/api/open", { name: s.last_scan.split("/").pop() })).then(openInPlace).catch(() => location.reload());
   }
 }

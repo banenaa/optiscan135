@@ -189,6 +189,7 @@ class Station:
         self._line_bytes = session.LINE_BYTES
         self._raw = None  # where the raw lines of the pass under way (or made last) are on the disk (Station.raw_lines)
         self._last_scan = None
+        self._last_frames = None  # an 8200i: the frames the last scan holds (it grows with each frame, its folder stays)
         self._folder = None  # the folder the last job wrote (or writes) its files into
         self._scanned: dict = {}  # dpi of a scan of frames -> the numbers of the frames scanned in this strip at it (a new scan of one replaces it)
         self._strip_root = None  # the preview the frames scanned so far in this strip go back to: scans after an Eject add to them
@@ -243,7 +244,7 @@ class Station:
                 activity["seconds"] = round(time.monotonic() - activity.pop("since"), 1)
             return {"connected": self._connected, "model": model, "busy": self._busy, "status": status,
                     "message": self._message, "error": self._error, "log": list(self._log), "pass": p,
-                    "activity": activity, "last_scan": self._last_scan, "holder": self._holder, "loads": self._loads, "button": dict(self._button),
+                    "activity": activity, "last_scan": self._last_scan, "last_frames": self._last_frames, "holder": self._holder, "loads": self._loads, "button": dict(self._button),
                     "scanned": {str(d): list(n) for d, n in self._scanned.items()},
                     "by_hand": bool(getattr(self._driver, "by_hand", False)),  # an 8200i: a frame at a time (Station.frame)
                     "folder": str(self._folder) if self._folder else None, "folder_text": home_text(self._folder) if self._folder else None}
@@ -447,7 +448,8 @@ class Station:
             self._only = None
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass, self._error, self._folder, self._raw = None, None, None, None
-            self._message = "New strip: Preview finds its frames."
+            self._message = ("New strip: push the holder to a frame, then Scan." if getattr(self._driver, "by_hand", False)
+                             else "New strip: Preview finds its frames.")
             self._film = None
         return True
 
@@ -457,6 +459,7 @@ class Station:
             if self._busy:
                 return False
             self.scans = folder
+            self._film = None  # an 8200i's film in progress lies in the old folder: the next frame starts one in the new
         return True
 
     def scan(self, options: dict) -> bool:
@@ -745,7 +748,10 @@ class Station:
         name = BUTTONS.get(byte)
         with self._lock:
             self._button = {"serial": self._button["serial"] + 1, "byte": byte, "name": name}
-        self._say(f"Button: {name.capitalize()}." if name else f"Byte {byte:02x} from the scanner.")
+        label = name.capitalize() if name else None
+        if name == "negative" and getattr(driver, "by_hand", False):
+            label = "IntelliScan"  # what byte 40 is on an 8200i
+        self._say(f"Button: {label}." if name else f"Byte {byte:02x} from the scanner.")
 
     def _say(self, text: str, error: dict | None = None) -> None:
         with self._lock:
@@ -757,7 +763,7 @@ class Station:
     def _fail(self, kind: str, text: str) -> None:
         self._say(text, {"kind": kind, "text": text})
 
-    def _stage(self, stage: str, text: str, **more) -> None:
+    def _stage(self, stage: str, text: str, keep_clock: bool = False, **more) -> None:
         """What the job is doing now, for the page (snapshot "activity"): `stage` is one of connecting, starting, loading,
         calibrating, moving, pass, returning, joining, ejecting; `more` has frame, frame_index, frames_total, pass_of_frame,
         passes_of_frame, exposure. The seconds of a stage run from the call that changed it."""
@@ -765,6 +771,9 @@ class Station:
                "passes_of_frame": None, "exposure": None, **more}
         with self._lock:
             if self._activity and all(self._activity.get(key) == value for key, value in now.items()):
+                return
+            if keep_clock and self._activity and all(self._activity.get(key) == value for key, value in now.items() if key != "text"):
+                self._activity = {**self._activity, "text": text}  # only the percent in the text moved: the seconds go on
                 return
             self._activity = {**now, "since": time.monotonic()}
 
@@ -822,7 +831,8 @@ class Station:
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False) and not out:
             # Stop: the holder is back at the home sensor and stays inside; the next pass starts from what a pass ended
             # early leaves (calibrate.after_pass_problem). The preview and its frames stay: the film has not moved.
-            self._say("Stopped. The holder is inside: Preview or Scan again, or Eject.")
+            self._say("Stopped. Preview or Scan again." if getattr(self._driver, "by_hand", False)
+                      else "Stopped. The holder is inside: Preview or Scan again, or Eject.")
             self._holder, self._inside = True, False
             return
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False):
@@ -999,7 +1009,7 @@ class Station:
         self._stage("calibrating", "Calibrating before the pass")
 
         def progress(part: float) -> None:
-            self._stage("pass", f"{what}: {round(100 * part)} %", exposure=exposure)
+            self._stage("pass", f"{what}: {round(100 * part)} %", keep_clock=True, exposure=exposure)
 
         result = self._call("scan", lambda d: d.frame(dpi, exposure, progress), "Preview done." if preview else "Frame scanned.")
         if result is None:
@@ -1023,23 +1033,46 @@ class Station:
             windows, listed, first = [], [], 0
         else:
             out = film[0]
-            first = (out / "pass.raw").stat().st_size // (pixels * 6)
-            windows = json.loads((out / CUT_FILE).read_text())["windows"]
-            listed = json.loads((out / "scan.json").read_text()).get("frames", [])
-        ir_path = out / infrared.FILE
-        if layer is not None or ir_path.exists():
-            # infrared.raw as long as pass.raw (picture.infrared.stored): a frame without one is clear film there
-            ir_block = (editor8200i.as_infrared(layer, dpi) if layer is not None
-                        else np.full(block.shape[:2], 65535, dtype="<u2"))
-            have = ir_path.stat().st_size // (pixels * 2) if ir_path.exists() else 0
-            with open(ir_path, "ab") as f:
-                if have < first:
-                    f.write(np.full((first - have, pixels), 65535, dtype="<u2").tobytes())
-                f.write(ir_block.astype("<u2").tobytes())
-        with open(out / "pass.raw", "ab") as f:
-            f.write(block.astype("<u2").tobytes())
+            first = self._heal(out, pixels)
+            listed = self._read_json(out / "scan.json").get("frames", [])
+            windows = self._read_json(out / CUT_FILE).get("windows")
+            if not isinstance(windows, list):
+                # the cut was reset (cut.json gone): the earlier frames lie where their entries say,
+                # else one block of lines each (every frame of a film has the size of this one at the same dpi)
+                if listed and all(isinstance(f, dict) and isinstance(f.get("window"), list) and len(f["window"]) == 4 for f in listed):
+                    windows = [list(f["window"]) for f in listed]
+                else:
+                    each = first // max(1, len(listed))
+                    windows = [[i * each + window[0], i * each + window[1], window[2], window[3]] for i in range(len(listed))]
+            for f, w in zip(listed, windows if len(windows) == len(listed) else []):
+                if isinstance(f, dict) and "window" not in f:
+                    f["window"] = list(w)  # an entry of an older scan: the frame numbers follow the windows (app/server.py film_numbers)
+        ir_path, pass_path = out / infrared.FILE, out / "pass.raw"
+        sizes = {p: p.stat().st_size if p.exists() else None for p in (ir_path, pass_path)}
+        try:
+            if layer is not None or ir_path.exists():
+                # infrared.raw as long as pass.raw (picture.infrared.stored): a frame without one is clear film there
+                ir_block = (editor8200i.as_infrared(layer, dpi) if layer is not None
+                            else np.full(block.shape[:2], 65535, dtype="<u2"))
+                have = ir_path.stat().st_size // (pixels * 2) if ir_path.exists() else 0
+                with open(ir_path, "ab") as f:
+                    if have < first:
+                        f.write(np.full((first - have, pixels), 65535, dtype="<u2").tobytes())
+                    f.write(ir_block.astype("<u2").tobytes())
+            with open(pass_path, "ab") as f:
+                f.write(block.astype("<u2").tobytes())
+        except BaseException:
+            for path, size in sizes.items():  # both files back to what they were: one without the other turns the infrared off
+                try:
+                    if size is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        os.truncate(path, size)
+                except OSError:
+                    pass
+            raise
         windows.append([first + window[0], first + window[1], window[2], window[3]])  # lines along, pixels across
-        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": [exposure],
+        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": [exposure], "window": list(windows[-1]),
                        **({"infrared_moved": list(moved)} if moved is not None else {})})
         write_atomic(out / "pass.json", json.dumps({"line_pixels": pixels, "dpi": dpi, "lines": first + len(block)}, indent=1))
         write_atomic(out / CUT_FILE, json.dumps({"windows": windows}))
@@ -1048,7 +1081,7 @@ class Station:
         with self._lock:
             if not preview:
                 self._film = (out, dpi)
-            self._folder, self._last_scan = out, str(out)
+            self._folder, self._last_scan, self._last_frames = out, str(out), 0 if preview else len(listed)
             self._message = ("Preview done: push the holder on, or Scan this frame." if preview else
                              f"Frame {len(listed)} scanned at {dpi} dpi: push the holder to the next frame, then Scan.")
         if self.on_lines_in:
@@ -1056,6 +1089,29 @@ class Station:
                 self.on_lines_in(out)
             except Exception:
                 pass  # only a head start: the page opens the scan as before
+
+    @staticmethod
+    def _read_json(path: Path) -> dict:
+        try:
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return doc if isinstance(doc, dict) else {}
+
+    @staticmethod
+    def _heal(out: Path, pixels: int) -> int:
+        """The lines of the film's pass that were written whole (pass.json says how many a finished frame left): a pass.raw
+        or infrared.raw a failed frame left longer is cut back, so the next frame starts at the right line. Returns them."""
+        raw, ir = out / "pass.raw", out / infrared.FILE
+        first = raw.stat().st_size // (pixels * 6)
+        told = Station._read_json(out / "pass.json").get("lines")
+        if isinstance(told, int) and not isinstance(told, bool) and 0 <= told < first:
+            first = told
+        if raw.stat().st_size > first * pixels * 6:
+            os.truncate(raw, first * pixels * 6)
+        if ir.exists() and ir.stat().st_size > first * pixels * 2:
+            os.truncate(ir, first * pixels * 2)
+        return first
 
     def _call(self, name: str, fn, done: str):
         driver = self._driver

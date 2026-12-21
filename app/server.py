@@ -451,6 +451,8 @@ class Scan:
         self.holder = scanner.holder_choice(SCANS)  # the holder named in the settings (framefind.CHOICES); "auto" finds it
         if self.holder != "auto":  # other frames: other caches ("auto" keeps the caches made before it, the same windows)
             self.ckey += "-h" + self.holder
+        if not self.cut:  # a scan frame by frame that grew with no cut of the person's: the files of the shorter pass are not its own
+            self.ckey += self._grown()
         self.found = None  # what found_windows said of the frames (None: the person's cut, or a cache made before it)
         self.used = self._used()
         edit = directory / "edit.json"
@@ -839,6 +841,8 @@ class Scan:
         meta = json.loads(meta_path.read_text())
         if meta.get("cache") != CACHE_VERSION or "numbers" not in meta or meta.get("width") != self.width:
             return None, {}
+        if meta.get("lines", self.pass_lines()) != self.pass_lines():  # a pass that grew since (an 8200i's next frame, Cut Reset)
+            return None, {}
         try:
             previews = {n: np.load(self.cache / f"preview-{n}-{self.tag()}.npy") for n in range(1, len(meta["windows"]) + 1)}
             self.gains = self._with_defects(np.load(self.cache / "gains.npy"))
@@ -1066,8 +1070,17 @@ class Scan:
         """The value that is white in the raw picture: the 99.5th percentile of the reduced picture, at least 1."""
         return max(1.0, float(np.percentile(picture[::4, ::4], 99.5)))
 
+    def _grown(self) -> str:
+        """"" for a 135's pass, which never grows; for a scan made frame by frame ("model" in scan.json: the 8200i's frames
+        are appended to the pass) "-L<lines>": the pictures of the whole pass are made again for a pass that grew."""
+        try:
+            grows = json.loads((self.dir / "scan.json").read_text()).get("model") is not None
+        except (OSError, ValueError, AttributeError):
+            grows = False
+        return f"-L{self.pass_lines()}" if grows else ""
+
     def _top_path(self) -> Path:
-        return self.cache / f"table2-raw-{'m' if self.mirror else 'p'}.top"
+        return self.cache / f"table2-raw-{'m' if self.mirror else 'p'}{self._grown()}.top"
 
     def _keep_raw_top(self, top: float) -> None:
         self.raw_top = top
@@ -1121,7 +1134,8 @@ class Scan:
         # positive is made again when the numbers of the strip change enough to be seen (table_key): numbers measured on
         # a window off its frame once left the table grey after the cut was put right.
         side = "m" if self.mirror else "p"
-        path = self.cache / (f"table2-raw-{side}.jpg" if raw else f"table2-{side}-{self.table_key()}.jpg")  # 2: the lines no pass went over are dark
+        grown = self._grown()
+        path = self.cache / (f"table2-raw-{side}{grown}.jpg" if raw else f"table2-{side}-{self.table_key()}{grown}.jpg")  # 2: the lines no pass went over are dark
         try:  # made already: read with no lock at all (the file is whole or not there: keep_file)
             return path.read_bytes()
         except OSError:
@@ -1148,6 +1162,10 @@ class Scan:
             if not raw:  # the positives of other numbers (and the one of before there were keys) are not shown again
                 for old in self.cache.glob(f"table2-{side}*.jpg"):
                     if old != path:
+                        old.unlink(missing_ok=True)
+            elif grown:  # the pictures (and white) of the pass before it grew
+                for old in (*self.cache.glob(f"table2-raw-{side}-L*.jpg"), *self.cache.glob(f"table2-raw-{side}-L*.top")):
+                    if old != path and old != self._top_path():
                         old.unlink(missing_ok=True)
         return body
 
