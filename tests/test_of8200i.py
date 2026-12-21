@@ -143,7 +143,7 @@ class NoScanner(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.check(wrong)
         with self.assertRaises(ValueError):
-            m.check(m.PREVIEW, 3)
+            m.check(m.PREVIEW, 9)
 
     def test_tables(self):
         self.assertEqual(m.FAST_TABLE[:4], (5854, 1755, 1344, 1150))

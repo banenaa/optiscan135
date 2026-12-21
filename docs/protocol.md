@@ -5352,5 +5352,56 @@ chip brings the carriage home by itself; whether the motor already ran before th
 back from "away" without switching off, but it is one recording, from one place of the carriage, with the table of the Mac
 program, which differs from ours. Our driver still asks for the switch.
 
+**Exposure by the frame** (2026-12-21, worked out on banenaa's recorded passes of one frame; not run on a scanner). The
+shading table brings open light to 1.02 of full scale at exposure 1 and stays so for a longer one, so a sample grows with
+the exposure and the scale of the file ends first: before the converter's (1.07 times open light) and before the well a
+135's pixel has (`meter.WELL`; an 8200i's is not measured).
+
+- The preview at 600 gives the thinnest place of the same frame at 1200 (exposure 1) as 32479, 15208, 8692 against
+  32626, 15257, 8732: within 1 %. At 0.9 of full scale the film took exposure 1.8 in red, 3.9 in green, 7 in blue.
+- Exposure 2 against 1 at 1200: 2.0 to 2.05 times in the thin and middle places, less in the dense ones, where about 400
+  counts do not grow with the exposure (`editor8200i.BLACK`). Red ran full in 0.9 % of the picture at 2. Brought back to
+  exposure 1 the pass agrees with the one at 1 within 3.3 % at the 1st, 50th and 90th percentile.
+- The two joined by `tools/merge.py` lie 0 to 0.2 lines and no pixel apart; noise with the grain in it in the dense places
+  0.97, 0.88, 0.91 of the pass at 1 alone.
+
+`editor8200i.advise` gives the exposures, `Station._hand_passes` makes the passes: Auto takes the preview's, or makes a
+quick pass at 600 first, and checks it on the first pass (the holder may have been pushed on); OptiScan passes the frame
+again at the limits of green and blue, up to 3600 dpi. The line period is `LINE_PERIOD` x the exposure in steps of 16
+ticks, up to 8, at 7200 up to 4.6 (a step of the carriage has to fit 16 bits of a motor table). Every frame is stored on
+the scale of exposure 1, so that a film scanned at several exposures has one film base.
+
+**Infrared at a lower resolution** (2026-12-21, the same owner's frame; a question of time). The editor makes the infrared
+pass at 1200 dpi whatever the frame's resolution (`editor8200i.INFRARED_DPI`), and `infrared_layer` lays it on the finer
+colour pass. A scan takes 14 s at 1200, 28 to 29 s at 3600 and 88 s at 7200, of which 8 to 9 s are the calibration and the way. No
+infrared pass at 1200 is recorded (600 and 3600 are) and none has run on a scanner. The window and the steps are the
+colour pass's at 1200, which has run on two scanners. Tried on the recorded infrared pass at 3600 averaged down by three:
+
+- A speck of some 13 pixels at 3600 (90 um) that takes 5 to 9 % of the infrared is paler at 1200. With the levels made for
+  3600 (0.93, 0.97) the pass at 1200 loses 40 of 96 places. With `LOW_LEVELS` (0.95, 0.98) it finds 93 of them and 35
+  more. All 35 are specks: in the infrared at 3600 their mean over 3 x 3 pixels is 0.938 to 0.951, and no one of 400 places
+  of clean film goes under 0.97.
+- Against the pass at 3600 read with (0.95, 0.98) too, as the editor reads a frame (213 places): the pass at 3600 with its
+  own levels finds 82, the pass at 1200 with `LOW_LEVELS` 116, 115 of them real. What stays out is fainter than that.
+- A frame scanned at 1200, its infrared at 1200: 148 places with `LOW_LEVELS`, all real, 69 with the others.
+
+- The repair of the Dust tab on a piece of 1024 x 1024 pixels of the same frame: of 20 places 9 stood out of the picture;
+  3 are left with the marks of the pass at 3600, 1 with those of the pass at 1200.
+
+The levels are chosen by "infrared_dpi" of the frame in scan.json; frames scanned before have none and keep theirs.
+
+**Infrared after the preview** (2026-12-21, at the author's word; on the simulated scanner and recorded passes only). Preview is
+the colour pass at 600 and then the infrared pass at 1200, about 11 and 14 s; the scan of the frame uses that infrared
+pass and makes none of its own. The preview is stored first, so the page shows it while the infrared runs, and a Stop there
+keeps it. Whether the holder stands where it stood is told by the pictures (`editor8200i.stands`): the preview and the first pass of the
+scan at 300 dpi are alike by 0.94 to 0.95 at the place the windows give on 20 pairs of recorded passes, by 0.80 or less a pixel (85 um)
+aside; the best place may be the next pixel if the place itself is within a tenth as good. Moved by 2 lines of 1200 the holder counts as
+standing (`infrared_layer` finds that much), by 4 it does not. If it was moved, the infrared pass is made anew after the colour. All those pairs are of one owner's frame.
+
+Not done: the infrared pass on the way back of the preview's carriage. No recording of an 8200i has a backward pass: after every pass
+the chip takes the carriage home by itself (reg 0x02 = 30). The 135 passes backward with reg 0x02 = 34 or 14, on a chip of the same
+family, but the white lines of both lights are taken at the reference before the carriage leaves it, so the front end, the shading
+table, the lamp and the resolution would have to change with the carriage away from home. That needs a trial on an owner's scanner.
+
 **Missing.** The editor on a real 8200i (`Station.frame`; run on the simulated scanner only). Unknown: the travel outside the
-recorded windows and exposures other than 1, 2 and 4.
+recorded windows and exposures other than 1, 2 and 4, and how full the pixel's well is.

@@ -151,14 +151,47 @@ $("sc-preview").onclick = (e) => {
 // ---------- an OpticFilm 8200i: the holder pushed by hand, a frame at a time (Station.frame) ----------
 // Preview: the frame in the window at 600 dpi, a scan of its own. Scan frame: the frame at the resolution and exposure
 // chosen, added to the scan of this film. While a pass runs, the button that started it is its Stop.
-let handStarter = null;
-function frame(dpi, exposure, id) {
+let handStarter = null, handSeen = {};
+function frame(options, id) {
   if (snap?.busy === "scan") { stopNow(); return; }
   handStarter = id;
-  press("frame", { dpi, exposure, mirror: mirror() });
+  press("frame", { ...options, mirror: mirror() });
 }
-$("sc-hand-preview").onclick = () => frame(600, 1, "sc-hand-preview");
-$("sc-hand-scan").onclick = () => frame(+$("sc-hand-dpi").value, +$("sc-hand-exp").value, "sc-hand-scan");
+$("sc-hand-preview").onclick = () => frame({ dpi: 600, exposure: 1 }, "sc-hand-preview");
+$("sc-hand-scan").onclick = () => {
+  const { dpi, exposure, colours } = handChoice();
+  frame({ dpi, exposure: exposure ?? "auto", colours }, "sc-hand-scan");
+};
+// What the Frame section asks for. The exposure field is empty for Auto; a number typed holds for the next frame only,
+// as the exposure is the frame's own.
+function handChoice() {
+  const dpi = +$("sc-hand-dpi").value, typed = $("sc-hand-exp").value.trim(), most = dpi > 3600 ? 4.6 : 8;  // of8200i.longest_exposure
+  return { dpi, most, exposure: typed === "" ? null : Math.min(most, Math.max(1, Math.round(10 * +typed) / 10)), colours: dpi <= 3600 && $("sc-hand-colours").checked };
+}
+// Seconds of a pass at exposure 1 without what comes before and after it, about 9 s more (the owners' logs, issues 15 and 16)
+const HAND_SECONDS = { 1200: 6.5, 3600: 19.5, 7200: 77 }, HAND_INFRARED = 14;
+function handNote() {
+  const { dpi, most, exposure, colours } = handChoice(), a = snap?.advice, field = $("sc-hand-exp");
+  field.max = most;
+  field.placeholder = a ? `Auto (${Math.min(most, a.advised)})` : "Auto";
+  $("sc-hand-colours").disabled = !!snap?.busy || dpi > 3600;
+  const e = exposure ?? (a ? Math.min(most, a.advised) : null);
+  let text;
+  if (e === null) text = "No preview of this frame: a quick pass finds its exposure first.";
+  else {
+    const passes = [e, ...(colours && a ? a.sweep.filter((x) => x >= 1.3 * e) : [])];
+    const infrared = pref("infrared", true) !== false;
+    const seconds = passes.reduce((s, x) => s + HAND_SECONDS[dpi] * x + 9, 0) + (infrared && !snap?.infrared_ready ? HAND_INFRARED : 0);
+    text = `${passes.length > 1 ? `Passes at ${passes.join(", ")}` : `Exposure ${e}`}: about ${seconds < 90 ? `${Math.round(seconds / 5) * 5} s` : `${(seconds / 60).toFixed(1)} min`}${!infrared ? "" : snap?.infrared_ready ? ", infrared is there from the preview" : " with infrared"}.`;
+    if (a && e > a.advised) text += ` Above ${a.advised} the thinnest places are cut off.`;
+  }
+  if ($("sc-hand-note").textContent !== text) $("sc-hand-note").textContent = text;
+}
+for (const id of ["sc-hand-dpi", "sc-hand-exp", "sc-hand-colours"]) $(id).addEventListener("input", handNote);
+for (const id of ["sc-hand-dpi", "sc-hand-colours"]) $(id).addEventListener("change", () => {  // the page loads anew after every frame
+  Object.assign(kept, { handDpi: $("sc-hand-dpi").value, handColours: $("sc-hand-colours").checked });
+  setPref("scanner", { ...kept });
+});
 // What an 8200i has not: Eject, the 135's preview of a strip, its frames and its resolutions; what it has: the Frame section
 function applyHand(s) {
   const hand = !!s.by_hand;
@@ -166,12 +199,18 @@ function applyHand(s) {
   if (!hand) return;
   const busy = s.busy, ready = !!s.connected && s.holder === true;
   if (!busy) handStarter = null;
+  else if (!handStarter && s.activity?.stage === "infrared") handStarter = "sc-hand-preview";  // the page was loaded anew meanwhile
   for (const [id, word] of [["sc-hand-preview", "Preview"], ["sc-hand-scan", "Scan frame"]]) {
     const b = $(id), stop = busy === "scan" && handStarter === id, text = stop ? "Stop" : word;
     if (b.textContent !== text) b.textContent = text;
     b.disabled = busy ? !stop : !ready;
   }
   for (const id of ["sc-hand-dpi", "sc-hand-exp"]) $(id).disabled = !!busy;
+  if (s.last_scan !== handSeen.scan || s.last_frames !== handSeen.frames) {  // a frame was scanned: the number typed was for that one
+    if (handSeen.scan !== undefined) $("sc-hand-exp").value = "";
+    handSeen = { scan: s.last_scan, frames: s.last_frames };
+  }
+  handNote();
 }
 // ---------- frame by frame: after a preview, an exposure for each frame it found ----------
 // A row per frame: whether it is scanned, its exposure (a number, tenths allowed) and OptiScan: after the pass at
@@ -366,6 +405,9 @@ for (const [key, id] of Object.entries(FIELDS)) {
   });
 }
 
+$("sc-hand-colours").checked = !!kept.handColours;
+if (["1200", "3600", "7200"].includes(kept.handDpi)) $("sc-hand-dpi").value = kept.handDpi;
+
 // What the three free buttons on the scanner do (its Eject button always ejects); set in the settings window.
 const BUTTON_DEFAULTS = { positive: "preview", negative: "scan", custom: "none" };
 const buttonActions = () => ({ ...BUTTON_DEFAULTS, ...pref("buttons", {}) });
@@ -452,7 +494,8 @@ function apply(s) {
   // finished scan is opened, and its strip with the frame boxes takes the place back (the cut table needs them).
   // `opening`: the page is about to load anew with this scan: the rows stay till then. An 8200i's frame goes into the folder
   // of the frame before it: there the number of frames tells that the scan has grown.
-  const opening = !busy && before?.busy === "scan" && s.last_scan && (s.last_scan !== seenLast || s.last_frames !== seenFrames) && !s.error;
+  const infraredOn = busy === "scan" && s.activity?.stage === "infrared";  // an 8200i's preview is there, its infrared pass still runs
+  const opening = (infraredOn || (!busy && before?.busy === "scan")) && s.last_scan && (s.last_scan !== seenLast || s.last_frames !== seenFrames) && !s.error;
   // The rows the page holds are those of one pass (pass.id). A pass that was asked for starts a moment after the
   // server says it is busy: rows pulled in between were the pass before's, and the new one's never came, no picture
   // and no line (the author, 2026-12-12). Rows of another pass are dropped here.
@@ -523,7 +566,7 @@ async function poll() {
 }
 
 // ---------- what is happening: the activity block, the frame table, the sensor's line ----------
-const STAGES = { connecting: "Connecting", starting: "Starting up", loading: "Loading the holder", calibrating: "Calibrating",
+const STAGES = { infrared: "Infrared", connecting: "Connecting", starting: "Starting up", loading: "Loading the holder", calibrating: "Calibrating",
   moving: "Moving to the frame", pass: "Scanning", returning: "Returning the holder", joining: "Joining the passes", ejecting: "Ejecting" };
 const BUSY_STAGE = { prepare: "connecting", load: "loading", calibrate: "calibrating", scan: "pass", eject: "ejecting", frames: "pass" };
 const BUSY_TEXT = { prepare: "Preparing the scanner", load: "Loading the holder", calibrate: "Calibrating", scan: "Scanning", eject: "Ejecting the holder", frames: "Scanning the frames" };

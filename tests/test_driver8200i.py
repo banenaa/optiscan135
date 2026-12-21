@@ -219,8 +219,17 @@ class OnAMadeUpScanner(unittest.TestCase):
         self.assertEqual(period, 2 * m.LINE_PERIOD)
         self.assertEqual(json.loads((self.out / "pass.json").read_text())["exposure"], 2)
 
-    def test_exposures_not_recorded_are_refused(self):
-        for kwargs in ({"exposure": 3}, {"exposure": 2, "infrared": True}):
+    def test_an_exposure_between_the_whole_ones(self):
+        io = FakeScanner(started=True)
+        self.assertEqual(self.drive(io).scan(600, exposure=1.8)["stage_after"], "ready")
+        period = int.from_bytes(bytes(io.regs[x] for x in (0x7D, 0x7E, 0x7F)), "big")
+        self.assertEqual((period, period % 16), (25200, 0))
+
+    def test_exposures_out_of_reach_are_refused(self):
+        self.assertEqual([m.longest_exposure(d) for d in (600, 1200, 3600, 7200)], [8, 8, 8, 4.6])
+        for dpi, window in d.WINDOWS.items():  # every step period fits a motor table
+            self.assertLessEqual(max(m.scan_table(window, m.longest_exposure(dpi))), 0xFFFF)
+        for kwargs in ({"exposure": 0.9}, {"exposure": 8.1}, {"exposure": True}, {"exposure": 2, "infrared": True}):
             with self.subTest(**kwargs):
                 io = FakeScanner(started=True)
                 with self.assertRaises(Refused):

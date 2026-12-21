@@ -37,6 +37,9 @@ SHIFT = (24, 12, 0)  # frames.SHIFT (not imported: this module needs numpy only;
 # Pairs of lines the infrared rows lie after the colour rows of the same channel in a Toggle pass at 3600: 0.5 to 0.9
 # measured on 700 specks of one frame (docs/protocol.md, "The stored infrared pass"), so the nearest whole line.
 TOGGLE_LATE = 1
+# (sure, maybe) of dust_mask for an infrared pass at 1200 dpi under a finer picture: averaged over three pixels each way a
+# speck of 70 um is paler by half. Set on one frame of an 8200i (docs/protocol.md, "Infrared at a lower resolution").
+LOW_LEVELS = (0.95, 0.98)
 FLOOR = 1.0  # linear counts added before a logarithm, so black does not give minus infinity
 
 
@@ -574,13 +577,14 @@ def stored(folder, width: int, lines: int):
         return None
 
 
-def window_mask(data, ir, window, shift=SHIFT, margin=64, band=None):
+def window_mask(data, ir, window, shift=SHIFT, margin=64, band=None, levels=(0.93, 0.97)):
     """The dust mask (dust_mask) of one frame window of a stored scan: `data` the pass (lines x width x 3), `ir` its
     infrared.raw (lines x width), `window` = (first line, line after, first pixel, pixel after) as the frames are
     cut. Only the window and `margin` lines and pixels around it are read (the local levels need film around a place).
     The infrared is taken as stored, on the lines of the picture: `aligned` is not asked, on the real frame its
     search wandered by several pixels along a hair. `data` and `ir` may be mapped files: they are read a band of
-    lines at a time (mask_in_bands; `band` as there), so a frame of any size takes little memory. Returns the mask
+    lines at a time (mask_in_bands; `band` as there), so a frame of any size takes little memory. `levels`: (sure,
+    maybe) of dust_mask, LOW_LEVELS for a pass of a lower resolution. Returns the mask
     of the window (lines x pixels)."""
     l0, l1, p0, p1 = (int(v) for v in window)
     size = (max(0, l1 - l0), max(0, p1 - p0))
@@ -588,7 +592,8 @@ def window_mask(data, ir, window, shift=SHIFT, margin=64, band=None):
     pa, pb = max(0, p0 - margin), min(data.shape[1], p1 + margin)
     if lb - la < 8 or pb - pa < 8 or not size[0] * size[1]:
         return np.zeros(size, np.uint8)
-    mask = mask_in_bands(ir[la:lb, pa:pb], [data[la + s:lb + s, pa:pb, c] for c, s in enumerate(shift)], band=band)
+    mask = mask_in_bands(ir[la:lb, pa:pb], [data[la + s:lb + s, pa:pb, c] for c, s in enumerate(shift)],
+                         *levels, band=band)
     part = mask[l0 - la:l1 - la, p0 - pa:p1 - pa]
     if part.shape == size:
         return part  # a view: no second mask

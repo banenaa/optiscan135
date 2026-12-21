@@ -330,7 +330,9 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-hand-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 2px; }
 #sc-hand-options > label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 #sc-hand-options > label > span:first-child { font-size: 11px; color: var(--dim); }
-#sc-hand-options select { width: 100%; min-width: 0; height: 26px; padding: 0 4px; }
+#sc-hand-exp { background: var(--line-soft); color: var(--text-hi); border: 1px solid var(--line); border-radius: 3px; font: inherit; }
+#sc-hand-os { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 0; }
+#sc-hand-options :is(select, input) { box-sizing: border-box; width: 100%; min-width: 0; height: 26px; padding: 0 4px; }
 /* the footer says whether the corrections are saved: of no use where none are made */
 #app:is(.tab-scan, .tab-cut, .tab-export) footer { display: none; }
 /* the fill of every frame, two to a line */

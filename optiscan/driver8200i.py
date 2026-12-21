@@ -299,16 +299,17 @@ class Run:
         return self._run(STEP["start"], work)
 
     def scan(self, dpi: int, infrared: bool = False, progress=None, cancelled=None, stop_at: float | None = None,
-             exposure: int = 1) -> dict:
+             exposure: float = 1) -> dict:
         """The recorded window at `dpi` into pass.raw. `stop_at`: the part of the pass after which it is cancelled;
         `cancelled()`: asked before the first write and during the pass: in between the
         carriage may stand just off its sensor, where only the end of a pass brings it home from.
-        `exposure` 2: the line period doubled on the calibration of a single exposure, as VueScan's second pass of its
-        multi-exposure (recorded at 1200 and in a crop at 3600, colour only)."""
+        `exposure`: the line period times this, on the calibration of a single exposure, as VueScan's second pass of its
+        multi-exposure does it (2, recorded at 1200 and in a crop at 3600, colour only; 4 on the Mac). Any number up to
+        of8200i.longest_exposure; those that are not recorded have not run on a scanner."""
         if dpi not in WINDOWS:
             raise Refused(f"no window is set for {dpi} dpi: {', '.join(map(str, WINDOWS))} are")
-        if exposure not in m.EXPOSURES:
-            raise Refused(f"exposure {exposure}: only {', '.join(map(str, m.EXPOSURES))} are recorded")
+        if not m.exposure_allowed(exposure, dpi):
+            raise Refused(f"exposure {exposure}: from 1 to {m.longest_exposure(dpi)} at {dpi} dpi")
         if infrared and exposure != 1:
             raise Refused("an infrared scan has a single exposure in every recording")
         return self._scan(STEP["infrared" if infrared else "scan"], WINDOWS[dpi], infrared, progress, cancelled, stop_at, exposure)

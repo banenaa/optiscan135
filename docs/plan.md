@@ -263,6 +263,10 @@ Walked through by the author on a real strip, start to export; each point is "as
     scratches ran along its edges); Connect is refused while VueScan, SilverFast or QuickScan Plus runs
     (`driver.scan_app_running`), and an 8200i that reads as started before this driver started it is not scanned
     (`editor8200i.STARTED_ELSEWHERE`). The trial build and the message to banenaa: `journal/2026-12-21/`.
+    **Written 2026-12-21** at the author's word, on the simulated scanner and the owner's recorded passes only: the
+    exposure of a frame from its preview (Auto) and OptiScan for the 8200i (`docs/protocol.md`, "Exposure by the frame").
+    The infrared pass of a frame is at 1200 dpi ("Infrared at a lower resolution") and is made by Preview ("Infrared after the preview"). None of it is in the trial build
+    `trial-8200i-1`.
   - **Then**: windows other than the recorded frame (crop, slides holder); Windows builds; the infrared shift
     checked on AlLaguna's logs (1 line and 2 px on his unit).
 

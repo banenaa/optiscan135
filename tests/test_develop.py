@@ -380,6 +380,14 @@ class Slide(unittest.TestCase):
         n = develop.measure([np.full((300, 260, 3), 9000.0)], strip, positive=True)
         self.assertEqual(n["high"], strip["high"])
 
+class NothingInTheWindow(unittest.TestCase):
+    def test_a_black_picture_gives_numbers(self):
+        """An 8200i's holder between two frames: NaN went out in the page's JSON and no scan opened (2026-12-21)."""
+        for value in (0, 1, 65535):
+            m = develop.measure([np.full((200, 288, 3), value, dtype="<u2")], auto=True)
+            json.dumps(m, allow_nan=False)
+
+
 class AutoGrey(unittest.TestCase):
     """measure_auto: the film's own grey line from the base of the strip, nothing matched between the pictures."""
 

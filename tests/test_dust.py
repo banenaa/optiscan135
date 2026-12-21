@@ -328,6 +328,19 @@ class InfraredMarks(unittest.TestCase):
         turned = dust.infrared_marks(shapes, self.WINDOW, 3600, 5184, False, 90)[0]
         self.assertEqual(turned["points"], [[189.5, 20.5]])
 
+    def test_an_8200is_quick_infrared_is_read_with_levels_of_its_own(self):
+        """A faint speck (6 % of the light): found where scan.json says the infrared pass was at 1200 dpi, else not."""
+        with tempfile.TemporaryDirectory() as t:
+            folder = self.folder(t)
+            ir = np.fromfile(folder / "infrared.raw", "<u2").reshape(-1, 5184)
+            ir[:] = 50000
+            ir[148:153, 178:183] = 47000
+            ir.tofile(folder / "infrared.raw")
+            for entry, found in (({"number": 1}, 0), ({"number": 1, "infrared_dpi": 1200}, 1)):
+                scan = self.Scan(folder)
+                scan._listed = lambda entry=entry: [entry]
+                self.assertEqual(len(dust.Marks(scan).infrared_found(1)), found)
+
     def test_the_marks_are_there_when_the_frame_is_first_asked_for_and_never_put_in_again(self):
         with tempfile.TemporaryDirectory() as t:
             marks = dust.Marks(self.Scan(self.folder(t)))

@@ -27,7 +27,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from optiscan import framefind, frames, framescan, load as load_seq, meter, models, scan as scan_seq, session  # noqa: E402
+from optiscan import framefind, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
 from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
 from optiscan.usbio import ScannerNotFound, UsbIo  # noqa: E402
 from optiscan import editor8200i  # noqa: E402
@@ -210,6 +210,8 @@ class Station:
         # left it ("Every scan from where the holder stands"). False: as before, the holder home after the preview.
         self.one_way = True
         self._strip_since = None  # when a preview or a scan left the holder away from the home sensor (time.monotonic)
+        self._seen = None  # an 8200i: (the preview, the infrared pass made after it), till the frame is scanned (_hand_infrared)
+        self._advice = None  # an 8200i: the exposures the frame in the window can take (editor8200i.advise), after its preview
         self._film = None  # an 8200i: (folder, dpi) of the scan of this film its next frame adds to (Station.frame)
 
     # ---- what the page asks ----
@@ -246,6 +248,8 @@ class Station:
                     "message": self._message, "error": self._error, "log": list(self._log), "pass": p,
                     "activity": activity, "last_scan": self._last_scan, "last_frames": self._last_frames, "holder": self._holder, "loads": self._loads, "button": dict(self._button),
                     "scanned": {str(d): list(n) for d, n in self._scanned.items()},
+                    "advice": self._advice,  # an 8200i: of the frame previewed last, till it is scanned
+                    "infrared_ready": self._seen is not None,
                     "by_hand": bool(getattr(self._driver, "by_hand", False)),  # an 8200i: a frame at a time (Station.frame)
                     "folder": str(self._folder) if self._folder else None, "folder_text": home_text(self._folder) if self._folder else None}
 
@@ -450,7 +454,7 @@ class Station:
             self._pass, self._error, self._folder, self._raw = None, None, None, None
             self._message = ("New strip: push the holder to a frame, then Scan." if getattr(self._driver, "by_hand", False)
                              else "New strip: Preview finds its frames.")
-            self._film = None
+            self._film = self._advice = self._seen = None
         return True
 
     def set_scans(self, folder: Path) -> bool:
@@ -975,25 +979,32 @@ class Station:
 
     # ---- an 8200i: a frame at a time, wherever the holder was pushed to ----
     def frame(self, options: dict) -> bool:
-        """An 8200i: the frame in the window. {"dpi": 600 (the preview) or 1200, 3600, 7200; "exposure": 1 or 2;
+        """An 8200i: the frame in the window. {"dpi": 600 (the preview) or 1200, 3600, 7200; "exposure";
         "mirror"}. The preview is a scan of its own; a frame is added to the scan of this film at that dpi (a new one
-        after New strip or at another dpi). False while a job runs."""
+        after New strip or at another dpi). False while a job runs.
+
+        "exposure" is a number from 1 to of8200i.longest_exposure(dpi), or "auto": the longest the frame's film takes, from
+        the preview, or from a quick pass made first when there is none of this frame. "colours" true (OptiScan, up to
+        3600 dpi): the frame is passed again at the longer exposures green and blue can take, and the passes are joined."""
         with self._lock:
             if self._busy:
                 return False
         dpi, exposure, mirror = options.get("dpi"), options.get("exposure", 1), options.get("mirror", False)
+        colours, preview = options.get("colours", False), options.get("dpi") == editor8200i.PREVIEW_DPI
         problem = ("Not an 8200i." if not getattr(self._driver, "by_hand", False) else
                    f"The resolution must be one of {', '.join(map(str, (editor8200i.PREVIEW_DPI, *editor8200i.FRAME_DPIS)))} dpi."
                    if dpi != editor8200i.PREVIEW_DPI and dpi not in editor8200i.FRAME_DPIS else
-                   f"The exposure must be one of {', '.join(map(str, editor8200i.EXPOSURES))}." if exposure not in editor8200i.EXPOSURES
-                   or isinstance(exposure, bool) else
-                   "The preview has exposure 1." if dpi == editor8200i.PREVIEW_DPI and exposure != 1 else
+                   "The preview has exposure 1." if preview and (exposure != 1 or colours) else
+                   f"The exposure must be auto or a number from 1 to {of8200i.longest_exposure(dpi)} at {dpi} dpi."
+                   if exposure != "auto" and not of8200i.exposure_allowed(exposure, dpi) else
+                   "OptiScan must be true or false." if not isinstance(colours, bool) else
+                   "OptiScan goes up to 3600 dpi." if colours and dpi > frames.DPI else
                    "Film side must be true or false." if not isinstance(mirror, bool) else None)
         if problem:
             with self._lock:
                 self._error, self._message = {"kind": "refused", "text": problem}, problem
             return True
-        return self._submit("scan", lambda: self._frame(dpi, exposure, mirror))
+        return self._submit("scan", lambda: self._frame(dpi, exposure, mirror, colours))
 
     def _new_folder(self) -> Path:
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1003,27 +1014,107 @@ class Station:
             out = self.scans / f"{stamp}-{n}"
         return out
 
-    def _frame(self, dpi: int, exposure: int, mirror: bool) -> None:
-        preview = dpi == editor8200i.PREVIEW_DPI
-        what = "Preview of the frame" if preview else f"Frame at {dpi} dpi, exposure {exposure}"
+    def _hand_pass(self, dpi: int, exposure, what: str, done: str):
+        """One pass of an 8200i over the frame in the window: its frame, as scanned; None when it was not made."""
         self._stage("calibrating", "Calibrating before the pass")
 
         def progress(part: float) -> None:
             self._stage("pass", f"{what}: {round(100 * part)} %", keep_clock=True, exposure=exposure)
 
-        result = self._call("scan", lambda d: d.frame(dpi, exposure, progress), "Preview done." if preview else "Frame scanned.")
-        if result is None:
-            return
+        result = self._call("scan", lambda d: d.frame(dpi, exposure, progress), done)
+        return None if result is None else result["frame"]
+
+    def _hand_measure(self):
+        """The exposures the frame in the window can take, from a quick pass."""
+        quick = self._hand_pass(editor8200i.PREVIEW_DPI, 1, "Measuring the exposure", "Exposure measured.")
+        return None if quick is None else editor8200i.advise(quick, editor8200i.PREVIEW_DPI)
+
+    def _hand_passes(self, dpi: int, exposure, colours: bool):
+        """The passes of a frame: ([(exposure, frame)], what was found of its film), or None when one was not made.
+
+        The first pass tells whether the exposure advised by the preview was for this frame: the holder may have been
+        pushed on since. If not, it is measured anew and the pass made again, once. The passes of OptiScan are
+        those of the first pass itself."""
+        auto, advice = exposure == "auto", self._advice
+        self._advice = None  # the next frame is another one
+        if auto and advice is None:
+            advice = self._hand_measure()
+            if advice is None:
+                return None
+        longest = of8200i.longest_exposure(dpi)
+        e = min(advice["advised"], longest) if auto else exposure
+        for again in (False, True):
+            first = self._hand_pass(dpi, e, f"Frame at {dpi} dpi, exposure {e:g}", "Frame scanned.")
+            if first is None:
+                return None
+            found = editor8200i.advise(first, dpi, e)
+            if not auto or again or editor8200i.fits(found, e, dpi):
+                break
+            advice = self._hand_measure()
+            if advice is None:
+                return None
+            e = min(advice["advised"], longest)
+        made = [(e, first)]
+        more = [s for s in found["sweep"] if s >= meter.APART * e] if colours else []
+        for i, s in enumerate(more, 2):
+            one = self._hand_pass(dpi, s, f"OptiScan pass {i} of {len(more) + 1} at exposure {s:g}", "Frame scanned.")
+            if one is None:
+                return None
+            made.append((s, one))
+        return made, found
+
+    def _hand_infrared(self, after_preview: bool = False):
+        """The infrared pass of the frame in the window, at a resolution of its own (editor8200i.INFRARED_DPI), or None.
+        After a preview it has a stage of its own, by which the page knows that the preview can be opened meanwhile."""
+        def stage(name: str, text: str, **more) -> None:
+            self._stage("infrared" if after_preview else name, text, **more)
+
+        stage("calibrating", "Calibrating before the infrared pass")
+        got = self._call("scan", lambda d: d.frame(
+            editor8200i.INFRARED_DPI, 1, lambda part: stage("pass", f"Infrared of the frame: {round(100 * part)} %",
+                                                            keep_clock=True, exposure=1), infrared=True), "Infrared scanned.")
+        return None if got is None else got["frame"]
+
+    def _frame(self, dpi: int, exposure, mirror: bool, colours: bool = False) -> None:
+        preview = dpi == editor8200i.PREVIEW_DPI
+        said: dict = {}
+        if preview:
+            self._advice = self._seen = None
+            frame = self._hand_pass(dpi, 1, "Preview of the frame", "Preview done.")
+            if frame is None:
+                return
+            self._advice, seen = editor8200i.advise(frame, dpi), frame
+            sweep = [1]
+        else:
+            got = self._hand_passes(dpi, exposure, colours)
+            if got is None:
+                return
+            made = got[0]
+            exposure, sweep = made[0][0], [e for e, _ in made]
+            said = {"limits": got[1]["limits"], "fill": editor8200i.fill_of([f for _, f in made], sweep)}
         layer, moved = None, None
-        if not preview and infrared_choice(self.scans, models.OF8200I.name)["capture"]:
-            # the infrared pass of the same window (Settings, "Infrared capture"): a second pass, the holder where it is
-            what = f"Infrared of the frame at {dpi} dpi"
-            self._stage("calibrating", "Calibrating before the infrared pass")
-            infra = self._call("scan", lambda d: d.frame(dpi, 1, progress, infrared=True), "Infrared scanned.")
-            if infra is None:
-                return  # nothing of the frame is kept: Scan it again
-            layer, moved = editor8200i.infrared_layer(infra["frame"], result["frame"])
-        block, window = editor8200i.as_pass(result["frame"], dpi)  # turned, as the editor reads a 135's pass
+        capture = infrared_choice(self.scans, models.OF8200I.name)["capture"]  # Settings, "Infrared capture"
+        infra, infra_from = None, "scan"
+        if capture and not preview:
+            # the infrared pass made after the preview, when the holder has not been moved since; else one more pass
+            if self._seen is not None and editor8200i.stands(self._seen[0], made[0][1], dpi):
+                infra, infra_from = self._seen[1], "preview"
+            else:
+                infra = self._hand_infrared()
+                if infra is None:
+                    return  # nothing of the frame is kept: Scan it again
+        if not preview:
+            if len(made) > 1:
+                self._stage("joining", "Joining the passes")
+                frame, joined = join_hand(made, dpi)
+                said.update(joined)
+            else:
+                frame = made[0][1]
+            del made, got
+            frame = editor8200i.at_one(frame, exposure)
+            if infra is not None:
+                layer, moved = editor8200i.infrared_layer(infra, frame, dpi // editor8200i.INFRARED_DPI)
+        block, window = editor8200i.as_pass(frame, dpi)  # turned, as the editor reads a 135's pass
         pixels = block.shape[1]
         with self._lock:
             film = self._film
@@ -1072,23 +1163,36 @@ class Station:
                     pass
             raise
         windows.append([first + window[0], first + window[1], window[2], window[3]])  # lines along, pixels across
-        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": [exposure], "window": list(windows[-1]),
-                       **({"infrared_moved": list(moved)} if moved is not None else {})})
+        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": sweep, "window": list(windows[-1]), **said,
+                       **({"infrared_moved": list(moved), "infrared_dpi": editor8200i.INFRARED_DPI,
+                           "infrared_from": infra_from} if moved is not None else {})})
         write_atomic(out / "pass.json", json.dumps({"line_pixels": pixels, "dpi": dpi, "lines": first + len(block)}, indent=1))
         write_atomic(out / CUT_FILE, json.dumps({"windows": windows}))
         write_atomic(out / "scan.json", json.dumps({"dpi": dpi, "exposure": exposure, "mirror": mirror, "model": "8200i",
                                                     **({} if preview else {"frames": listed})}, indent=1))
+        if not preview and hasattr(self._driver, "pushed"):
+            self._driver.pushed()  # the simulation: the holder stands at the next frame
         with self._lock:
             if not preview:
-                self._film = (out, dpi)
+                self._film, self._seen = (out, dpi), None
             self._folder, self._last_scan, self._last_frames = out, str(out), 0 if preview else len(listed)
-            self._message = ("Preview done: push the holder on, or Scan this frame." if preview else
-                             f"Frame {len(listed)} scanned at {dpi} dpi: push the holder to the next frame, then Scan.")
+            at = f"exposure {exposure:g}" if len(sweep) == 1 else "OptiScan " + ", ".join(f"{e:g}" for e in sweep)
+            if said.get("dropped"):
+                at += f" ({said['dropped']} of the passes did not fit and was left out)"
+            self._message = ("Preview done: Scan this frame, or push the holder on." if preview else
+                             f"Frame {len(listed)} scanned at {dpi} dpi, {at}: push the holder to the next frame, then Scan.")
         if self.on_lines_in:
             try:
                 self.on_lines_in(out)
             except Exception:
                 pass  # only a head start: the page opens the scan as before
+        if preview and capture:
+            # last, with the preview stored: the page shows it while this pass runs, and Stop here loses nothing of it
+            infra = self._hand_infrared(after_preview=True)
+            if infra is not None:
+                self._seen = (seen, infra)
+                with self._lock:
+                    self._message = "Preview and infrared done: Scan this frame, or push the holder on."
 
     @staticmethod
     def _read_json(path: Path) -> dict:
@@ -2229,6 +2333,31 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list) -> list
     return said
 
 
+def join_hand(made: list, dpi: int) -> tuple:
+    """The passes of one frame of an 8200i, [(exposure, frame as scanned)], joined by tools/merge.py on the lines and the
+    scale of the first (the shortest): (the frame, {"joined", "noise", "dropped"} as join_passes says it). The carriage
+    stops a fraction of a line off from pass to pass, which the join finds along the lines; across nothing moves."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        import merge  # numpy; tools/merge.py
+    finally:
+        sys.path.pop(0)
+    bt, middle = merge.bt, made[0][1].shape[1] // 2
+    made_for = bt.STRIP, bt.SKIP_LINES, bt.BLOCK, bt.BLOCK_REACH
+    bt.STRIP = slice(middle - 300, middle + 300)
+    bt.SKIP_LINES, bt.BLOCK, bt.BLOCK_REACH = (100, 200, 24) if dpi >= 3600 else (40, 100, 24)
+    try:
+        recs = [{"number": i, "raw": frame, "exposure": e, "backward": False, "frame": 1, "pass_of_frame": i - 1, "window": None}
+                for i, (e, frame) in enumerate(made, 1)]
+        merged, entry, _ = merge.join_group(1, recs, log=lambda text: None)
+    finally:
+        bt.STRIP, bt.SKIP_LINES, bt.BLOCK, bt.BLOCK_REACH = made_for
+    noise = entry["stats"].get("noise", {})
+    return merged.astype("<u2"), {
+        "joined": 1 + sum(1 for p in entry["passes"] if p["used"]), **({"dropped": len(entry["dropped"])} if entry["dropped"] else {}),
+        "noise": {c: round(v["ratio"], 3) for c, v in noise.items() if isinstance(v, dict) and v.get("ratio") is not None}}
+
+
 INFRARED_PART = "infrared-part-%d.raw"  # of a frame: its infrared lines on the lines of its part-F.raw, until laid
 
 
@@ -2951,13 +3080,14 @@ class SimulatedDriver:
 
 class SimulatedDriver8200i:
     """An OpticFilm 8200i on a stored pass of the 135, for demos and tests: each frame is a part of that strip, turned
-    across as an 8200i sees a frame (its long side across) and brought to the frame's size at the dpi asked for. A
-    Scan takes the frame the holder stands at and the holder then goes on to the next (as if pushed); a preview
-    leaves it where it is."""
+    across as an 8200i sees a frame (its long side across) and brought to the frame's size at the dpi asked for, on its
+    scale (open light at full scale at exposure 1, LEVEL of a 135's sample). Once a frame is scanned the Station tells
+    it (`pushed`) and the holder stands at the next one."""
 
     MODEL = "OpticFilm 8200i Ai (simulated)"
     by_hand = True
     log_dir = None
+    LEVEL = 65535 * 1.02 / scan_seq.FLAT[1][1]
     FRAME_LINES = 5100  # lines of the stored 3600 dpi pass a frame takes (36 mm and its gap)
 
     def __init__(self, pass_raw: Path, report=None, seconds: float = 6.0):
@@ -3013,7 +3143,10 @@ class SimulatedDriver8200i:
         first = (index % count) * self.FRAME_LINES
         return np.asarray(data[first: first + min(self.FRAME_LINES, lines)]).transpose(1, 0, 2)  # the long side across
 
-    def frame(self, dpi: int, exposure: int = 1, progress=None, infrared: bool = False) -> dict:
+    def pushed(self) -> None:
+        self.at += 1
+
+    def frame(self, dpi: int, exposure: float = 1, progress=None, infrared: bool = False) -> dict:
         """As Driver8200i.frame; `infrared`: clear film with a few dark specks where the frame has its darkest places."""
         if dpi != editor8200i.PREVIEW_DPI and dpi not in editor8200i.FRAME_DPIS:
             raise Refused(f"{dpi} dpi: not an 8200i's", "state")
@@ -3022,11 +3155,14 @@ class SimulatedDriver8200i:
                 raise Refused("not started", "state")
             window = editor8200i.d8.WINDOWS[dpi]
             n = window.lines - 2 * editor8200i.rows_apart(dpi)
-            # the frame the holder stands at: a colour scan takes it and then the holder is pushed on; its infrared,
-            # which comes after, is of the frame scanned last
-            source = self._strip_frame(self.at - 1 if infrared else self.at)
-            rows = (np.arange(n) * source.shape[0] // n)
-            cols = (np.arange(window.pixels) * source.shape[1] // window.pixels)
+            source = self._strip_frame(self.at)
+            # the strip fills the window of a scan; the preview's window begins earlier and is wider: the edge repeats
+            whole, of = editor8200i.d8.WINDOWS[3600], of8200i
+            lines = (window.feed - whole.feed) / of.STEPS_PER_INCH * dpi + np.arange(n)
+            pixels = (window.first - whole.first) / of.SENSOR_DPI * dpi + np.arange(window.pixels)
+            at = lambda x, size, full: np.clip(x / (full / 3600 * dpi) * size, 0, size - 1).astype(int)  # noqa: E731
+            rows = at(lines, source.shape[0], whole.lines - 2 * editor8200i.rows_apart(3600))
+            cols = at(pixels, source.shape[1], whole.pixels)
             picture = np.ascontiguousarray(source[rows][:, cols])
             seconds = self.seconds * (dpi / 3600) * exposure
             steps = 20
@@ -3041,8 +3177,8 @@ class SimulatedDriver8200i:
                 specks = picture.min(axis=2) < np.percentile(picture.min(axis=2), 0.05)
                 ir = np.where(specks, 20000, 62000).astype("<u2")
                 return {"frame": np.repeat(ir[..., None], 3, axis=2), "dpi": dpi, "exposure": 1, "infrared": True, "folder": ""}
-            if dpi != editor8200i.PREVIEW_DPI:
-                self.at += 1  # the holder pushed on to the next frame
+            black = editor8200i.BLACK
+            picture = np.clip((picture * self.LEVEL - black) * exposure + black, 0, 65535).astype("<u2")
             return {"frame": picture, "dpi": dpi, "exposure": exposure, "folder": ""}
 
     def quit(self, standby: bool = True) -> dict:

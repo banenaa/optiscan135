@@ -551,7 +551,11 @@ class Scan:
         named = lambda chs: isinstance(chs, list) and [c.get("name") if isinstance(c, dict) else None for c in chs] == list(fill.CHANNELS)  # noqa: E731
         if isinstance(own, dict) and named(own.get("channels")) and len(own.get("each") or ()) == 3:
             return {**own, "passes": sweep}  # each colour as measured in its own pass (scanner.own_fills)
-        out = fill.measure_samples(fill.window_samples(data, self.windows[n - 1]), exposure, "film", scanner.EXPOSURES)
+        if handover.by_hand(self.dir):  # an 8200i's samples: open light is the top of the scale (its preview has exposure 1)
+            exposure, basis = None, "level"
+        else:
+            basis = "film"
+        out = fill.measure_samples(fill.window_samples(data, self.windows[n - 1]), exposure, basis, scanner.EXPOSURES)
         if len(sweep) > 1:
             out["passes"] = sweep
         return out

@@ -30,6 +30,8 @@ SENSOR_DPI = 7200
 STEPS_PER_INCH = 14400                # of the carriage, in reg 0x3d-0x3f
 LINE_PERIOD = 14000                   # regs 0x7d-0x7f; a longer exposure is a multiple
 EXPOSURES = (1, 2)                    # recorded (VueScan's multi-exposure on Windows; 4 on the Mac)
+LONGEST = 8                           # the longest a pass is asked for; between and above the recorded ones: not run yet
+PERIOD_STEP = 16                      # ticks a line period is a multiple of, so that a line stays a whole number of step periods
 TICK_NS = 400
 
 REFERENCE_SIGNAL = 0x04               # interrupt endpoint 0x83: the carriage at its reference, or back there
@@ -129,12 +131,28 @@ class Calibration(NamedTuple):
     final_table: bytes
 
 
-def check(window: Window, exposure: int = 1) -> None:
+def line_period(exposure) -> int:
+    """Ticks of a line of a pass at `exposure`."""
+    return round(LINE_PERIOD * exposure / PERIOD_STEP) * PERIOD_STEP
+
+
+def longest_exposure(dpi: int) -> float:
+    """LONGEST, or less where a step of the carriage would take more ticks than a motor table holds (16 bits): 4.6 at
+    7200 dpi, where a line is two steps and two line periods long."""
+    turns = 2 if dpi > 3600 else 1
+    return min(LONGEST, 10 * 0xFFFF * STEPS_PER_INCH // (LINE_PERIOD * dpi * turns) / 10)
+
+
+def exposure_allowed(exposure, dpi: int) -> bool:
+    return isinstance(exposure, (int, float)) and not isinstance(exposure, bool) and 1 <= exposure <= longest_exposure(dpi)
+
+
+def check(window: Window, exposure: float = 1) -> None:
     """Raise unless the window lies where the recordings have been."""
     if window.dpi not in DPIS:
         raise ValueError(f"no recording has a pass at {window.dpi} dpi")
-    if exposure not in EXPOSURES:
-        raise ValueError(f"exposure must be one of {EXPOSURES}")
+    if not exposure_allowed(exposure, window.dpi):
+        raise ValueError(f"exposure must be a number from 1 to {longest_exposure(window.dpi)} at {window.dpi} dpi")
     if not FIRST_PIXEL <= window.first < window.last <= LAST_PIXEL or window.lines < 1:
         raise ValueError("the window lies outside the sensor pixels of the recordings")
     if (window.last - window.first) * window.dpi % SENSOR_DPI:
@@ -165,9 +183,9 @@ def line_turns(window: Window, white: bool) -> int:
     return 1 if window.line_bytes > 29880 else 0
 
 
-def scan_table(window: Window, exposure: int = 1) -> tuple:
+def scan_table(window: Window, exposure: float = 1) -> tuple:
     """Step periods of the pass: up to the period at which the carriage goes one line in one line time."""
-    period = LINE_PERIOD * exposure * window.dpi * (line_turns(window, False) + 1) // STEPS_PER_INCH
+    period = line_period(exposure) * window.dpi * (line_turns(window, False) + 1) // STEPS_PER_INCH
     return motor_tables.curve_table(TICK_NS, False, SCAN_CURVE, step_select=0, slowest_period=period)
 
 
@@ -289,9 +307,9 @@ def _feed(table) -> list:
     return [op for address in motor_tables_fast() for op in _table(address, table)] + [START]
 
 
-def to_window(window: Window, exposure: int = 1) -> list:
+def to_window(window: Window, exposure: float = 1) -> list:
     """The carriage to its reference, then to the first line of the window."""
-    steps, period = _steps(scan_table(window, exposure)), _hex(0x7D, LINE_PERIOD * exposure, 3)
+    steps, period = _steps(scan_table(window, exposure)), _hex(0x7D, line_period(exposure), 3)
     ops: list = [_w("03b=01 001=22 004=42 005=48 " + _hex(0x3D, REFERENCE_FEED, 3) + f" 0a6=00 0a7=00 0a8=00 0a9=00 {period} "
                     + _across(window) + " " + _dpiset(window) + " 01d=%02x 01c=20 " % (0x80 | line_turns(window, False))
                     + f"{_hex(0xA4, steps, 2)} {_hex(0xAA, steps, 2)} 002=18 0ae=00"), _w("0af=7f")]
@@ -301,13 +319,13 @@ def to_window(window: Window, exposure: int = 1) -> list:
     return ops + _feed(FAST_TABLE) + [Wait(FED)]
 
 
-def image_pass(window: Window, exposure: int = 1, infrared: bool = False) -> list:
+def image_pass(window: Window, exposure: float = 1, infrared: bool = False) -> list:
     """The pass, read in one request; then the chip takes the carriage back by itself (reg 0x02 = 30)."""
     table = scan_table(window, exposure)
-    lines = (sum(table[: _steps(table)]) + LINE_PERIOD * exposure) // (LINE_PERIOD * exposure)
+    lines = (sum(table[: _steps(table)]) + line_period(exposure)) // line_period(exposure)
     lamp = _w("003=20" if infrared else "003=30")
     ops: list = _scan_tables(table) + [lamp]
-    ops += [_w(f"002=30 03d=00 03e=00 03f=01 {_hex(0x7D, LINE_PERIOD * exposure, 3)} 01c=20 {NO_CHANNEL_PERIODS} 0ae=00 0af=ff 0ac=00 0ad=01 "
+    ops += [_w(f"002=30 03d=00 03e=00 03f=01 {_hex(0x7D, line_period(exposure), 3)} 01c=20 {NO_CHANNEL_PERIODS} 0ae=00 0af=ff 0ac=00 0ad=01 "
                f"00d=07 {_width(window)} 02b={_blocks(lines * window.line_bytes):02x} {_hex(0x25, window.lines, 3)} 005=40")]
     length = window.lines * window.line_bytes
     ops += [_w("001=23"), START, Wait(DATA), _setup(0x10000000, length, False)._replace(index=8), BulkIn(length)]
@@ -322,7 +340,7 @@ def pass_end(infrared: bool = False, stopped: bool = False) -> list:
     return ops + [Wait(HOME)]
 
 
-def scan(window: Window, cal: Calibration, exposure: int = 1, infrared: bool = False) -> list:
+def scan(window: Window, cal: Calibration, exposure: float = 1, infrared: bool = False) -> list:
     """A whole scan, as recorded; the registers a program reads before it writes them back (0x33, 0x37) aside."""
     check(window, exposure)
     return (set_up(infrared) + calibrate_front_end(window, cal) + calibrate_shading(window, cal, infrared)

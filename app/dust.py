@@ -678,7 +678,10 @@ class Marks:
             raise ValueError("this scan has no infrared picture")
         now = self.geometry(n, s)
         window, dpi = self.scan.windows[n - 1], self.scan.dpi
-        mask = self.scan.with_pass(lambda _, data: infrared.window_mask(data, ir, window, frames.shift(dpi)))
+        listed = self.scan._listed() if hasattr(self.scan, "_listed") else []
+        own = next((f for f in listed if isinstance(f, dict) and f.get("number") == self.label(n)), {})
+        levels = {"levels": infrared.LOW_LEVELS} if own.get("infrared_dpi") == 1200 else {}  # an 8200i's quick infrared pass
+        mask = self.scan.with_pass(lambda _, data: infrared.window_mask(data, ir, window, frames.shift(dpi), **levels))
         del ir
         return infrared_marks(infrared.shapes(mask), window, dpi, self.scan.width, now["mirror"], now["rotation"])
 

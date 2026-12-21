@@ -25,13 +25,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import driver8200i as d8, frames, models, of8200i as m
+from . import driver8200i as d8, frames, meter, models, of8200i as m
 from .driver import Driver, Refused, Stopped
 from .of135i import Refused as RunRefused, Stopped as RunStopped
 
 PREVIEW_DPI = 600
 FRAME_DPIS = (1200, 3600, 7200)
-EXPOSURES = m.EXPOSURES
 # the driver's stages as the editor names them: "ready" is a scanner the next frame can be scanned from
 STAGES = {"not started": "cold", "ready": "ready", "away": "away", "moving": "moving"}
 AWAY = "The carriage is not at home. Switch the scanner off for 30 s, on, then Connect."
@@ -101,30 +100,161 @@ def as_pass(frame: np.ndarray, dpi: int) -> tuple[np.ndarray, list]:
     return _lay(frame.transpose(1, 0, 2), dpi, frames.shift(dpi))
 
 
-def infrared_layer(infra: np.ndarray, colour: np.ndarray) -> tuple[np.ndarray, tuple]:
+# The infrared pass of a frame has this resolution whatever the frame's: 14 s against 28 at 3600 and 88 at 7200, and dust is
+# all it is for. A speck is paler in it, so the Dust tab reads it with levels of its own (picture.infrared.LOW_LEVELS;
+# docs/protocol.md, "Infrared at a lower resolution").
+INFRARED_DPI = 1200
+
+
+def _finer(plane: np.ndarray, per: int, shape, moved=(0, 0)) -> np.ndarray:
+    """`plane` made `per` times finer, linear between the centres of its pixels: [y, x] of the result (`shape`) is the
+    place [y + moved[0], x + moved[1]] of the finer grid. The edge repeats."""
+    def at(n, size, shift):
+        v = np.clip((np.arange(n) + shift + 0.5) / per - 0.5, 0, size - 1)
+        low = np.minimum(v.astype(int), max(0, size - 2))
+        return low, np.minimum(low + 1, size - 1), (v - low).astype(np.float32)
+
+    (y0, y1, fy), (x0, x1, fx) = at(shape[0], plane.shape[0], moved[0]), at(shape[1], plane.shape[1], moved[1])
+    across = plane[:, x0] * (1 - fx) + plane[:, x1] * fx
+    out = np.empty(shape, np.float32)
+    for a in range(0, shape[0], 512):
+        r = slice(a, a + 512)
+        out[r] = across[y0[r]] * (1 - fy[r, None]) + across[y1[r]] * fy[r, None]
+    return out
+
+
+def infrared_layer(infra: np.ndarray, colour: np.ndarray, per: int = 1) -> tuple[np.ndarray, tuple]:
     """The infrared pass of a frame (aligned, lines x pixels x 3) as one value a pixel on the colour pass of the same
-    frame (aligned): the mean of its three rows, moved by the shift picture.infrared.aligned finds between the dark
-    places of both (the median of its blocks; on banenaa's VueScan pass at 3600 the infrared lay 1 to 2 lines early
-    and 0 to 1 pixel across, issue 15; AlLaguna's own pass 1 line and 2 pixels, issue 16). Returns (layer uint16,
-    (lines, pixels) moved)."""
+    frame (aligned), which is `per` times finer: the mean of its three rows, moved by the shift picture.infrared.aligned
+    finds between the dark places of both (the median of its blocks; on banenaa's VueScan pass at 3600 the infrared lay
+    1 to 2 lines early and 0 to 1 pixel across, issue 15; AlLaguna's own pass 1 line and 2 pixels, issue 16). The shift
+    is looked for on every second pixel of a frame at 7200. Returns (layer uint16, (lines, pixels) moved)."""
     from .picture import infrared
 
     ir = infra.astype(np.float32).mean(axis=2)
-    n = min(len(ir), len(colour))
-    _, found = infrared.aligned(ir[:n], colour[:n].astype(np.float32), reach=(12, 6))
-    dy, dx = (int(v) for v in np.median(found, axis=0)) if len(found) else (0, 0)
-    rows = np.clip(np.arange(len(ir)) + dy, 0, len(ir) - 1)
-    cols = np.clip(np.arange(ir.shape[1]) + dx, 0, ir.shape[1] - 1)
-    moved = ir[rows][:, cols]  # moved[y, x] = ir[y + dy, x + dx], the place of colour[y, x]; the edge repeats
-    if len(moved) < len(colour):
-        moved = np.vstack([moved, np.repeat(moved[-1:], len(colour) - len(moved), axis=0)])
-    return np.clip(moved[: len(colour)], 0, 65535).astype("<u2"), (dy, dx)
+    k = 2 if per > frames.DPI // INFRARED_DPI else 1
+    seen = colour[::k, ::k]
+    _, found = infrared.aligned(_finer(ir, per // k, seen.shape[:2]), seen.astype(np.float32), reach=(12, 6))
+    dy, dx = (int(v) * k for v in np.median(found, axis=0)) if len(found) else (0, 0)
+    layer = _finer(ir, per, colour.shape[:2], (dy, dx))
+    return np.clip(np.rint(layer), 0, 65535).astype("<u2"), (dy, dx)
 
 
 def as_infrared(layer: np.ndarray, dpi: int) -> np.ndarray:
     """The infrared layer of a frame laid as as_pass lays its colours, on the lines of the picture (picture.infrared,
     "The stored format": line y is the place the colour picture has on line y, that is no lag)."""
     return _lay(layer.T, dpi, (0,))[0]
+
+
+# ---- the exposure ----
+# The shading table brings open light to 1.02 of full scale at exposure 1 and is left so for a longer one, as VueScan
+# leaves it: a sample grows with the exposure, and the scale of the file ends before the converter's (1.07 times open
+# light) and before the pixel's well as measured on a 135 (meter.WELL). So the longest exposure of a colour is the one that
+# keeps the thinnest place of the picture under meter.HEADROOM of full scale.
+# Checked on banenaa's recorded passes of one frame (issue 15): the preview at 600 gives the thinnest place of the pass at
+# 1200 within 1 %, and the pass at exposure 2 is 2.0 to 2.05 times the one at 1 (docs/protocol.md, "Exposure by the frame").
+FULL = 65535
+BLACK = 400        # the level that does not grow with the exposure: 2 x (exposure 1) - (exposure 2) in the densest places
+RAN_FULL = 0.98    # of full scale: a colour whose thinnest place is there has run full
+MOST_FULL = 0.0005  # or with more than this share of its samples at the top
+
+
+def at_one(frame: np.ndarray, exposure) -> np.ndarray:
+    """A frame scanned at `exposure` on the scale of exposure 1, so that the frames of a film stay on one scale (the
+    editor takes the film's base from all of them together)."""
+    if exposure == 1:
+        return frame
+    k = m.line_period(exposure) / m.LINE_PERIOD
+    out = np.empty(frame.shape, dtype="<u2")
+    for a in range(0, len(frame), 512):
+        out[a: a + 512] = np.clip(np.rint((frame[a: a + 512].astype(np.float32) - BLACK) / k + BLACK), 0, FULL)
+    return out
+
+
+def advise(frame: np.ndarray, dpi: int, exposure=1) -> dict:
+    """The exposures the film of a frame can take, from a pass of it at `exposure` (the preview, or the first pass of a
+    scan): {"limits": the longest of each colour, "advised": the longest all three can take, "sweep": the passes of
+    OptiScan, as meter.frame_plan: the advised one, then one at the limit of each colour that can take at least
+    meter.APART times the pass before}. The thinnest place is meter.measure's of a picture: clear film between two
+    frames in the window is left out."""
+    step = max(1, dpi // PREVIEW_DPI)
+    small = np.ascontiguousarray(frame[::step, ::step])
+    if dpi == PREVIEW_DPI:  # the preview's window is wider than a frame's
+        w, p = d8.WINDOWS[FRAME_DPIS[0]], d8.WINDOWS[dpi]
+        first, left = (w.feed - p.feed) * dpi // m.STEPS_PER_INCH, (w.first - p.first) * dpi // m.SENSOR_DPI
+        small = small[first: first + w.lines * dpi // w.dpi, left: left + w.pixels * dpi // w.dpi]
+    block, window = as_pass(small, PREVIEW_DPI)
+    found = meter.measure(memoryview(np.ascontiguousarray(block).tobytes()).cast("H"), PREVIEW_DPI, windows=[tuple(window)])
+    limits = []
+    for peak in found["frames"][0]["picture_peak"]:
+        light = max(1.0, (peak - BLACK) / (m.line_period(exposure) / m.LINE_PERIOD))  # of exposure 1
+        longest = (meter.HEADROOM * FULL - BLACK) / light
+        limits.append(min(m.LONGEST, max(1, int(longest * 10 + 1e-9) / 10)))
+    sweep = [min(limits)]
+    for e in sorted(set(limits)):
+        if e >= meter.APART * sweep[-1]:
+            sweep.append(e)
+    whole = lambda e: int(e) if e == int(e) else e  # noqa: E731
+    return {"limits": [whole(e) for e in limits], "advised": whole(sweep[0]), "sweep": [whole(e) for e in sweep]}
+
+
+def fits(advice: dict, exposure, dpi: int) -> bool:
+    """Whether `exposure`, advised by an earlier pass, is right for the frame `advice` was made of: it is not when the
+    holder was pushed on after the preview."""
+    longest = min(advice["advised"], m.longest_exposure(dpi))
+    return exposure <= 1.08 * longest and longest < meter.APART * exposure
+
+
+def stands(preview: np.ndarray, frame: np.ndarray, dpi: int) -> bool:
+    """Whether the holder stands where it stood for `preview` (a frame at PREVIEW_DPI), told by a colour pass of the frame
+    at `dpi`: then the infrared pass made after the preview is of the same film. Both are brought to 300 dpi, high-passed
+    in the log and compared at the place the windows give and up to 4 pixels (0.34 mm) around it: the best must be there or
+    next to it, and the place itself nearly as good. On the recorded passes of a holder left alone it is 0.94 to 0.95, one pixel (85 um) aside 0.8
+    or less (docs/protocol.md, "Infrared after the preview"). A move of less than half a pixel infrared_layer finds."""
+    from .picture.infrared import _box
+
+    def small(picture, at):
+        k = at // 300
+        h, w = picture.shape[0] // k, picture.shape[1] // k
+        x = np.log(picture[: h * k, : w * k, 1].reshape(h, k, w, k).mean((1, 3), dtype=np.float32) + 50)
+        return x - _box(_box(x, 15, 0), 15, 1)
+
+    a, b = small(preview, PREVIEW_DPI), small(frame, dpi)
+    w, p = d8.WINDOWS[FRAME_DPIS[0]], d8.WINDOWS[PREVIEW_DPI]
+    top, left = round((w.feed - p.feed) * 300 / m.STEPS_PER_INCH), round((w.first - p.first) * 300 / m.SENSOR_DPI)
+    edge = min(b.shape) // 10  # the rim of the window does not move with the film
+    b = b[edge:-edge, edge:-edge]
+    b = b - b.mean()
+    alike = {}
+    for dy in range(-4, 5):
+        for dx in range(-4, 5):
+            y, x = top + edge + dy, left + edge + dx
+            c = a[y: y + b.shape[0], x: x + b.shape[1]]
+            if c.shape == b.shape:
+                c = c - c.mean()
+                alike[dy, dx] = float((b * c).sum() / max(1e-9, float(np.sqrt((b * b).sum() * (c * c).sum()))))
+    best = max(alike, key=alike.get)
+    return max(map(abs, best)) <= 1 and alike[0, 0] > max(0.6, 0.9 * alike[best])
+
+
+def fill_of(passes: list, exposures: list) -> dict:
+    """How full the scale was, each colour in the longest of the frame's passes in which it did not run full; in the form
+    of picture/fill.py with "each" (app/scanner.py own_fills)."""
+    from .picture import fill
+
+    best = [None, None, None]
+    for e, frame in sorted(zip(exposures, passes), key=lambda p: p[0]):
+        h, w = frame.shape[:2]
+        step = max(1, h // 400)
+        s = frame[h // 25: h - h // 25: step, w // 25: w - w // 25: step].reshape(-1, 3)
+        levels = np.percentile(s, [fill.PEAK, fill.TYPICAL, fill.FLOOR], axis=0)
+        clipped = (s >= fill.TOP).mean(axis=0)
+        for c in range(3):
+            if best[c] is None or (levels[0][c] < RAN_FULL * FULL and clipped[c] <= MOST_FULL):
+                best[c] = (e, levels[:, c], clipped[c], (s[:, c] == 0).mean())
+    out = fill.describe([b[1][0] for b in best], [b[1][1] for b in best], [b[2] for b in best], None, "level",
+                        floor=[b[1][2] for b in best], zero=[b[3] for b in best])
+    return {**out, "exposure": min(exposures), "each": [b[0] for b in best], "note": "sample level / 65535, each colour in its own pass"}
 
 
 def read_pass(path: Path, pixels: int) -> np.ndarray:
@@ -208,15 +338,15 @@ class Driver8200i(Driver):
         self.started_here = True
         return report
 
-    def frame(self, dpi: int, exposure: int = 1, progress=None, infrared: bool = False) -> dict:
+    def frame(self, dpi: int, exposure: float = 1, progress=None, infrared: bool = False) -> dict:
         """The frame in the window at `dpi` (PREVIEW_DPI or one of FRAME_DPIS), its colour rows laid over each other.
         Returns {"frame": array (lines, pixels, 3) uint16, "dpi", "exposure", "folder": where the step's files are}.
         `progress(part)` as the lines come; Driver.cancel() ends the pass the way the recorded cancel does.
         `infrared`: the infrared pass of the same window instead (exposure 1; the holder must not have moved)."""
         if dpi != PREVIEW_DPI and dpi not in FRAME_DPIS:
             raise Refused(f"{dpi} dpi: an 8200i scans at {', '.join(map(str, (PREVIEW_DPI, *FRAME_DPIS)))}", "state")
-        if exposure not in EXPOSURES:
-            raise Refused(f"exposure {exposure}: an 8200i scans at {', '.join(map(str, EXPOSURES))}", "state")
+        if not m.exposure_allowed(exposure, dpi):
+            raise Refused(f"exposure {exposure}: an 8200i scans from 1 to {m.longest_exposure(dpi)} at {dpi} dpi", "state")
         if not self.started_here:
             raise Refused(STARTED_ELSEWHERE, "state")
         what = "preview" if dpi == PREVIEW_DPI else f"{dpi}dpi" + ("-infrared" if infrared else "")

@@ -143,7 +143,10 @@ def levels(pictures) -> tuple[np.ndarray, np.ndarray]:
     """(densest, base) per channel over the given pictures."""
     sample = np.concatenate([inner(p).reshape(-1, 3) for p in pictures])
     low, high = np.percentile(sample, [LOW, HIGH], axis=0)
-    return low, high
+    # a picture with no light in it (an 8200i's window between two frames): a sample at least, and a span, so that no
+    # logarithm of the numbers made of these is of nothing
+    low = np.maximum(low, 1.0)
+    return low, np.maximum(high, 2.0)
 
 
 def density(picture: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
