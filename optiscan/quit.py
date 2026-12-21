@@ -24,9 +24,10 @@ from __future__ import annotations
 import time
 
 from . import motor_tables, moves, session
+from .load import REG32_135I_WARM
 from .scan import STATUS_BACK, STATUS_BACK_ANY_CUT, STATUS_BACK_AT_ONCE, STATUS_BACK_CUT
 from .sequence import (
-    FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, REG31, REG_STATUS, STANDBY, STATUS_IDLE,
+    FEEDFSH, HOME_SENSOR, LAMP, LOADER, MOTORENB, PAUSE_AFTER_STOP, REG31, REG_STATUS, STANDBY, REG32_135I_KEPT, REG32_135I_NO_HOLDER, STATUS_IDLE,
     TABLE_ADDRESSES, Aborted, Sequence, differences, unit_variants,
 )
 
@@ -157,10 +158,17 @@ class Quit135i(Quit):
     (one recording, 0.5 s after the byte 44): the sensors and the move of the quit, without the lamp-off writes
     before them and the standby after them; the program then waits for the next holder. In that recording the
     lamp was on (reg 0x101 = dc) and the register line of the move carried `EXPB` of an earlier scan (regs
-    0x91-0x92 = 2a f8); here the line is the quit's, and the status is taken with the lamp on or off."""
+    0x91-0x92 = 2a f8); here the line is the quit's, and the status is taken with the lamp on or off.
+
+    `at_slot`: after the start of a scanner the program had closed on with the holder at the slot, nothing loaded (two
+    recordings, of two units): the quit of a loaded holder, move and all, from reg 0x101 = f8 and reg 0x32 = 1f.
+
+    Reg 0x32 is written back as it is read, with the bits a session leaves set (sequence.REG32_135I_KEPT: 1b with no
+    holder, 1d after a warm load) and the third unit's bit for no holder (its quit reads 43, then 45). No recording has
+    a quit from 1b or from a warm load's 1d with reg 0x101 = d8: the program does the same whatever these bits are."""
 
     def __init__(self, io, sleep=time.sleep, clock=time.monotonic, holder: bool = True, after_scan: bool = False,
-                 standby: bool = True, cut: bool = False):
+                 standby: bool = True, cut: bool = False, at_slot: bool = False):
         super().__init__(io, sleep, clock)
         if cut and not after_scan:
             raise ValueError("only a scan is cut")
@@ -168,14 +176,22 @@ class Quit135i(Quit):
             raise ValueError("a scan leaves a holder in the scanner")
         if not standby and not holder:
             raise ValueError("there is no holder to eject")
-        self.holder, self.after_scan, self.to_standby, self.cut = holder, after_scan, standby, cut
+        if at_slot and (after_scan or not holder or not standby):
+            raise ValueError("a holder at the slot, nothing loaded: only the quit is on record")
+        self.holder, self.after_scan, self.to_standby, self.cut, self.at_slot = holder, after_scan, standby, cut, at_slot
 
     def steps(self) -> dict:
         from .start import PINS_135I, STATUS_NO_HOLDER
         idle = STATUS_IDLE if self.holder else STATUS_NO_HOLDER
         reg31, reg32 = PINS_135I[self.holder]
         selected = reg32 & ~HOME_SENSOR[1]  # reg 0x32 as the load leaves it: the home sensor selected
-        low, high = (selected if self.holder else reg32), 0x05
+        kept = (0, REG32_135I_KEPT)
+        if self.holder:
+            low = high = tuple(selected | k for k in kept)
+        else:
+            low, high = (tuple(v | k | b for k in kept for b in (0, REG32_135I_NO_HOLDER)) for v in (reg32, 0x05))
+        if self.at_slot:
+            idle, low, high = STATUS_IDLE | FEEDFSH, REG32_135I_WARM, REG32_135I_WARM & ~HOME_SENSOR[1]
         if self.after_scan:
             idle, low, high = STATUS_BACK_CUT if self.cut else STATUS_BACK, REG32_135I_SCAN, REG32_135I_SCAN
         if self.to_standby:
@@ -190,7 +206,7 @@ class Quit135i(Quit):
         if self.to_standby:
             self.expect(REG_STATUS, idle)
         self.set_bit(HOME_SENSOR, False, low)
-        self.expect(REG_STATUS, idle if self.after_scan else STATUS_IDLE, *lit)  # the home sensor: set with a holder at home and with none
+        self.expect(REG_STATUS, idle if self.after_scan or self.at_slot else STATUS_IDLE, *lit)  # the home sensor: set with a holder at home and with none
         self.write((0x36, 0xFC))
         self.write((0x33, 0x8E))
         self.set_bit(HOME_SENSOR, True, high)

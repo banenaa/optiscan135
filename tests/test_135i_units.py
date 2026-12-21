@@ -90,7 +90,7 @@ class AHolderFoundByReading(unittest.TestCase):
 
     def test_found(self):
         clock = iter(range(100)).__next__
-        self.assertTrue(load.wait_for_insert(self.Io([0xD0, 0xD0, 0xD8]), 30, clock, by_status=True))
+        self.assertTrue(load.wait_for_insert(self.Io([0xD0, 0xD0, 0xD8]), 30, clock, found=load.holder_at_slot))
 
     def test_never_without_asking(self):
         clock = iter(range(100)).__next__
@@ -98,7 +98,82 @@ class AHolderFoundByReading(unittest.TestCase):
 
     def test_not_while_the_motor_runs(self):
         clock = iter(range(100)).__next__
-        self.assertFalse(load.wait_for_insert(self.Io([0xD9]), 10, clock, by_status=True))
+        self.assertFalse(load.wait_for_insert(self.Io([0xD9]), 10, clock, found=load.holder_at_slot))
+
+    def test_taken_out_and_put_back_where_the_start_left_a_holder(self):
+        for statuses, found in (([0xF8, 0xF0, 0xF0, 0xF8], True), ([0xF8], False), ([0xF8, 0xF0], False), ([0xF8, 0xF0, 0xF9], False)):
+            with self.subTest(statuses):
+                clock = iter(range(100)).__next__
+                self.assertEqual(load.wait_for_insert(self.Io(statuses), 20, clock, found=load.HolderPutBack()), found)
+
+
+class QuitsFromEveryStage(unittest.TestCase):
+    """Quit135i on a made-up scanner that keeps its registers, from the values of reg 0x32 the starts and the loads leave
+    (GitHub issue 23)."""
+
+    class Io:
+        def __init__(self, reg32, reg101):
+            self.regs = {0x32: reg32, 0x101: reg101, 0x31: 0xFE, 0x100: 0xF0}
+            self.holder, self.lamp, self.wrote32 = bool(reg101 & 0x08), reg101 & 0x04, []
+
+        def read_reg(self, reg, request=None):
+            if reg == 0x101:  # the home sensor reads as set once the other one is selected (bit 1 of reg 0x32 clear)
+                base = 0xD8 if self.holder or not self.regs[0x32] & 0x02 else 0xD0
+                return base | self.regs[0x101] & 0x20 | self.lamp
+            return self.regs[reg]
+
+        def control_out(self, request, value, data):
+            pass
+
+        def bulk_out(self, data):
+            pass
+
+        def control_in(self, request, value, length, index):
+            return b"\x02"
+
+    def quit(self, reg32, reg101, **how):
+        io = self.Io(reg32, reg101)
+
+        class Quit(quit.Quit135i):
+            def write(self, *pairs):
+                for reg, value in pairs:
+                    io.regs[reg] = value
+                    # selecting the sensor sets bit 2 and clears it, as the recordings read it back
+                    if reg == 0x32:
+                        io.wrote32.append(value)
+                        if not io.holder:
+                            io.regs[reg] = value & ~0x04 if value & 0x02 else value | 0x04
+
+            def read(self, reg):
+                return io.read_reg(reg)
+
+            def run_motor(self, limit, watch=None):
+                io.regs[0x101] |= 0x20
+                return 0xF8, 0.88
+
+        result = Quit(io, lambda s: None, lambda: 0.0, **how).run()
+        return io, result
+
+    def test_with_no_holder(self):
+        for reg32, wrote in ((0x03, [0x01, 0x07]), (0x1B, [0x19, 0x1F]), (0x43, [0x41, 0x47]), (0x5B, [0x59, 0x5F])):
+            with self.subTest("%02x" % reg32):
+                io, result = self.quit(reg32, 0xD0, holder=False)
+                self.assertEqual(io.wrote32, wrote)  # the bits kept; 41 and 47 are the ones the third unit's program wrote
+                self.assertIsNone(result["move_seconds"])
+                self.assertEqual(io.regs[0x31], 0x7E)
+
+    def test_with_a_holder_loaded(self):
+        for reg32 in (0x05, 0x1D):
+            for standby in (True, False):
+                with self.subTest("%02x" % reg32, standby=standby):
+                    io, result = self.quit(reg32, 0xD8, standby=standby)
+                    self.assertEqual(io.wrote32, [reg32, reg32 | 0x02])
+                    self.assertEqual(io.regs[0x31], 0x7E if standby else 0xFE)
+
+    def test_other_values_are_still_refused(self):
+        for reg32, reg101, how in ((0x0B, 0xD0, {"holder": False}), (0x0D, 0xD8, {}), (0x45, 0xD8, {})):
+            with self.subTest("%02x" % reg32), self.assertRaises(Aborted):
+                self.quit(reg32, reg101, **how)
 
 
 @recorded
@@ -153,6 +228,21 @@ class TheThirdUnitsRecordings(unittest.TestCase):
                 self.assertAlmostEqual(result["move_seconds"], 0.88, delta=0.02)
                 written = [item[3] for item in io.sent if item[:3] == ("OUT", 0x83, 0) and item[3][:1] == b"\x31"]
                 self.assertEqual(written, [b"\x31\x7e"] * 2)  # the standby written as the unit reads it (the first unit: 77)
+
+    def test_the_quit_with_nothing_loaded(self):
+        # with no holder ("open", reg 0x32 = 43), and with the holder the start-up move left at the slot ("irpreview")
+        first = owner("135i-schabert68") / "run2/scanner-test-1436-20261218-191042/usb-20261218-190401-panorama.log"
+        for path, how, wrote in ((LOGS["open"], {"holder": False}, [b"\x32\x41", b"\x32\x47"]),
+                                 (LOGS["irpreview"], {"at_slot": True}, [b"\x32\x1d", b"\x32\x1f"]),
+                                 (first, {"at_slot": True}, [b"\x32\x1d", b"\x32\x1f"])):
+            with self.subTest(path.name):
+                io = ProgramPolls(path)
+                last = max(i for i, item in enumerate(io.items) if item[1:] == LAMP_OFF)
+                io.seek(io.items[last - 1][0])
+                result = quit.Quit135i(io, io.sleep, io.clock, **how).run()
+                self.assertEqual([item[3] for item in io.sent if item[:3] == ("OUT", 0x83, 0) and item[3][:1] == b"\x32"], wrote)
+                if "at_slot" in how:
+                    self.assertAlmostEqual(result["move_seconds"], 0.88, delta=0.02)
 
 
 if __name__ == "__main__":

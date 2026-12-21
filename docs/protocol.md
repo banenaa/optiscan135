@@ -3980,7 +3980,7 @@ A holder pushed in sends no interrupt byte on that unit. The program there clear
 `CAsic::LoaderEjectSel`) and reads regs 0x35 and 0x32 every 0.9 s: bit 6 of reg 0x32 then reads 1 with no holder at the
 slot and 0 with one, and it loads 0.5 s after the change. Ours does not write reg 0x35: where its start left no holder
 at the slot (stages "started" and "started, holder in") the load's wait takes reg 0x101 with the loader bit as the push
-(`load.wait_for_insert(by_status=True)`), reads only. Its settings keys (`LoaderEjectSwitch`, `LoaderReadyReg`) are not in
+(`load.wait_for_insert(found=holder_at_slot)`), reads only. Its settings keys (`LoaderEjectSwitch`, `LoaderReadyReg`) are not in
 our copy of the 135i's plist (2.8.8.2): his file most likely differs; not seen.
 
 Starts from more warm states (2026-12-21, from the same recordings). Reg 0x101 = f0 or e0 (the holder taken out after
@@ -3995,6 +3995,20 @@ it and a feed of 71490 steps that the home sensor ends (0.23 s, reg 0x101 d9 the
 reg 0x32 reading 03 and 05 (the move clears the kept bits). Reg 0x02 stays 1c, and the load that follows writes the
 way in as the long line it writes after the start-up move (`load.Load135i(moved=True)`, chosen by reg 0x02 in
 `of135i.Run.load`). `ColdStart135i._home_move`; all eleven starts and the eight loads of the third unit are replayed.
+
+The quit and the load from the other stages (2026-12-21, after GitHub issue 23, found by reading the code and on a
+made-up scanner). `quit.Quit135i` took reg 0x32 as 03 or 05 only, so it stopped after its lamp-off and standby writes where
+the start or a warm load had kept bits 3 and 4 (1b, 1d), and `eject` was refused there before any write. The program writes back what
+it reads: the third unit's quit with no holder reads 43 and 45 and writes 41 and 47 ("open"). Both take the kept bits
+now. A quit from 1b, or from 1d with reg 0x101 = d8, is still on no recording. **[not run on a scanner]**
+A quit after a start that left the holder at the slot, nothing loaded, is on two recordings ("irpreview" of the third
+unit, "panorama" of the first unit's second run): the quit of a loaded holder with reg 0x32 = 1f, 1d and reg 0x101 =
+f8. It is `Quit135i(at_slot=True)`, the quit from stage "started, holder"; before, that stage had none.
+The load from "started, holder" waited for the byte 08 alone, which the third unit never sends. In its two recordings the
+holder was taken out and pushed in again, and the program saw reg 0x32 go 1f, 5b, 1f. Bit 6 shows only after its write
+`0x35 = bb` (669 reads; without the write the first unit reads 1b), so ours reads reg 0x101 instead: f8, f0 with the holder
+out, f8 (`load.HolderPutBack`; the pairs 1b with f0 and 1f with f8 are in our own logs of the first unit).
+**[not run on a scanner]**
 
 Still refused on any 135i before any write: a start with a holder at the slot of a scanner just switched on (reg
 0x101 = 48; VueScan does it on the second unit, QuickScan Plus never), and reg 0x101 values on no recording. The vendor's

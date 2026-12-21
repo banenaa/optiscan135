@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import load as load_seq
 from . import models, quit as quit_seq, runlog, scan as scan_seq, session, start as start_seq, toggle
-from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, REG32_135I_KEPT, STATUS_IDLE, Aborted, Cancelled, same_unit
+from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, REG32_135I_KEPT, REG32_135I_NO_HOLDER, STATUS_IDLE, Aborted, Cancelled, same_unit
 
 # What is read to tell the stage. The vendor's program reads the gpio and regs 0x37, 0x101 before its start, and
 # regs 0x31, 0x100, 0x101 whenever it is idle; reg 0x32 before every use of the sensors. The others are what the
@@ -45,7 +45,7 @@ CUT_FROM_DPI = 6  # a scan is stopped no earlier than a sixth of an inch into it
 # the stages each step starts from (`stage`); anywhere else it sends nothing
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan", "scan stopped"),
-               "quit": ("started", "loaded", "after scan", "scan stopped"),
+               "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped"),
                "out": ("cold, holder", "brought out")}
 SCANNED = ("after scan", "scan stopped")  # the holder home after a pass
 
@@ -91,7 +91,7 @@ def stage(state: dict) -> tuple[str, str]:
     # after a start the program reads nothing until the holder is pushed in: only regs 0x32 and 0x101 are known
     # bits 3 and 4 of reg 0x32 as a session left them; bit 6 set with no holder at the slot on a third unit (its
     # program polls it), clear on the first
-    if reg101 == start_seq.STATUS_NO_HOLDER and reg32 & ~(REG32_135I_KEPT | 0x40) == start_seq.PINS_135I[False][1]:
+    if reg101 == start_seq.STATUS_NO_HOLDER and reg32 & ~(REG32_135I_KEPT | REG32_135I_NO_HOLDER) == start_seq.PINS_135I[False][1]:
         return "started", ""
     # the holder pushed in before the load was asked for (an owner's scanner, 2026-12-19): the signal waits unread
     pins = same_unit(0x31, reg31, start_seq.PINS_135I[True][0])
@@ -193,17 +193,20 @@ class Run:
             io, self.sleep, self.clock, again=name == "brought out"), prepare)
 
     def load(self, wait_seconds: float, wait=None) -> dict:
-        """`wait(io, seconds)`: another wait for the insert signal than load.wait_for_insert (one that can be
+        """`wait(io, seconds, found)`: another wait for the insert signal than load.wait_for_insert (one that can be
         cancelled: optiscan/driver135i.py)."""
-        wait = wait or (lambda io, seconds, by_status=False: load_seq.wait_for_insert(io, seconds, self.clock, by_status=by_status))
+        wait = wait or (lambda io, seconds, found=None: load_seq.wait_for_insert(io, seconds, self.clock, found=found))
 
         moved = [False]  # the start made the move home: the load's way in is the long line (load.Load135i)
 
         def prepare(io, name):
             io.join()
-            self.say(f"push the holder in until it stops (waiting {wait_seconds:.0f} s for the scanner's signal)")
-            # a holder at the slot counts as pushed in where the start left none there (load.wait_for_insert)
-            if not wait(io, wait_seconds, name in ("started", "started, holder in")):
+            at_slot = name == "started, holder"
+            again = "; if nothing happens, take it out and push it in again" if at_slot else ""
+            self.say(f"push the holder in until it stops{again} (waiting {wait_seconds:.0f} s for the scanner's signal)")
+            # for a unit that sends no byte (load.wait_for_insert): a holder at the slot counts as pushed in where the
+            # start left none there, and only one taken out and put back where the start left one
+            if not wait(io, wait_seconds, load_seq.HolderPutBack() if at_slot else load_seq.holder_at_slot):
                 raise Aborted("before any write: no insert signal came")
             self.sleep(load_seq.PAUSE_AFTER_SIGNAL)
             state = tuple(io.read_reg(reg, BREQUEST) for reg in load_seq.AFTER_START_REGS)
@@ -291,7 +294,7 @@ class Run:
     def quit(self) -> dict:
         def make(io, name):
             return quit_seq.Quit135i(io, self.sleep, self.clock, holder=name != "started", after_scan=name in SCANNED,
-                                       cut=name == "scan stopped")
+                                       cut=name == "scan stopped", at_slot=name == "started, holder")
 
         return self._run("quit", STARTS_FROM["quit"], make, lambda io, name: io.join())
 

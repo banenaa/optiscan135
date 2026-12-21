@@ -28,7 +28,7 @@ STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", 
           "away": "stopped with its carriage away from home. Switch it off, wait 30 seconds, switch it on and press Start the scanner"}
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan", "scan stopped"),
-               "quit": ("started", "loaded", "after scan", "scan stopped"),
+               "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped"),
                "out": ("cold, holder", "brought out"),
                "8200i-start": ("not started",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
 STOPPABLE = ("load", "scan", "infrared")   # commands the person can end: how each begins
@@ -130,7 +130,7 @@ class Real:
                 return self._run_8200i(io, command, out, progress, cancelled)
             run = of135i.Run(io, out, say=said.append)
 
-            def wait(io, seconds, by_status=False):
+            def wait(io, seconds, found=None):
                 end = time.monotonic() + seconds
                 while time.monotonic() < end:
                     if cancelled and cancelled():
@@ -138,7 +138,7 @@ class Real:
                     got = io.read_interrupt(500)
                     if got == load_seq.INSERT_SIGNAL:
                         return True
-                    if got is None and by_status and load_seq.holder_at_slot(io):  # a 135i that sends no byte for it
+                    if got is None and found and found(io):  # a 135i that sends no byte for it
                         return True
                     if got is not None:
                         raise Aborted(f"before any write: the scanner sent the signal {got:02x}, not the one of a holder pushed in")

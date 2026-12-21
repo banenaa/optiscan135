@@ -116,13 +116,32 @@ def holder_at_slot(io) -> bool:
     return bool(status & LOADER) and not status & MOTORENB
 
 
-def wait_for_insert(io, seconds: float, clock=time.monotonic, drop_others: bool = False, by_status: bool = False) -> bool:
+class HolderPutBack:
+    """The holder taken out of the slot and pushed in again, seen by reading reg 0x101 (f8, f0 with the holder out, f8),
+    for a start that left the holder at the slot of a 135i that sends no byte for it (the third owner's). Its program
+    saw the same in reg 0x32 (1f, 5b, 1f; two recordings) and loaded 0.5 s later, but bit 6 shows there only after its
+    write 0x35 = bb, which is not ours. A holder that only stays at the slot is not one pushed in. Read only."""
+
+    def __init__(self):
+        self.out = False
+
+    def __call__(self, io) -> bool:
+        status = io.read_reg(REG_STATUS, 0xA0)
+        if status & MOTORENB:
+            return False
+        if not status & LOADER:
+            self.out = True
+        return self.out and bool(status & LOADER)
+
+
+def wait_for_insert(io, seconds: float, clock=time.monotonic, drop_others: bool = False, found=None) -> bool:
     """Wait for the insert signal on the interrupt endpoint. `io.read_interrupt`
     returns one byte, or None when nothing came in its timeout. Another byte
     stops the wait, as no recording has one; with `drop_others` (after the
     eject, where the person may press a button of the scanner) it is let pass.
 
-    `by_status` (a 135i started with no holder): reg 0x101 showing the holder at the slot counts as the signal too. A
+    `found(io)` (a 135i: `holder_at_slot` after a start with no holder, `HolderPutBack` after one with the holder at the
+    slot): asked whenever no byte came; true counts as the signal too. A
     third owner's 135i sent no byte for a holder pushed in, eleven times out of eleven; the vendor's program on it
     found the holder by reading (reg 0x32 there) and loaded 0.5 s later (docs/protocol.md, "Pins that differ from
     one 135i to another")."""
@@ -130,7 +149,7 @@ def wait_for_insert(io, seconds: float, clock=time.monotonic, drop_others: bool 
     while clock() < end:
         got = io.read_interrupt(500)
         if got is None:
-            if by_status and holder_at_slot(io):
+            if found and found(io):
                 return True
             continue
         if got != INSERT_SIGNAL:
