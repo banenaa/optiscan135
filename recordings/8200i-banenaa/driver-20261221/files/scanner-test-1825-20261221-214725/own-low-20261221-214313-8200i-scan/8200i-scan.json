@@ -1,0 +1,255 @@
+{
+ "model": "OpticFilm 8200i Ai",
+ "step": "8200i-scan",
+ "log": "usb-20261221-214313-8200i-scan.log",
+ "before": {
+  "gpio": 1,
+  "00b": 76,
+  "016": 39,
+  "017": 12,
+  "030": 111,
+  "034": 128,
+  "001": 34,
+  "002": 48,
+  "003": 0,
+  "006": 240,
+  "031": 126,
+  "032": 246,
+  "033": 7,
+  "037": 176,
+  "100": 176,
+  "101": 248
+ },
+ "after": {
+  "gpio": 1,
+  "00b": 76,
+  "016": 39,
+  "017": 12,
+  "030": 111,
+  "034": 128,
+  "001": 34,
+  "002": 48,
+  "003": 0,
+  "006": 240,
+  "031": 126,
+  "032": 246,
+  "033": 7,
+  "037": 176,
+  "100": 176,
+  "101": 248
+ },
+ "stage_after": "ready",
+ "stopped": null,
+ "wrote": true,
+ "seconds": 13.628,
+ "status": [
+  [
+   "the one step to end",
+   221
+  ],
+  [
+   "the one step to end",
+   253
+  ],
+  [
+   "the one step to end",
+   245
+  ],
+  [
+   "the one step to end",
+   244
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   245
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   245
+  ],
+  [
+   "data in the buffer",
+   181
+  ],
+  [
+   "the lines to end",
+   213
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "data in the buffer",
+   193
+  ],
+  [
+   "data in the buffer",
+   225
+  ],
+  [
+   "data in the buffer",
+   161
+  ],
+  [
+   "the lines to end",
+   209
+  ],
+  [
+   "the lines to end",
+   208
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   165
+  ],
+  [
+   "the lines to end",
+   212
+  ],
+  [
+   "the motor to stop at the reference",
+   245
+  ],
+  [
+   "the motor to stop at the reference",
+   244
+  ],
+  [
+   "the feed to end",
+   213
+  ],
+  [
+   "the feed to end",
+   245
+  ],
+  [
+   "the feed to end",
+   244
+  ],
+  [
+   "data in the buffer",
+   197
+  ],
+  [
+   "data in the buffer",
+   229
+  ],
+  [
+   "data in the buffer",
+   165
+  ],
+  [
+   "the carriage to come home",
+   209
+  ],
+  [
+   "the carriage to come home",
+   241
+  ],
+  [
+   "the carriage to come home",
+   249
+  ],
+  [
+   "the carriage to come home",
+   248
+  ]
+ ]
+}

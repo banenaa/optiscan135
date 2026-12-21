@@ -5217,8 +5217,8 @@ its frame.
 ## The OpticFilm 8200i Ai
 
 `07b3:1825`, version 0702. Read from one owner's recordings of VueScan 9.8.60 on Windows and on a Mac (issue 15,
-2026-12-20; Scanner Tester 0.6.1; `local/owners/8200i-banenaa`, not in the repository). Nothing of OptiScan was ever
-sent to one. `optiscan/driver8200i.py` is the driver, for trials only; `optiscan/of8200i.py` holds the Windows program's scan as functions of the measured values;
+2026-12-20; Scanner Tester 0.6.1; `recordings/8200i-banenaa`). `optiscan/driver8200i.py` is the driver, run by the owners
+of two units (below); `optiscan/of8200i.py` holds the Windows program's scan as functions of the measured values;
 `tests/test_of8200i.py` rebuilds all 21 whole scans of the Windows recordings from it, transfer for transfer (600 to
 7200 dpi, infrared, two exposures, a crop), and the end of the cancelled one.
 
@@ -5251,8 +5251,7 @@ calibration.
   count in 0x25-0x27 and reads two rows a line: 6866 rows of 4980 pixels at 3600 in 28.8 s, against 3439 in 19.3 s.
   Its second exposure is 56000, the Windows one's 28000.
 
-**The driver** (`optiscan/driver8200i.py`, written 2026-12-20; on an owner's scanner only its start and the first part
-of a scan have run) sends those lists, works the
+**The driver** (`optiscan/driver8200i.py`, written 2026-12-20; every step has since run on owners' scanners, below) sends those lists, works the
 calibration out on the way and starts only from a scanner at rest at home. Its limits: the reference has to report
 between 0.6 and 1.6 s (recorded: 0.93 to 1.00), a feed may take half as long again as recorded, the way home 8 s. A pass
 that goes wrong ends as the cancelled one and the chip brings the carriage home; any other move is stopped with the
@@ -5280,8 +5279,30 @@ driver at 04dd1ff run a step at a time. The dark step left it away as on the Ai;
 at 3600, 3600, infrared, 7200 (his own window, 6878 lines) and two exposures all ran to the end, the reference at
 0.86-0.875 s. The colour rows lie 24 x dpi / 7200 lines apart (red ahead, blue behind green); the infrared pass 1 line and
 2 px off the colour pass. Left by another program it reads "ready" (0x101 = ec, the lamp on), which our driver does not yet
-tell from its own start. Logs asked for; not here yet.
+tell from its own start. The logs: `recordings/8200i-allaguna`.
 
-**Missing.** From an owner: the trials from the preview on (Scanner Tester 0.7.1). Then the editor's side: one frame at a time, the rows of the three colours laid over each other,
-infrared over colour. Unknown: the travel outside the recorded windows, exposures other than 1, 2 and 4, and whether
-another unit behaves alike.
+**The first unit, every step** (2026-12-21, Scanner Tester 0.7.2 on a Mac; `recordings/8200i-banenaa/driver-20261221`): start,
+600, 1200, 3600, infrared at 3600, two stops at 859 lines and one at 456 lines by the person's Stop: all ended with the
+carriage at home (0x101 = f8, e8 after a stop), none "away". **[hw]** Both units' logs, read together:
+
+- The writes are the same on both but for the front-end codes and reg 0x37, which is written back as read (bit 6 read
+  set three times on the SE, never on the Ai). No register pins as between the 135i's.
+- Gain codes at 3600: SE 29, 17, 26; Ai 25, 14, 21. Zeroed offsets: SE +3, +7, +3; Ai -21, -21, -23 (VueScan's on that
+  Ai are close to these).
+- The reference reports after 0.86-0.875 s on the SE and 0.94-1.00 s on the Ai; the feed to the window takes 1.17-1.24 s,
+  the way home 2.6-2.7 s after a whole pass and 1.8 s after a stop: inside the driver's limits. A `04` of the pass before
+  waits at the start of the next scan and is read away before the reference is waited for.
+- `exposure=2` on main sends what the SE was sent. The 7200 window on main has 6881 lines (VueScan's); the SE ran 6878, so
+  ours of 6881 has not run on a scanner.
+- Infrared: 0.2 to 0.9 % of the values are at full scale, inside the picture; VueScan's own infrared pass on the same strip has as many
+  (0.22, 0.94, 0.77 %). It follows from the white level of 0x13000, above full scale.
+
+**VueScan started again after it was ended in a pass**, the scanner not switched off (`recordings/8200i-banenaa/vuescan-cut-20261221`,
+one recording). It reads reg 0x03 (20; 00 after switching on), writes its start-up registers twice as after switching on
+(reg 0x01 = 22, 0x02 = 78), then only reads reg 0x101: f1 for 6.0 s, f9 for 0.1 s, f8. No motor start (0x0f = 01) is sent, so the
+chip brings the carriage home by itself; whether the motor already ran before the writes was not read. The log ends right after. This may be a way
+back from "away" without switching off, but it is one recording, from one place of the carriage, with the table of the Mac
+program, which differs from ours. Our driver still asks for the switch.
+
+**Missing.** The editor on a real 8200i (`Station.frame`; run on the simulated scanner only). Unknown: the travel outside the
+recorded windows and exposures other than 1, 2 and 4.

@@ -9,7 +9,8 @@ tests replay them (`tests/owners.py`).
 | `135i-schabert68/` | OpticFilm 135i | schabert68 | QuickScan Plus; OptiScan's own driver (`run3/`, `run4/`) |
 | `135i-alfonscarpio/` | OpticFilm 135i | alfonscarpio | QuickScan Plus, VueScan |
 | `135i-jlwilliamsomaha/` | OpticFilm 135i | jlwilliamsomaha | QuickScan Plus |
-| `8200i-banenaa/` | OpticFilm 8200i Ai | banenaa (issue 15) | VueScan on Windows and Mac; OptiScan's own driver (`own-driver/`) |
+| `8200i-banenaa/` | OpticFilm 8200i Ai | banenaa (issue 15) | VueScan on Windows and Mac; OptiScan's own driver (`own-driver/`, `driver-20261221/`) |
+| `8200i-allaguna/` | OpticFilm 8200i SE | AlLaguna (issue 16) | OptiScan's own driver, on Windows |
 
 What is here: the logs (`usb-*.log`, the usbtrace format, `tools/usbtrace/README.md`), the program's own summary of
 each (`*.program.txt`), the tester's `state.json` and `report.md` with the owner's notes, and the step files of our

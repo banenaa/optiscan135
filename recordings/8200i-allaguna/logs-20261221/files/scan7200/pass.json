@@ -1,0 +1,47 @@
+{
+ "model": "OpticFilm 8200i Ai",
+ "dpi": 7200,
+ "line_pixels": 9960,
+ "lines": 6878,
+ "of_lines": 6878,
+ "window": {
+  "dpi": 7200,
+  "first": 410,
+  "last": 10370,
+  "feed": 13524,
+  "lines": 6878
+ },
+ "exposure": 1,
+ "infrared": false,
+ "blocks": 7,
+ "gains": [
+  28,
+  18,
+  26
+ ],
+ "pass_gains": [
+  31,
+  23,
+  31
+ ],
+ "offsets": [
+  4,
+  8,
+  3
+ ],
+ "dark_offsets": [
+  45,
+  57,
+  46
+ ],
+ "white_offsets": [
+  53,
+  66,
+  54
+ ],
+ "spans": [
+  3883,
+  3263,
+  3706
+ ]
+}

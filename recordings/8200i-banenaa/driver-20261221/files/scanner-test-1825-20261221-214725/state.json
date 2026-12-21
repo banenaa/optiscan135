@@ -1,0 +1,373 @@
+{
+ "tester": "0.7.2",
+ "started": 1797864019.993383,
+ "scanner": {
+  "product": 6181,
+  "version": 1794,
+  "usb_name": "Film Scanner(A2M)",
+  "name": "OpticFilm 8200i (new)"
+ },
+ "program": {
+  "path": "optiscan:driver",
+  "name": "OptiScan's own driver (trial)",
+  "kind": "OptiScan driver",
+  "version": "0.7.2"
+ },
+ "chosen": null,
+ "label": "",
+ "results": {
+  "scanner": {
+   "status": "done"
+  },
+  "program": {
+   "status": "done"
+  },
+  "cycle": {
+   "status": "done"
+  },
+  "state": {
+   "stage": {
+    "stage": "not started",
+    "why": "",
+    "registers": {
+     "gpio": "00",
+     "00b": "21",
+     "016": "33",
+     "017": "04",
+     "030": "00",
+     "034": "00",
+     "001": "00",
+     "002": "00",
+     "003": "8f",
+     "006": "00",
+     "031": "fe",
+     "032": "df",
+     "033": "1f",
+     "037": "70",
+     "100": "b0",
+     "101": "4c"
+    }
+   },
+   "status": "done"
+  },
+  "preview": {
+   "stage": {
+    "stage": "ready",
+    "why": "",
+    "registers": {
+     "gpio": "01",
+     "00b": "4c",
+     "016": "27",
+     "017": "0c",
+     "030": "6f",
+     "034": "80",
+     "001": "22",
+     "002": "30",
+     "003": "00",
+     "006": "f0",
+     "031": "7e",
+     "032": "f6",
+     "033": "07",
+     "037": "b0",
+     "100": "b0",
+     "101": "f8"
+    }
+   },
+   "status": "done",
+   "runs": [
+    {
+     "command": "start8200",
+     "at": 1797864123.786876,
+     "result": "done",
+     "text": "",
+     "after": "ready",
+     "seconds": 0.029896974563598633,
+     "folder": "own-preview-20261221-214203-8200i-start",
+     "small": []
+    },
+    {
+     "command": "scan8200:600",
+     "at": 1797864156.581907,
+     "result": "done",
+     "text": "",
+     "after": "ready",
+     "seconds": 10.594440221786499,
+     "lines": 605,
+     "of_lines": 605,
+     "folder": "own-preview-20261221-214225-8200i-scan",
+     "small": [
+      {
+       "file": "small-colour.raw",
+       "pixels": 864,
+       "lines": 605,
+       "of_lines": 605,
+       "every": 1,
+       "first": 0,
+       "lines_step": 1
+      }
+     ]
+    }
+   ],
+   "odd": false,
+   "note": ""
+  },
+  "low": {
+   "stage": {
+    "stage": "ready",
+    "why": "",
+    "registers": {
+     "gpio": "01",
+     "00b": "4c",
+     "016": "27",
+     "017": "0c",
+     "030": "6f",
+     "034": "80",
+     "001": "22",
+     "002": "30",
+     "003": "00",
+     "006": "f0",
+     "031": "7e",
+     "032": "f6",
+     "033": "07",
+     "037": "b0",
+     "100": "b0",
+     "101": "f8"
+    }
+   },
+   "status": "done",
+   "runs": [
+    {
+     "command": "scan8200:1200",
+     "at": 1797864206.9137669,
+     "result": "done",
+     "text": "",
+     "after": "ready",
+     "seconds": 13.634932041168213,
+     "lines": 1147,
+     "of_lines": 1147,
+     "folder": "own-low-20261221-214313-8200i-scan",
+     "small": [
+      {
+       "file": "small-colour.raw",
+       "pixels": 1660,
+       "lines": 1147,
+       "of_lines": 1147,
+       "every": 1,
+       "first": 0,
+       "lines_step": 1
+      }
+     ]
+    }
+   ],
+   "odd": false,
+   "note": ""
+  },
+  "cancel": {
+   "stage": {
+    "stage": "ready",
+    "why": "",
+    "registers": {
+     "gpio": "01",
+     "00b": "4c",
+     "016": "27",
+     "017": "0c",
+     "030": "6f",
+     "034": "80",
+     "001": "22",
+     "002": "30",
+     "003": "00",
+     "006": "f0",
+     "031": "7e",
+     "032": "f6",
+     "033": "07",
+     "037": "b0",
+     "100": "b0",
+     "101": "e8"
+    }
+   },
+   "status": "done",
+   "runs": [
+    {
+     "command": "scan8200:cancel",
+     "at": 1797864250.768256,
+     "result": "done",
+     "text": "ended on purpose",
+     "after": "ready",
+     "seconds": 12.70448088645935,
+     "lines": 859,
+     "of_lines": 3439,
+     "folder": "own-cancel-20261221-214358-8200i-scan",
+     "small": [
+      {
+       "file": "small-colour.raw",
+       "pixels": 1660,
+       "lines": 287,
+       "of_lines": 859,
+       "every": 3,
+       "first": 0,
+       "lines_step": 3
+      }
+     ]
+    },
+    {
+     "command": "start8200",
+     "at": 1797864296.3274229,
+     "result": "refused",
+     "text": "the scanner reads as \"ready\"; this starts from not started",
+     "seconds": 0.005363941192626953,
+     "folder": "own-cancel-20261221-214456-8200i-start",
+     "small": []
+    },
+    {
+     "command": "scan8200:cancel",
+     "at": 1797864311.640786,
+     "result": "ended",
+     "text": "cancelled in the pass",
+     "after": "ready",
+     "seconds": 10.334414958953857,
+     "lines": 456,
+     "of_lines": 3439,
+     "folder": "own-cancel-20261221-214501-8200i-scan",
+     "small": [
+      {
+       "file": "small-colour.raw",
+       "pixels": 4980,
+       "lines": 456,
+       "of_lines": 456,
+       "every": 1,
+       "first": 0,
+       "lines_step": 1
+      }
+     ]
+    },
+    {
+     "command": "scan8200:cancel",
+     "at": 1797864359.331885,
+     "result": "done",
+     "text": "ended on purpose",
+     "after": "ready",
+     "seconds": 12.757223129272461,
+     "lines": 859,
+     "of_lines": 3439,
+     "folder": "own-cancel-20261221-214546-8200i-scan",
+     "small": [
+      {
+       "file": "small-colour.raw",
+       "pixels": 1660,
+       "lines": 287,
+       "of_lines": 859,
+       "every": 3,
+       "first": 0,
+       "lines_step": 3
+      }
+     ]
+    }
+   ],
+   "odd": false,
+   "note": ""
+  },
+  "plain": {
+   "stage": {
+    "stage": "ready",
+    "why": "",
+    "registers": {
+     "gpio": "01",
+     "00b": "4c",
+     "016": "27",
+     "017": "0c",
+     "030": "6f",
+     "034": "80",
+     "001": "22",
+     "002": "30",
+     "003": "00",
+     "006": "f0",
+     "031": "7e",
+     "032": "f6",
+     "033": "07",
+     "037": "b0",
+     "100": "b0",
+     "101": "f8"
+    }
+   },
+   "status": "done",
+   "runs": [
+    {
+     "command": "scan8200:3600",
+     "at": 1797864401.2816021,
+     "result": "done",
+     "text": "",
+     "after": "ready",
+     "seconds": 28.005555868148804,
+     "lines": 3439,
+     "of_lines": 3439,
+     "folder": "own-plain-20261221-214613-8200i-scan",
+     "small": [
+      {
+       "file": "small-colour.raw",
+       "pixels": 1660,
+       "lines": 1147,
+       "of_lines": 3439,
+       "every": 3,
+       "first": 0,
+       "lines_step": 3
+      }
+     ]
+    }
+   ],
+   "odd": false,
+   "note": ""
+  },
+  "infrared": {
+   "stage": {
+    "stage": "ready",
+    "why": "",
+    "registers": {
+     "gpio": "01",
+     "00b": "4c",
+     "016": "27",
+     "017": "0c",
+     "030": "6f",
+     "034": "80",
+     "001": "22",
+     "002": "30",
+     "003": "00",
+     "006": "f0",
+     "031": "7e",
+     "032": "f6",
+     "033": "07",
+     "037": "b0",
+     "100": "b0",
+     "101": "f8"
+    }
+   },
+   "status": "done",
+   "runs": [
+    {
+     "command": "scan8200:infrared",
+     "at": 1797864439.959231,
+     "result": "done",
+     "text": "",
+     "after": "ready",
+     "seconds": 27.95770788192749,
+     "lines": 3439,
+     "of_lines": 3439,
+     "folder": "own-infrared-20261221-214651-8200i-infrared",
+     "small": [
+      {
+       "file": "small-colour.raw",
+       "pixels": 1660,
+       "lines": 1147,
+       "of_lines": 3439,
+       "every": 3,
+       "first": 0,
+       "lines_step": 3
+      }
+     ]
+    }
+   ],
+   "odd": false,
+   "note": ""
+  }
+ },
+ "archive": null
+}

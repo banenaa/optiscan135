@@ -1,0 +1,18 @@
+t=0.000004 NOTE log opened for the OpticFilm 8200i Ai
+t=0.000394 CTL IN rt=c0 rq=a0 val=008a idx=26fe len=1 ret=0 data=01
+t=0.000685 CTL IN rt=c0 rq=a0 val=008e idx=0b22 len=2 ret=0 data=4c55
+t=0.000983 CTL IN rt=c0 rq=a0 val=008e idx=1622 len=2 ret=0 data=2755
+t=0.001252 CTL IN rt=c0 rq=a0 val=008e idx=1722 len=2 ret=0 data=0c55
+t=0.001522 CTL IN rt=c0 rq=a0 val=008e idx=3022 len=2 ret=0 data=6f55
+t=0.001849 CTL IN rt=c0 rq=a0 val=008e idx=3422 len=2 ret=0 data=8055
+t=0.002122 CTL IN rt=c0 rq=a0 val=008e idx=0122 len=2 ret=0 data=2255
+t=0.002403 CTL IN rt=c0 rq=a0 val=008e idx=0222 len=2 ret=0 data=3055
+t=0.002678 CTL IN rt=c0 rq=a0 val=008e idx=0322 len=2 ret=0 data=0055
+t=0.002971 CTL IN rt=c0 rq=a0 val=008e idx=0622 len=2 ret=0 data=f055
+t=0.003244 CTL IN rt=c0 rq=a0 val=008e idx=3122 len=2 ret=0 data=7e55
+t=0.003651 CTL IN rt=c0 rq=a0 val=008e idx=3222 len=2 ret=0 data=f655
+t=0.004022 CTL IN rt=c0 rq=a0 val=008e idx=3322 len=2 ret=0 data=0755
+t=0.004289 CTL IN rt=c0 rq=a0 val=008e idx=3722 len=2 ret=0 data=b055
+t=0.004543 CTL IN rt=c0 rq=a0 val=018e idx=0022 len=2 ret=0 data=b055
+t=0.004822 CTL IN rt=c0 rq=a0 val=018e idx=0122 len=2 ret=0 data=e855
+t=0.004836 NOTE stage ready
