@@ -1195,7 +1195,7 @@ class Scan:
         automatic turn is still at work, "turned" the frames it has turned since the scan was opened."""
         out = {"name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != SCANS.resolve(), "custom_cut": self.cut is not None,
                "found": self.found, "holder": self.holder,
-               "mirror": self.mirror, "bw": self.bw, "film": self.film, "ready": self.ready, "error": self.error,
+               "mirror": self.mirror, "by_hand": handover.by_hand(self.dir), "bw": self.bw, "film": self.film, "ready": self.ready, "error": self.error,
                "progress": {"stage": self.stage, "done": self.done, "total": self.total},
                "calibration": self.calibration["date"] if self.calibration else None}
         if self.ready or self.shown:
@@ -2280,7 +2280,7 @@ class Handler(BaseHTTPRequestHandler):
                 options = self.body()
                 if not isinstance(options, dict):
                     return self.json({"error": "Which resolution?"}, 400)
-                options.setdefault("mirror", handover.last_side(station.scans))
+                options.setdefault("mirror", handover.last_side(station.scans, hand=True))
                 accepted = station.frame(options)
             elif parts[0] in jobs:
                 accepted = jobs[parts[0]]()

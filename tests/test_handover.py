@@ -99,6 +99,16 @@ class Previews(unittest.TestCase):
         self.assertIs(handover.last_side(Path(self.tmp.name)), False)
         self.assertIs(handover.last_side(Path(self.tmp.name) / "none"), False)
 
+    def test_an_8200i_has_a_side_of_its_own(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, about in (("20261220-1", {"mirror": True, "model": "8200i"}), ("20261221-1", {"mirror": True}), ("20261221-2", {"mirror": False, "model": "8200i"})):
+                (Path(d) / name).mkdir()
+                (Path(d) / name / "scan.json").write_text(json.dumps(about))
+            self.assertIs(handover.last_side(Path(d)), True)               # a 135's, not the newer 8200i's
+            self.assertIs(handover.last_side(Path(d), hand=True), False)
+            self.assertTrue(handover.by_hand(Path(d) / "20261221-2"))
+            self.assertFalse(handover.by_hand(Path(d) / "20261221-1") or handover.by_hand(Path(d) / "none"))
+
 
 if __name__ == "__main__":
     unittest.main()

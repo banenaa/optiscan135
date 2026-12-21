@@ -78,7 +78,8 @@ async function loadList() {
     }
     sel.value = current.elsewhere ? `path:${current.path}` : current.name;
     opened = current.elsewhere ? { path: current.path } : { name: current.name };
-    $("sc-side").value = current.mirror ? "up" : "down";  // the select shows the side of the picture on screen
+    openScan = { hand: !!current.by_hand, mirror: !!current.mirror };
+    putSide();
   }
   $("open-scan").disabled = !list.length;
 }
@@ -119,6 +120,14 @@ function paintButtons() {
   }
 }
 const mirror = () => $("sc-side").value === "up";
+// The side of the film: of the scan on screen, when it is one of the connected scanner's kind; else the side last chosen
+// for that kind. At first a 135's film lies emulsion up and an 8200i's emulsion down: its sensor is under the film (the author, 2026-12-21).
+let openScan = null;  // {hand: made by an 8200i, mirror}
+const byHand = () => (snap?.connected ? !!snap.by_hand : !!openScan?.hand);
+function putSide() {
+  const hand = byHand(), last = (hand ? kept.sideHand : kept.side) ?? (hand ? "down" : "up");
+  $("sc-side").value = openScan && openScan.hand === hand ? (openScan.mirror ? "up" : "down") : last;
+}
 async function press(name, body) {
   const { data } = await post(`/api/scanner/${name}`, body);
   apply(data);
@@ -352,7 +361,7 @@ for (const [key, id] of Object.entries(FIELDS)) {
 }
 for (const [key, id] of Object.entries(FIELDS)) {
   $(id).addEventListener("change", () => {
-    kept[key] = $(id).value;
+    kept[key === "side" && byHand() ? "sideHand" : key] = $(id).value;
     setPref("scanner", { ...kept });
   });
 }
@@ -369,7 +378,7 @@ for (const name of Object.keys(BUTTON_DEFAULTS)) {
 // pass it only turns the live strip.
 $("sc-side").onchange = async () => {
   redrawLive();
-  if (!opened || snap?.busy) return;
+  if (!opened || snap?.busy || (openScan && openScan.hand !== byHand())) return;  // the scan on screen is another scanner's
   await post("/api/open", { ...opened, mirror: mirror() });
   location.reload();
 };
@@ -387,7 +396,9 @@ const MSG_SECONDS = 20;  // how long an idle scanner's last line stays over the 
 function apply(s) {
   const before = snap;
   if (before?.busy && !s.busy) starter = null;
+  const kind = byHand();
   snap = s;
+  if (byHand() !== kind) putSide();  // another kind of scanner answers
   window.dispatchEvent(new CustomEvent("optiscan:snapshot", { detail: s }));
   if (seenLast === undefined) { seenLast = s.last_scan; seenFrames = s.last_frames; }
   if (before && s.loads !== before.loads) loadPlan();  // a holder loaded again: the frames of the open preview may be of other film

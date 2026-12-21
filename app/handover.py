@@ -34,16 +34,25 @@ def side(folder: Path) -> bool | None:
     return mirror if isinstance(mirror, bool) else None
 
 
-def last_side(scans: Path) -> bool:
+def by_hand(folder: Path) -> bool:
+    """Whether the scan in `folder` was made by an OpticFilm 8200i (scan.json "model")."""
+    try:
+        return json.loads((folder / "scan.json").read_text()).get("model") == "8200i"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def last_side(scans: Path, hand: bool = False) -> bool:
     """The side of the film of the newest scan in `scans` that tells it: what the person chose last in the editor.
-    False when no scan tells."""
+    `hand`: of the scans of an 8200i, else of the other scanners': the film lies the other way in each. False when no
+    scan tells."""
     try:
         folders = sorted((d for d in scans.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True)
     except OSError:
         return False
     for d in folders:
         found = side(d)
-        if found is not None:
+        if found is not None and by_hand(d) == hand:
             return found
     return False
 
