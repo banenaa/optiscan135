@@ -1566,7 +1566,8 @@ class Station:
             passes = (framescan.preview_weave(chosen, position if strip else None, stay=strip) if preview
                       else framescan.ultra_weave([{**f, **({"pixels": [2 * v for v in f["pixels"]]} if "pixels" in f else {})} for f in chosen],
                                                  position if strip else None, stay=strip) if ultra
-                      else framescan.from_where(chosen, position if strip else None, stay=True, infrared=infra))
+                      else framescan.from_where(chosen, position if strip else None, stay=True, infrared=infra,
+                                                before=getattr(self._driver, "strip_passes", []) if strip else []))
         except ValueError as e:  # nothing sent: a holder waiting stays waiting, and goes home in time
             self._fail("refused", f"Frames not scanned: {e}.")
             return

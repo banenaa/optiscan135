@@ -155,14 +155,14 @@ def trials(m: Model) -> list[Step]:
         return _trials_8200i()
     watch = "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button."
     # a start is on record from power-on with no holder, and after a quit, with the holder left at the slot or taken out:
-    # not from power-on with a holder in the slot, nor after an eject
+    # not from power-on with a holder in the slot; after an eject the quit comes first
     fresh = "take the holder out, switch the scanner off, wait 30 seconds, switch it on and press Read the state again"
     start = f"Press Read the state. If Start the scanner is highlighted then, press it. If not, {fresh}."
     load = ("Press Take the holder in and push the holder gently into the slot until the scanner pulls it in. If it stands in the slot already, "
             "take it out and push it in again. You have a minute and a half.")
     out = "Press {} and wait until the holder has come out."
     leave = "Leave the holder standing in the slot. Do not switch the scanner off."
-    failed = f"If the holder comes back out by itself, or Take the holder in stops half-way, write so in the note. To try again, {fresh}."
+    failed = f"If Take the holder in says that the rollers did not take the holder, press it again and push the holder in until it stops. If it stops in another way, write so in the note, and to try again {fresh}."
     wait = "Press {} and wait. Do not touch the holder."
     film = "Put a strip of colour negative film into the holder."
     way = "Bring the holder out"
@@ -181,8 +181,8 @@ def trials(m: Model) -> list[Step]:
              commands=("start", "load", "scan:1200", "quit"), rounds=2),
         Step("plain", "Scan at 3600 dpi", "drive", "The full scan (about three minutes, 1.1 GB on disk), then the eject as the scanner's button does it.",
              (film, start, load, wait.format("Scan at 3600 dpi"), out.format("Eject the holder"),
-              "After an eject our driver cannot go on yet: " + fresh + " before the next step.", watch),
-             commands=("start", "load", "scan:3600", "eject")),
+              "Then press Bring the holder out once more: it closes the scanner, and the holder does not move.", watch),
+             commands=("start", "load", "scan:3600", "eject", "quit")),
         Step("infrared", "Scan with infrared", "drive", "The scan with an infrared line after every colour line (about five minutes, 2.3 GB on disk): what dust removal needs. No scan of ours with infrared has gone through yet, so this is the step we need most.",
              (film, start, load, wait.format("Scan with infrared"), out.format(way), watch), commands=("start", "load", "infrared", "quit")),
         Step("cancel", "Scan and stop early", "drive", "The driver ends a scan at 3600 dpi by itself after a quarter of it, and the scanner has to bring the holder home (about a minute). OptiScan's Stop button needs this.",

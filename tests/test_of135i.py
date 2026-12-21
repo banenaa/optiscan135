@@ -34,6 +34,13 @@ class Stage(unittest.TestCase):
             ({**LOADED, "032": 0x1D, "033": 0x0E}, "loaded"),
             ({**COLD, "gpio": 0x01, "032": 0xC6, "100": 0xF0, "101": 0x48}, "cold, holder"),  # an owner's, 2026-12-20
             ({**LOADED, "032": 0x07, "101": 0xF8, "033": 0x8E}, "brought out"),
+            # an owner's scanner, 2026-12-21
+            ({**LOADED, "032": 0x1D, "033": 0x8E}, "not taken in"),
+            ({**AFTER_SCAN, "031": 0x77, "032": 0x07, "101": 0xD8, "033": 0x8E}, "warm, holder"),  # taken out and put back
+            ({**AFTER_SCAN, "031": 0x77, "032": 0x9F, "101": 0xE8, "033": 0x8E}, "warm, holder"),  # the quit after a stopped scan
+            ({**AFTER_SCAN, "032": 0x9F, "101": 0xF8, "033": 0x8E}, "ejected"),
+            ({**LOADED, "031": 0xFF, "032": 0x1B, "100": 0x70, "101": 0xF0, "033": 0x8E}, "started, holder out"),
+            ({**LOADED, "032": 0x1F, "101": 0xF8, "033": 0x8E}, "started, holder"),                # after `out` as well
             ({**LOADED, "gpio": 0x01, "032": 0x07}, "started, holder in"),  # pushed in before the load was asked for
         ):
             self.assertEqual(of135i.stage(state)[0], name, state)
@@ -41,7 +48,6 @@ class Stage(unittest.TestCase):
     def test_other(self):
         for state, words in (
             ({**LOADED, "101": 0xD9}, "motor is running"),
-            ({**LOADED, "032": 0x1D, "033": 0x8E}, "the load of the holder stopped"),
             ({**LOADED, "100": 0xF3}, "idle scanner"),
             ({**LOADED, "032": 0x9D}, "on no recording"),
             ({**AFTER_SCAN, "031": 0x75}, "not as the quit leaves"),  # 7f passes: bit 3 is a pin of the unit (UNIT_PINS)
@@ -294,7 +300,7 @@ class BringOut(unittest.TestCase):
                 self.assertEqual((r["stage_after"], r["beyond_home"], io.feeds), ("brought out", deep > 0, 1))
                 first = len(io.sent)
                 r = self.drive(io, d)
-                self.assertEqual((r["stage_after"], io.feeds), ("brought out", 2))
+                self.assertEqual((r["stage_after"], io.feeds), ("brought out", 2))  # reads on in the owner's 1f: "started, holder"
                 self.assertLess(len(io.sent) - first, 20)   # the move alone, no start-up table again
 
     def test_its_writes_are_the_recorded_starts(self):
@@ -322,6 +328,139 @@ class BringOut(unittest.TestCase):
                 with self.assertRaises(of135i.Refused):
                     self.drive(io, d)
                 self.assertEqual(io.sent, [])
+
+
+class Slot(Left):
+    """A made-up started 135i with a holder at its slot. `slips`: how many loads the rollers do not take it."""
+
+    def __init__(self, slips=0, **regs):
+        super().__init__()
+        self.slips, self.inside, self.away, self.up = slips, False, False, True
+        self.regs = {0x01: 0x22, 0x02: 0x18, 0x03: 0x00, 0x09: 0x00, 0x31: 0xF7, 0x32: 0x1F, 0x33: 0x8E, 0x37: 0x15, 0x100: 0xF0,
+                     **{int(k[1:], 16): v for k, v in regs.items()}}
+        self.fed, self.low, self.kept = True, 0x10, 0x18  # reg 0x32's bits 3 and 4: set once the motor has run
+        self.seen = []       # reg 0x101 by the loader's sensor, for a holder being moved by hand
+
+    def read_interrupt(self, timeout_ms): return 0x08
+
+    def read_reg(self, reg, brequest=0):
+        self.now += 0.0003
+        if reg != 0x101:
+            return self.regs.get(reg, 0)
+        running = self.motor_until is not None and self.now < self.motor_until
+        if self.motor_until is not None and not running:
+            self.motor_until = None
+            self.fed = self.regs[0x02] == 0x18
+        home = not self.regs[0x32] & 0x02
+        by_hand = self.seen.pop(0) if self.seen and not home else None
+        seen = not self.away or running and self.regs[0x02] == 0x1C if by_hand is None else by_hand
+        return 0xC0 | self.low | (0x08 if seen else 0) | (0x01 if running else 0) | (0x20 if self.fed else 0)
+
+    def control_out(self, value, index, data, allow_motor_start=False, allow_scan_start=False):
+        self.sent.append((value, index, bytes(data)))
+        if value != 0x83:
+            return
+        for reg, v in zip(data[::2], data[1::2]):
+            if reg == 0x0F:
+                assert allow_motor_start
+                self.feeds, self.motor_until, self.fed = self.feeds + 1, self.now + 1.0, False
+                if self.regs[0x02] == 0x18:
+                    if self.slips:
+                        self.slips -= 1
+                    else:
+                        self.away = True
+                else:
+                    self.away = False
+            else:
+                self.regs[reg] = v & 0x07 | self.kept if reg == 0x32 else (0xF7 if v & 0x80 else 0x77) if reg == 0x31 else v
+                if reg == 0x02 and not v & 0x10:  # the motor stop
+                    self.fed = False
+
+
+class RollersMiss(unittest.TestCase):
+    """What an owner's 135i showed on 2026-12-21: made-up scanners, since none of it has run."""
+
+    def run_(self, io, d, steps="load,quit,start"):
+        return of135i.Run(io, Path(d), io.sleep, io.clock, say=lambda text: None, environ={models.TRIAL_VARIABLE: steps})
+
+    def test_a_holder_not_taken_is_loaded_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            io = Slot(slips=2)
+            for _ in range(2):
+                with self.assertRaises(of135i.Stopped) as e:
+                    self.run_(io, d).load(1)
+                self.assertIn("rollers did not take", str(e.exception))
+                self.assertEqual(e.exception.report["stage_after"], "not taken in")
+                self.assertEqual((io.regs[0x02], io.regs[0x32]), (0x08, 0x1D))     # as the owner's logs have it
+            r = self.run_(io, d).load(1)
+            self.assertEqual((r["stage_after"], io.feeds), ("loaded", 4))          # two that slipped, in and back
+
+    def test_a_holder_still_being_pushed_is_waited_for(self):
+        with tempfile.TemporaryDirectory() as d:
+            io = Slot()
+            read, waiting = io.read_reg, [20]
+            def moved(reg, rq=0):                                                 # 32 = 1b, 100 = 70, 101 = f0 for a moment
+                if reg == 0x101 and waiting[0] and io.now > 0.4:
+                    waiting[0] -= 1
+                    return 0xF0
+                return read(reg, rq)
+            io.read_reg = moved
+            self.assertEqual(self.run_(io, d).load(1)["stage_after"], "loaded")
+            self.assertEqual(waiting[0], 0)
+
+    def test_a_holder_taken_out_before_the_load_is_waited_for(self):
+        with tempfile.TemporaryDirectory() as d:
+            io = Slot(r31=0xFF, r32=0x1B, r100=0x70)
+            out = [6]
+            read = io.read_reg
+            def moved(reg, rq=0):
+                if reg == 0x101 and out[0]:
+                    out[0] -= 1
+                    if not out[0]:
+                        io.regs.update({0x31: 0xF7, 0x32: 0x1F, 0x100: 0xF0})
+                    return 0xF0
+                return read(reg, rq)
+            io.read_reg = moved
+            self.assertEqual(self.run_(io, d).load(1)["stage_after"], "loaded")
+
+    def test_the_tester_starts_each_step_where_the_driver_does(self):
+        from tools.tester import drive
+        for step, stages in of135i.STARTS_FROM.items():
+            self.assertEqual(drive.STARTS_FROM[step], stages, step)
+            self.assertLessEqual(set(stages), set(drive.STAGES))
+
+    def test_the_quit_after_an_eject_moves_nothing(self):
+        for out in (False, True):
+            with self.subTest(out=out), tempfile.TemporaryDirectory() as d:
+                io = Slot(r32=0x9B if out else 0x9F, r31=0xF7)
+                io.away = out
+                if out:                                                           # the home sensor's bit is set with none
+                    io.read_reg = lambda reg, rq=0, read=io.read_reg: 0xF8 if reg == 0x101 and not io.regs[0x32] & 2 else read(reg, rq)
+                self.assertEqual(of135i.stage(of135i.read_state(io))[0], "ejected")
+                r = self.run_(io, d).quit()
+                self.assertEqual((io.feeds, io.regs[0x31], r["stage_after"]), (0, 0x77, "warm" if out else "warm, holder"))
+
+    def test_the_start_from_the_two_new_states(self):
+        """Closed after a stopped scan (e8), and a holder put back into a closed scanner (d8)."""
+        for low, fed, reg32 in ((0x00, True, 0x9F), (0x10, False, 0x07)):
+            with self.subTest(reg32=reg32), tempfile.TemporaryDirectory() as d:
+                io = Slot(r31=0x77, r32=reg32)
+                io.low, io.fed, io.kept = low, fed, reg32 & 0x18
+                send = io.control_out
+                def table(value, index, data, **allow):                            # the start's table clears what the session left
+                    send(value, index, data, **allow)
+                    if value == 0x83 and 0x01 in data[::2]:
+                        io.low, io.fed = 0x10, False
+                io.control_out = table
+                io.slips = 1                                                       # the start-up move goes outwards: nothing is taken in
+                r = self.run_(io, d).start()
+                self.assertEqual((r["kind"], io.feeds), ("warm, holder", 1))
+
+    def test_an_open_session_is_not_started(self):
+        with self.assertRaises(ValueError):
+            of135i.start_seq.start_kind_135i(0, 0x15, 0xD8, 0xF7)
+        with self.assertRaises(ValueError):
+            of135i.start_seq.start_kind_135i(0, 0x15, 0xD8)
 
 
 class CommandLine(unittest.TestCase):

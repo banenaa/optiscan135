@@ -212,6 +212,7 @@ class Load(Sequence):
         self._registers()
         self._upload_tables()
         status, self.forward_seconds = self.run_motor(FORWARD_LIMIT_SECONDS)
+        self._taken_in(status)
         left_sensor = PWRBIT | BUFEMPTY | FEEDFSH | SCANFSH | lamp  # 0xf0: feed finished, sensor bit clear
         if status != left_sensor:
             self.stop()
@@ -221,6 +222,9 @@ class Load(Sequence):
             )
         self.sleep(PAUSE_AFTER_STOP)
         self.expect(REG_STATUS, left_sensor)
+
+    def _taken_in(self, status: int) -> None:
+        """A model's own word on a holder that did not go in (Load135i)."""
 
     def _back_registers(self) -> None:
         moves.prepare(self)
@@ -279,12 +283,14 @@ AFTER_WARM_START_135I = (0x22, 0x18, 0x00, 0x00, REG31, REG32_135I_WARM, REG100,
 # set (sequence.REG32_135I_KEPT): a third unit, 2026-12-20. After the move home the program writes the way in as the long
 # line it writes after the start-up move.
 REG02_135I_MOVED_HOME = 0x1C
+REG02_135I_STOPPED = 0x08  # after a load that did not take the holder: the motor stop took the power bit off the 18
 _VENDOR_RAMP = ((0xAE, 0x00), (0xAF, 0xFF))
 
 
-def after_start_problem_135i(state: tuple, warm: bool = False) -> str | None:
+def after_start_problem_135i(state: tuple, warm: bool = False, again: bool = False) -> str | None:
     """Reason not to load a 135i, or None if `state` (the values of AFTER_START_REGS) is what its start leaves
-    with the holder pushed in afterwards; `warm`: the start with the start-up move (start.ColdStart135i)."""
+    with the holder pushed in afterwards; `warm`: the start with the start-up move (start.ColdStart135i). `again`:
+    what a load that did not take the holder leaves, with the loader's sensor selected again (LoaderSensor135i)."""
     if state[-1] & MOTORENB:
         return "the motor is running (reg 0x101 bit 0)"
     i = AFTER_START_REGS.index(0x31)
@@ -296,8 +302,30 @@ def after_start_problem_135i(state: tuple, warm: bool = False) -> str | None:
             state = (*state[:i], REG32_135I, *state[i + 1:])
         if state[j] == REG02_135I_MOVED_HOME:
             state = (*state[:j], AFTER_START_135I[j], *state[j + 1:])
+    if again and (state[-1] & ~FEEDFSH, state[1]) == (STATUS_IDLE, REG02_135I_STOPPED):
+        i, want = AFTER_START_REGS.index(0x32), AFTER_WARM_START_135I  # reg 0x32 passes as 07 or 1f (REG32_135I_KEPT)
+        state = (state[0], want[1], *state[2:i], want[i] if state[i] == REG32_135I else state[i], *state[i + 1:-1], want[-1])
+        warm = True
     differ = differences(AFTER_START_REGS, state, AFTER_WARM_START_135I if warm else AFTER_START_135I)
     return "the scanner is not as the start and a holder pushed in leave it: " + differ if differ else None
+
+
+NOT_TAKEN = ("load, forward: the rollers did not take the holder (reg 0x101 = f8 after the move). "
+             "Push it in until it stops, hold it there and load it again")
+
+
+class LoaderSensor135i(Sequence):
+    """The loader's sensor selected again (reg 0x32 bit 1) after a load of a 135i that did not take the holder and
+    left the home sensor selected: the one write every start and quit make with the motor off. Then the scanner tells
+    when the holder is pushed in, and Load135i can be made `again`. Written 2026-12-21, never run."""
+
+    def steps(self) -> dict:
+        self.where = "the loader's sensor"
+        self.expect(REG_STATUS, STATUS_IDLE)
+        idle = REG32_135I & ~HOME_SENSOR[1]
+        self.set_bit(HOME_SENSOR, True, (idle, idle | REG32_135I_KEPT))
+        self.expect(REG_STATUS, STATUS_IDLE, STATUS_IDLE & ~LOADER)  # with a holder at the slot, or with none
+        return {}
 
 
 class Load135i(Load):
@@ -309,7 +337,7 @@ class Load135i(Load):
     set to: nothing else was ever sent to a 135i.
 
     Times in the recordings: in 1.60 and 1.61 s, back 1.03 and 1.15 s (the sensor bit back after 0.91 and 1.03 s),
-    inside the 135's limits, which are kept. Never sent to a scanner by this driver.
+    inside the 135's limits, which are kept. On an owner's scanner 14 of 18 went through (2026-12-21; `_taken_in`).
 
     `warm`: after the start of a scanner the program had closed on with the holder at the slot (the start-up
     move made; three recordings): reg 0x101 reads f8 and reg 0x32 1f before the moves, the registers of the way
@@ -317,16 +345,30 @@ class Load135i(Load):
     regs 0x31, 0x100 and 0x101. In three other recordings the program wrote a whole register table with the way
     in and switched the lamp on (as the 135's "lamp on with the load"); that form is not written.
 
-    `moved`: after a start with no holder that made the move home (reg 0x02 = 1c): the way in is the long line."""
+    `moved`: after a start with no holder that made the move home (reg 0x02 = 1c): the way in is the long line.
 
-    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, warm: bool = False, moved: bool = False):
+    `again`: once more after a load whose rollers did not take the holder (NOT_TAKEN), the loader's sensor selected
+    again (LoaderSensor135i): the warm load, from reg 0x101 = d8. On no recording and never run."""
+
+    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, warm: bool = False, moved: bool = False,
+                 again: bool = False):
         super().__init__(io, sleep, clock)
-        self.warm, self.moved = warm, moved
+        self.warm, self.moved, self.again = warm or again, moved, again
+
+    def _taken_in(self, status: int) -> None:
+        """The home sensor goes out 0.65 s into the move when the rollers have the holder. In the four loads of 18
+        that failed on an owner's scanner (2026-12-21) it stayed on to the end: the holder had not moved."""
+        if status == STATUS_IDLE | FEEDFSH:
+            self.stop()
+            raise Aborted(NOT_TAKEN)
 
     def steps(self) -> dict:
-        before = STATUS_IDLE | FEEDFSH if self.warm else STATUS_IDLE
-        self.expect(REG_STATUS, before)
-        self.set_bit(HOME_SENSOR, False, REG32_135I_WARM if self.warm else (REG32_135I, REG32_135I | REG32_135I_KEPT))
+        before = STATUS_IDLE | FEEDFSH if self.warm and not self.again else STATUS_IDLE
+        if self.again:  # the bit of the move that failed, whichever way the stop left it
+            before = self.expect(REG_STATUS, STATUS_IDLE, STATUS_IDLE | FEEDFSH)
+        else:
+            self.expect(REG_STATUS, before)
+        self.set_bit(HOME_SENSOR, False, REG32_135I_WARM if self.warm and not self.again else (REG32_135I, REG32_135I | REG32_135I_KEPT))
         self.where = "load"
         self.expect(0x100, REG100)
         self.expect(REG_STATUS, before)
@@ -380,3 +422,9 @@ def load(io, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False, afte
             raise Aborted("before any write: a 135i is loaded only as recorded, after its start")
         return Load135i(io, sleep, clock, warm).run()
     return Load(io, sleep, clock, lamp_on, after_eject).run()
+
+
+def being_moved_135i(state: tuple) -> bool:
+    """Whether `state` (AFTER_START_REGS) is that of a holder half-way into the slot of a started 135i: the motor off,
+    the loader's sensor or bit 2 of reg 0x32 clear (reg 0x100 read 70 there)."""
+    return not state[-1] & MOTORENB and (not state[-1] & LOADER or not state[AFTER_START_REGS.index(0x32)] & 0x04)

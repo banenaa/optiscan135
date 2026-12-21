@@ -502,10 +502,48 @@ class StripWithoutIdleMoves(unittest.TestCase):
             mine = [p for p in passes if p["frame"] == k and not p.get("crossing")]
             self.assertEqual([p["exposure"] for p in mine], f["sweep"])
             self.assertEqual(len({(p["at_line"], p["lines"]) for p in mine}), 1)
-            self.assertLess(abs(mine[0]["at_line"] - (f["first_line"] - framescan.FAR_END_EARLY)), 12)
-            self.assertLess(abs(mine[0]["at_line"] + mine[0]["lines"] - (f["first_line"] + f["lines"] - framescan.FAR_END_EARLY)), 12)
+            self.check_covered(passes, mine, f)
         self.assertNotIn("stay", passes[-1])  # the chip brings the holder home after the last
         self.assertIn("stay", framescan.from_far_end(frames_, stay=True)[-1])  # or it stays for the next scan
+
+    def check_covered(self, passes, mine, f, before=()):
+        """The picture of every pass of `mine` (the passes of frame `f`) has the frame's lines, and little more."""
+        ahead = {id(p): a for p, a in zip(passes, framescan.ahead_of(passes, before))}
+        first, last = zip(*((p["at_line"] + ahead[id(p)], p["at_line"] + p["lines"] + ahead[id(p)]) for p in mine))
+        self.assertLessEqual(max(first), f["first_line"])
+        self.assertGreaterEqual(min(last), f["first_line"] + f["lines"])
+        self.assertGreater(min(first), f["first_line"] - framescan.TURN_SLACK - 24)
+        self.assertLess(max(last), f["first_line"] + f["lines"] + framescan.TURN_SLACK + 24)
+
+    def test_where_the_pictures_lie_is_what_the_scanners_showed(self):
+        """An owner's 135i on 2026-12-21 (its own passes) and the 135 on 2026-12-13, to 15 lines."""
+        pass_ = lambda reverse, dpi=3600, exposure=1: {"reverse": reverse, "dpi": dpi, "exposure": exposure}
+        frames_ = [pass_(True, 300, 1.5), pass_(True, exposure=2), pass_(True, 300, 1.5), pass_(True), pass_(False, exposure=2)]
+        for got, measured in zip(framescan.ahead_of(frames_)[1::1], (118, None, -2, -102)):
+            if measured is not None:
+                self.assertLess(abs(got - measured), 15)
+        six = [pass_(True)] * 6
+        self.assertEqual(set(framescan.ahead_of(six)), {framescan.FAR_END_EARLY})                      # measured 227
+        self.assertLess(abs(framescan.ahead_of([pass_(False, 300), pass_(False)], [{}, *six])[-1] - 242), 15)
+
+    def test_a_frame_scanned_after_others_is_covered(self):
+        """Row by row, each scan of its own in the open run: every crossing and turn before it counts."""
+        end, spans = session.pass_lines(3600), {2: 8787, 5: 24916, 6: 30278, 1: 3415}
+        run, where = [{"preview": True, "dpi": 300, "exposure": 1.5, "lines": 3019}], end
+        for number, sweep in ((5, [2]), (2, [1, 2]), (6, [3]), (1, [1, 2, 4]), (5, [1])):
+            f = {"first_line": spans[number], "lines": 5300, "sweep": sweep, "number": number}
+            plan = framescan.from_where([f], where, stay=True, before=run)
+            self.check_chain(plan, where)
+            if number not in (1, 6):  # at the ends of the strip a pass has no more lines to give
+                self.check_covered(plan, [p for p in plan if p["pass_of_frame"] >= 0], f, run)
+            last = plan[-1]
+            where = last["at_line"] + (0 if last.get("reverse") else last["lines"])
+            run += plan
+
+    def test_a_run_that_began_without_a_preview_is_planned_as_before(self):
+        f = {"first_line": 24700, "lines": 5500, "sweep": [3], "number": 5}
+        plan = framescan.from_where([f], 10000, stay=True, before=[{"exposure": 1, "lines": 5500}])
+        self.assertLess(abs(plan[-1]["at_line"] - (f["first_line"] - framescan.FAR_END_EARLY)), 12)
 
     def test_one_frame_from_the_far_end_is_passed_over_its_own_lines_only(self):
         # the author, 2026-12-12: the Scan button of one frame scanned from the far end down to the frame, and every
@@ -516,7 +554,8 @@ class StripWithoutIdleMoves(unittest.TestCase):
         where = self.check_chain(passes, end)
         self.assertTrue(passes[0]["crossing"] and passes[0]["reverse"] and passes[0]["dpi"] == 300)
         self.assertEqual([(p["pass_of_frame"], bool(p.get("reverse"))) for p in passes[1:]], [(0, True), (1, False), (2, True)])
-        self.assertEqual({p["lines"] for p in passes[1:]}, {5520})  # the frame and its margins, sent FAR_END_EARLY lines early
+        self.assertEqual(len({p["lines"] for p in passes[1:]}), 1)
+        self.check_covered(passes, passes[1:], frame5)
         self.assertTrue(all("stay" in p for p in passes))
         self.assertEqual(where, passes[1]["at_line"])  # the holder waits at the near end of the frame
         # the next frame on either side goes on from there: forward to frame 6, or backward to frame 1

@@ -219,16 +219,23 @@ REG37_135I_KEPT = 0xE0
 # 0x32 reads 1b and 1d there where d0 gives 03 and 05: the program writes the same either way.
 WARM_135I = {True: STATUS_HOLDER | FEEDFSH, False: STATUS_NO_HOLDER}
 WARM_135I_NO_HOLDER = (STATUS_NO_HOLDER, STATUS_NO_HOLDER | FEEDFSH, STATUS_NO_HOLDER & ~SCANFSH | FEEDFSH)  # d0, f0, e0
+# With a holder at the slot of a closed scanner reg 0x101 reads two more values (the first owner's unit, 2026-12-21):
+# d8 when the holder was taken out and put back (reg 0x32 = 07), e8 after the quit that follows a stopped scan. A
+# loaded holder of an open session reads d8 as well, so these need the standby bit of reg 0x31 low, as the quit leaves
+# it. The start from them is the one from f8; it has not run from either.
+WARM_135I_HOLDER_ASLEEP = (STATUS_HOLDER, STATUS_HOLDER & ~SCANFSH | FEEDFSH)
+STANDBY_135I_HOLDER = 0x77
 PINS_135I_WARM = {False: (0xFF, 0x03), True: (0xF7, 0x1F)}
 MOVE_135I_SECONDS = 1.6
 HOME_MOVE_STEPS = 0x011742  # the vendor's feed of the move home, longer than the whole travel
 HOME_MOVE_SECONDS = 20.0    # the start-up move's speed over HOME_MOVE_STEPS is 17 s
 
 
-def start_kind_135i(gpio: int, reg37: int, reg101: int) -> str:
-    """Which start of a 135i is on record for this state: "cold" (power-on, no holder), "warm" (closed by the
-    program, no holder), "warm, holder" (closed with the holder at the slot: the start-up move follows). Anything
-    else raises ValueError with the reason."""
+def start_kind_135i(gpio: int, reg37: int, reg101: int, reg31: int | None = None) -> str:
+    """Which start of a 135i this state is for: "cold" (power-on, no holder), "warm" (closed by the program, no
+    holder), "warm, holder" (closed with the holder at the slot: the start-up move follows). Anything else raises
+    ValueError with the reason. `reg31`: reg 0x31, which tells a closed scanner in the two states of
+    WARM_135I_HOLDER_ASLEEP from one in an open session; without it they are refused."""
     if reg101 & MOTORENB:
         raise ValueError("the motor is running (reg 0x101 bit 0)")
     if gpio not in (0x00, 0x01) or not same_unit(0x37, reg37 & ~REG37_135I_KEPT, COLD_135I[0x37]):
@@ -242,6 +249,8 @@ def start_kind_135i(gpio: int, reg37: int, reg101: int) -> str:
         return "warm, holder"
     if reg101 in WARM_135I_NO_HOLDER:
         return "warm"
+    if reg101 in WARM_135I_HOLDER_ASLEEP and reg31 is not None and same_unit(0x31, reg31, STANDBY_135I_HOLDER):
+        return "warm, holder"
     raise ValueError("reg 0x101 = %02x (with reg 0x37 = %02x) is on no recording of a start; switch the scanner "
                      "off and on first" % (reg101, reg37))
 
@@ -271,15 +280,16 @@ class ColdStart135i(ColdStart):
 
     With a holder at the slot of a scanner just switched on nothing is recorded, and it is refused.
 
-    Never sent to a scanner by this driver."""
+    Both have run on an owner's scanner (2026-12-20 and 21), but not from WARM_135I_HOLDER_ASLEEP."""
 
     def steps(self) -> dict:
         self.where = BEFORE_ANY_WRITE
         gpio = self.io.read_gpio(BREQUEST)
         self.sleep(PAUSE_135I_AFTER_GPIO)
         reg37, reg101 = self.read(0x37), self.read(REG_STATUS)
+        reg31 = self.read(0x31) if reg101 in WARM_135I_HOLDER_ASLEEP else None  # on no recording: these states alone
         try:
-            self.kind = start_kind_135i(gpio, reg37, reg101)
+            self.kind = start_kind_135i(gpio, reg37, reg101, reg31)
         except ValueError as e:
             raise Aborted(f"{BEFORE_ANY_WRITE}: {e}") from e
         self.holder = self.kind == "warm, holder"
@@ -288,6 +298,8 @@ class ColdStart135i(ColdStart):
         self._to_the_sensors(reg37)
         reg31, reg32 = (PINS_135I_WARM if self.holder else PINS_135I)[self.holder]
         kept = (lambda v: (v, v | REG32_135I_KEPT)) if self.kind == "warm" else (lambda v: (v,))
+        if self.holder:  # a holder put back after a session without one: the bits are clear until something moves
+            kept = lambda v: (v, v & ~REG32_135I_KEPT)
         self.set_bit(STANDBY, False, unit_variants(0x31, reg31))
         self.set_bit(STANDBY, True, unit_variants(0x31, reg31 & ~STANDBY[1]))
         self.set_bit(HOME_SENSOR, False, kept(reg32))
@@ -297,7 +309,7 @@ class ColdStart135i(ColdStart):
             self._home_move()
         self.write((0x36, 0xFC))
         self.write((0x33, 0x8E))
-        self.set_bit(HOME_SENSOR, True, reg32 & ~HOME_SENSOR[1] if self.holder else kept(0x05))
+        self.set_bit(HOME_SENSOR, True, kept(reg32 & ~HOME_SENSOR[1]) if self.holder else kept(0x05))
         self.expect(REG_STATUS, self.idle_status)
         if self.holder:
             self._startup_move()
@@ -355,7 +367,8 @@ class ColdStart135i(ColdStart):
 
 class BringOut135i(ColdStart135i):
     """A holder left inside a 135i, an inch out (FEED_STEPS): for a scan or a load that stopped on its way, after the
-    scanner was switched off and on (reg 0x101 = 48: an owner's scanner, 2026-12-20). On no recording, never run. It is
+    scanner was switched off and on (reg 0x101 = 48: an owner's scanner, 2026-12-20). On no recording; it brought a
+    holder out once (2026-12-21), and stopped after the move only because reg 0x32 read 1f. It is
     put together from recorded parts: the writes of the start from power-on, then the start-up move of a start with the
     holder at the slot. The vendor's driver makes that move whenever its loader sensor sees a holder (decompiled,
     `CScanApi::Register`), and a 135's holder comes out the same way (`python -m optiscan eject`).
@@ -367,8 +380,9 @@ class BringOut135i(ColdStart135i):
         self.again = again
 
     def _pins(self, reg32: int) -> tuple:
-        """What reg 0x32 may read for `reg32`: its bit 2 follows the sensors, and goes out for a holder deep inside."""
-        return reg32, reg32 & ~0x04
+        """What reg 0x32 may read for `reg32`: its bit 2 follows the sensors, and goes out for a holder deep inside;
+        bits 3 and 4 are set once the motor has run (1f after the move on an owner's scanner, 2026-12-21)."""
+        return tuple(v | k for v in (reg32, reg32 & ~0x04) for k in (0, REG32_135I_KEPT))
 
     def _bit(self, reg_mask: tuple, on: bool, *known: int) -> None:
         reg, mask = reg_mask

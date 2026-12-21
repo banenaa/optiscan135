@@ -15,7 +15,7 @@ of a trial is that directory. A step that stops (optiscan/sequence.py: the motor
 pass goes wrong) leaves the same files, with the reason.
 
 On an owner's 135i start, load, scan at 1200 and 3600, eject and quit have run (2026-12-20, journal of that day);
-the scan with infrared stopped in its calibration, and `out` was never sent.
+the scan with infrared, `out`, and the passes of optiscan/strip135i.py since (2026-12-21).
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ NOTED = (0x01, 0x02, 0x03, 0x09, 0x33)
 STANDBY_LOW = {True: 0x77, False: 0x7F}  # reg 0x31 as quit.Quit135i leaves it, with a holder and with none
 REG31_AWAKE = 0xF7
 REG32_LOADED = (0x05, 0x1D)  # after the load that follows a cold start, and a warm one
+REG32_EJECTED = 0x9F  # after the eject that follows a scan
 REG32_AFTER_SCAN = quit_seq.REG32_135I_SCAN  # after a first scan of a session, at 3600 and at 1200
 EJECT_BYTE = 0x44  # 48 on a third owner's unit, whose third film button sends 28 for the first unit's 04 (buttons)
 DPIS = (3600, 1200)
@@ -43,11 +44,14 @@ CUT_FROM_DPI = 6  # a scan is stopped no earlier than a sixth of an inch into it
 # recorded stops are all far along the strip; a 135 stopped in its first lines, the holder still on the home sensor,
 # reads differently afterwards (scan.STATUS_BACK_AT_ONCE), and no recording shows a 135i there.
 # the stages each step starts from (`stage`); anywhere else it sends nothing
-STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
+STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder", "started, holder out", "not taken in"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan", "scan stopped"),
-               "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped"),
-               "out": ("cold, holder", "brought out"), "preview": ("loaded",)}  # "preview": optiscan/strip135i.py, the scanner tester's
+               "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped", "ejected", "started, holder out"),
+               "out": ("cold, holder", "brought out", "started, holder"), "preview": ("loaded",)}  # "preview": optiscan/strip135i.py, the scanner tester's
 SCANNED = ("after scan", "scan stopped")  # the holder home after a pass
+
+
+SETTLE_READS, SETTLE_SECONDS = 50, 0.1  # how long the load waits for a holder that is still being pushed
 
 
 class Refused(Exception):
@@ -67,7 +71,8 @@ def stage(state: dict) -> tuple[str, str]:
     scanner's signal, load.AFTER_START_135I), "cold, holder" (just switched on with a holder in it) and "brought
     out" (an inch out from there): only `out` starts from these two; "started, holder" (after the start-up move: push the holder in and
     load), "loaded", "after scan" (the holder home after a pass), "scan stopped" (home after a pass that was
-    ended early: the vendor's program quits from there, nothing else is on record) and "other", with the reason nothing starts from
+    ended early: the vendor's program quits from there, nothing else is on record), "not taken in" (a load whose
+    rollers did not take the holder: it may be loaded again), "ejected" (after the eject: the quit, then a start) and "other", with the reason nothing starts from
     there."""
     gpio, reg37, reg31, reg32, reg100, reg101 = (state[k] for k in ("gpio", "037", "031", "032", "100", "101"))
     if reg101 & MOTORENB:
@@ -77,12 +82,13 @@ def stage(state: dict) -> tuple[str, str]:
     awake = same_unit(0x31, reg31, REG31_AWAKE)
     if state.get("033", 0) & 0x80 and reg101 & ~LAMP == STATUS_IDLE and awake and reg32 in REG32_LOADED:
         # the load writes reg 0x33 = 0e as its last step and the start 8e: an owner's 135i, 2026-12-20
-        return "other", "the load of the holder stopped on its way; switch the scanner off, wait 30 seconds and switch it on"
+        # four times on 2026-12-21, each a holder the rollers had not taken: it stands where it stood before the load
+        return "not taken in", "the rollers did not take the holder: push it in until it stops and load it again"
     if gpio in (0x00, 0x01) and same_unit(0x37, reg37, start_seq.COLD_135I[0x37]) and reg101 == start_seq.COLD_135I[0x101] | LOADER:
         return "cold, holder", "no recording of a 135i starts with a holder in it: take it out, or bring it out"
     if asleep or reg101 & ~LOADER == start_seq.COLD_135I[0x101]:
         try:
-            kind = start_seq.start_kind_135i(gpio, reg37, reg101)
+            kind = start_seq.start_kind_135i(gpio, reg37, reg101, reg31)
         except ValueError as e:
             return "other", str(e)
         if kind != "cold" and not same_unit(0x31, reg31, STANDBY_LOW[kind == "warm, holder"]):
@@ -97,10 +103,17 @@ def stage(state: dict) -> tuple[str, str]:
     pins = same_unit(0x31, reg31, start_seq.PINS_135I[True][0])
     if reg101 == STATUS_IDLE and pins and reg32 & ~REG32_135I_KEPT == start_seq.PINS_135I[True][1] and reg100 == 0xF0:
         return "started, holder in", ""
-    if reg101 == STATUS_IDLE | FEEDFSH and pins and reg32 | 0x04 == start_seq.PINS_135I[True][1]:
-        return "brought out", ""
     if reg101 == STATUS_IDLE | FEEDFSH and reg32 == load_seq.REG32_135I_WARM:
         return "started, holder", ""
+    if reg101 == STATUS_IDLE | FEEDFSH and pins and (reg32 | 0x04) & ~REG32_135I_KEPT == start_seq.PINS_135I[True][1]:
+        return "brought out", ""
+    # the eject of an open session, the holder at the slot or taken out since (reg 0x32 with bit 7 of the scan; an
+    # owner's scanner, 2026-12-21)
+    if reg101 | LOADER == STATUS_IDLE | FEEDFSH and state.get("033", 0) & 0x80 and (reg32 | 0x04) == REG32_EJECTED:
+        return "ejected", ""
+    # the same, the holder taken out to be pushed in again (an owner's scanner, 2026-12-21; reg 0x100 = 70)
+    if reg101 == STATUS_IDLE & ~LOADER | FEEDFSH and state.get("033", 0) & 0x80 and reg32 | 0x04 == load_seq.REG32_135I_WARM:
+        return "started, holder out", ""
     if not awake or reg100 != 0xF0:  # the idle reads of the program with a holder inside
         return "other", "regs 0x31 = %02x and 0x100 = %02x are on no recording of an idle scanner" % (reg31, reg100)
     lamp_off = reg101 & ~LAMP
@@ -185,14 +198,14 @@ class Run:
     def out_(self) -> dict:
         """A holder left inside, an inch out (start.BringOut135i): from power-on, then again from where that leaves it."""
         def prepare(io, name):
-            if name == "brought out":
+            if name != "cold, holder":
                 io.join()
             else:
                 io.open_like_vendor()
                 self.sleep(start_seq.PAUSE_AFTER_OPEN)
 
         return self._run("out", STARTS_FROM["out"], lambda io, name: start_seq.BringOut135i(
-            io, self.sleep, self.clock, again=name == "brought out"), prepare)
+            io, self.sleep, self.clock, again=name != "cold, holder"), prepare)
 
     def load(self, wait_seconds: float, wait=None) -> dict:
         """`wait(io, seconds, found)`: another wait for the insert signal than load.wait_for_insert (one that can be
@@ -202,23 +215,31 @@ class Run:
         moved = [False]  # the start made the move home: the load's way in is the long line (load.Load135i)
 
         def prepare(io, name):
+            again = name == "not taken in"
             io.join()
-            at_slot = name == "started, holder"
-            again = "; if nothing happens, take it out and push it in again" if at_slot else ""
-            self.say(f"push the holder in until it stops{again} (waiting {wait_seconds:.0f} s for the scanner's signal)")
+            if again:
+                load_seq.LoaderSensor135i(io, self.sleep, self.clock).run()
+            warm = name in ("started, holder", "started, holder out")
+            at_slot = warm or again
+            hint = "; if nothing happens, take it out and push it in again" if at_slot else ""
+            self.say(f"push the holder in until it stops{hint} (waiting {wait_seconds:.0f} s for the scanner's signal)")
             # for a unit that sends no byte (load.wait_for_insert): a holder at the slot counts as pushed in where the
             # start left none there, and only one taken out and put back where the start left one
             if not wait(io, wait_seconds, load_seq.HolderPutBack() if at_slot else load_seq.holder_at_slot):
                 raise Aborted("before any write: no insert signal came")
             self.sleep(load_seq.PAUSE_AFTER_SIGNAL)
-            state = tuple(io.read_reg(reg, BREQUEST) for reg in load_seq.AFTER_START_REGS)
-            reason = load_seq.after_start_problem_135i(state, warm=name == "started, holder")
+            for _ in range(SETTLE_READS):  # a holder still being moved reads otherwise for a moment (twice, 2026-12-21)
+                state = tuple(io.read_reg(reg, BREQUEST) for reg in load_seq.AFTER_START_REGS)
+                reason = load_seq.after_start_problem_135i(state, warm=warm, again=again)
+                if not reason or not load_seq.being_moved_135i(state):
+                    break
+                self.sleep(SETTLE_SECONDS)
             if reason:
                 raise Aborted("before any write: " + reason)
             moved[0] = state[load_seq.AFTER_START_REGS.index(0x02)] == load_seq.REG02_135I_MOVED_HOME
 
         return self._run("load", STARTS_FROM["load"], lambda io, name: load_seq.Load135i(
-            io, self.sleep, self.clock, warm=name == "started, holder", moved=moved[0]), prepare)
+            io, self.sleep, self.clock, warm=name.startswith("started, holder") and name != "started, holder in", moved=moved[0], again=name == "not taken in"), prepare)
 
     def scan(self, dpi: int = 3600, on_data=None, infrared: bool = False, cancelled=None, stop_at: float | None = None) -> dict:
         """The vendor's scan into pass.raw of the run's directory. `infrared`: its scan with infrared
@@ -295,6 +316,8 @@ class Run:
 
     def quit(self) -> dict:
         def make(io, name):
+            if name in ("ejected", "started, holder out"):
+                return quit_seq.Quit135i(io, self.sleep, self.clock, ejected=True, holder=bool(io.read_reg(0x101, BREQUEST) & LOADER))
             return quit_seq.Quit135i(io, self.sleep, self.clock, holder=name != "started", after_scan=name in SCANNED,
                                        cut=name == "scan stopped", at_slot=name == "started, holder")
 

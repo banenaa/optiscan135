@@ -26,13 +26,16 @@ STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", 
           "started": "started, waits for the holder", "started, holder in": "started, the holder pushed in but not taken in",
           "started, holder": "started, a holder in the slot", "loaded": "holder inside, ready to scan",
           "after scan": "holder inside, a scan is done", "scan stopped": "holder inside, a scan was stopped", "cold, holder": "just switched on, with a holder in it",
+          "started, holder out": "started, waits for the holder to be pushed in again",
+          "not taken in": "the rollers did not take the holder. Press Take the holder in and push it in until it stops",
+          "ejected": "the holder was ejected. Press Bring the holder out to close, then Start the scanner",
           "brought out": "the holder was moved an inch outwards. Take it if it comes easily, else move it an inch more", "other": "a state no command starts from",
           "not started": "on, not started by our driver yet", "ready": "started, at rest, ready to scan", "moving": "the motor is running",
           "away": "stopped with its carriage away from home. Switch it off, wait 30 seconds, switch it on and press Start the scanner"}
-STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
+STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder", "started, holder out", "not taken in"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan", "scan stopped"),
-               "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped"),
-               "out": ("cold, holder", "brought out"), "preview": ("loaded",),
+               "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped", "ejected", "started, holder out"),
+               "out": ("cold, holder", "brought out", "started, holder"), "preview": ("loaded",),
                "8200i-start": ("not started",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
 STOPPABLE = ("load", "scan", "infrared", "strip")   # commands the person can end: how each begins
 STOP_AT = 0.25           # the part of the pass after which "Scan and stop early" ends it

@@ -82,7 +82,7 @@ class Cold:
     model = models.OF135I
 
     def __init__(self, reg37=0x15, reg101=0x40, gpio=0x00):
-        self.regs, self.gpio, self.sent = {0x37: reg37, 0x101: reg101}, gpio, []
+        self.regs, self.gpio, self.sent = {0x37: reg37, 0x101: reg101, 0x31: 0xF7}, gpio, []
 
     def read_gpio(self, brequest=0xA0):
         return self.gpio

@@ -11,7 +11,8 @@ call, with the holder home at its end, so that an owner starts it with one butto
 - "cancel": the preview ended a quarter into its pass, as the editor's Stop does it: the chip brings the holder home.
 
 The calls, the plan of the passes (framescan.from_where), the fast moves and the files are the editor's. Each round is one
-run of passes, so each needs the holder loaded afresh. Nothing of this has run on a 135i (2026-12-21)."""
+run of passes, so each needs the holder loaded afresh. All four rounds ran on an
+owner's 135i on 2026-12-21; the plan of the passes was changed after it (framescan.ahead_of)."""
 
 from __future__ import annotations
 

@@ -342,6 +342,36 @@ def frame_runs(frames, joined=None) -> list:
     return runs
 
 
+# Why a picture of the strip does not lie on the lines its pass was sent over (worked out 2026-12-21 from the first
+# frames of a 135i, small copies of 12 lines, against its preview, and the 135's of 2026-12-13). Two things move it, on
+# both models alike: a pass at 300 dpi and the preview's speed gets CROSSING_AHEAD lines ahead of its count while the
+# motor comes up to speed, in the direction it goes, and stays ahead; and a change of direction takes up TURN_SLACK
+# lines before the holder follows. After the preview the holder is PREVIEW_AHEAD lines ahead. So the picture of a pass
+# lies `ahead_of` lines before the lines it was sent over:
+#   135i, measured: 118 (preview, crossing back, frame), -2 (another crossing back), -102 (turned forward)
+#   by these three:  115                                   0                           -104
+#   135, measured:  227 (backward from the preview), 242 (then a crossing and a frame forward); by these: 230, 241
+# FAR_END_EARLY is the first of the 135's cases, and until 2026-12-21 every pass was sent by it.
+PREVIEW_AHEAD, CROSSING_AHEAD, TURN_SLACK = 126, 115, 104
+
+
+def ahead_of(passes: list, before: list = ()) -> list:
+    """For each of `passes` of a strip, how many lines of 3600 dpi before the lines it was sent over its picture lies.
+    `before`: the passes of the run so far, the preview from the home sensor first; [] stands for that preview alone."""
+    ahead, backward, out = PREVIEW_AHEAD, False, []
+    for p in [*before[1:], *passes]:
+        way = bool(p.get("reverse"))
+        if way != backward:
+            ahead += TURN_SLACK if way else -TURN_SLACK
+            backward = way
+        out.append(ahead)
+        if p.get("dpi") == PREVIEW_DPI and p["exposure"] <= PREVIEW_AHEAD_EXPOSURE:
+            ahead += -CROSSING_AHEAD if way else CROSSING_AHEAD
+    return out[len(out) - len(passes):]
+
+
+PREVIEW_AHEAD_EXPOSURE = 1.5  # of a crossing; slower passes at 300 dpi hardly get ahead: their ramp is short
+PLAN_ROUNDS = 4
 INTO_LEAST = 32  # lines of 3600 between where the holder stands inside a frame's stretch and the frame's cut
 
 
@@ -351,10 +381,11 @@ def cut_lines(frame):
     return (w[0], w[1]) if w else None
 
 
-def frame_bounds(frames, origin: int, early: int = 0) -> list:
+def frame_bounds(frames, origin: int, early=0) -> list:
     """[first line, end] of the one stretch every pass of each of `frames` ("first_line", "lines", "sweep",
     "number") covers, in lines of 3600 dpi: its lines sent `early` lines early; frames next to each other by
-    "number", or closer than CROSS_LEAST lines, meet half way between them. Every bound lies a whole number of lines
+    "number", or closer than CROSS_LEAST lines, meet half way between them. `early` may be one number, or for every
+    frame the least and the most its passes need (from_where): the stretch then covers both. Every bound lies a whole number of lines
     of 300 dpi from line `origin` (where the holder stands, or where it starts), within the lines a pass may have."""
     per, end = 3600 // PREVIEW_DPI, session.pass_lines(3600)
     spans = [(f["first_line"], f["first_line"] + f["lines"]) for f in frames]
@@ -374,17 +405,40 @@ def frame_bounds(frames, origin: int, early: int = 0) -> list:
         return origin - (origin - line) // per * per
 
     least, most = up(LEAST_FIRST_LINE), down(end)
+    each = early if isinstance(early, list) else [(early, early)] * n
     bounds = []
     for k in range(n):
-        lo = down((spans[k - 1][1] + spans[k][0]) // 2 - early) if k and joined[k - 1] else down(spans[k][0] - early)
-        hi = down((spans[k][1] + spans[k + 1][0]) // 2 - early) if k + 1 < n and joined[k] else up(spans[k][1] - early)
+        # two frames that meet: half way, by the mean of what their passes need
+        between = lambda a, b: down((spans[a][1] + spans[b][0]) // 2 - (sum(each[a]) + sum(each[b])) // 4)
+        lo = between(k - 1, k) if k and joined[k - 1] else down(spans[k][0] - each[k][1])
+        hi = between(k, k + 1) if k + 1 < n and joined[k] else up(spans[k][1] - each[k][0])
         bounds.append([max(least, lo), min(most, hi)])
     if any(hi <= lo for lo, hi in bounds):
         raise ValueError("a frame's pass cannot lie within lines %d to %d" % (LEAST_FIRST_LINE, end))
     return bounds
 
 
-def from_where(frames, position: int | None, stay: bool = False, infrared: int | None = None) -> list:
+def from_where(frames, position: int | None, stay: bool = False, infrared: int | None = None, before: list = ()) -> list:
+    """The passes of `_from_where` (see there), each frame's stretch laid by where the pictures of its own passes will
+    lie (`ahead_of`), which depends on the crossings and turns before them: planned with FAR_END_EARLY for all, then
+    again with what that plan's passes need, until the plan stays the same. `before`: the passes of the open run so
+    far (the preview first), for a holder that has made frames since the preview. From the home sensor (`position`
+    None), or in a run that began there without a preview, every pass is sent by FAR_END_EARLY as before: nothing was
+    measured there."""
+    early, plan = FAR_END_EARLY, None
+    for _ in range(PLAN_ROUNDS):
+        new = _from_where(frames, position, stay, infrared, early)
+        if position is None or not FAR_END_EARLY or new == plan or (before and not before[0].get("preview")):
+            return new
+        plan, need = new, {}
+        for p, ahead in zip(plan, ahead_of(plan, before)):
+            if p["pass_of_frame"] >= 0 or p.get("infrared"):
+                need.setdefault(p["frame"], []).append(ahead)
+        early = [(min(need[k]), max(need[k])) for k in range(1, len(frames) + 1)]
+    return plan
+
+
+def _from_where(frames, position: int | None, stay: bool, infrared: int | None, early) -> list:
     """The passes at 3600 dpi of `frames` ("first_line", "lines", "sweep", "pixels", "number", "window" or "cut" as
     for there_and_back) for a holder that stands at line `position` of an open run (after `strip_preview`, or after
     passes of this kind that stayed): no fast move and no way home, every pass starts where the one before stopped
@@ -392,8 +446,8 @@ def from_where(frames, position: int | None, stay: bool = False, infrared: int |
     first frame's stretch and everything after is as from a holder standing there (a run of its own, with its own
     calibration: Driver.scan_frames with `stay`; written 2026-12-13, not run on the scanner).
 
-    Each frame has one stretch of the strip that every pass of it covers: its lines, sent FAR_END_EARLY lines early
-    (the picture of a pass that turned round lies that much later); frames next to each other by "number", or
+    Each frame has one stretch of the strip that every pass of it covers: its lines, sent `early` lines early (the
+    picture of a pass that turned round lies that much later; from_where works it out); frames next to each other by "number", or
     closer than CROSS_LEAST lines, meet half way between them. The holder goes first to the end of the frames
     nearer to it, then over the frames towards the other end run by run (`frame_runs`: neighbours with as many
     exposures): the first exposures over the run, the second ones back over it, the third as the first, then on to
@@ -426,7 +480,7 @@ def from_where(frames, position: int | None, stay: bool = False, infrared: int |
     home = position is None
     # from the home sensor: the grid of the bounds starts where the fast move takes the holder, the first frame's stretch
     position = frames[0]["first_line"] - FAR_END_EARLY if home else min(session.pass_lines(3600), position)
-    bounds = frame_bounds(frames, position, FAR_END_EARLY)
+    bounds = frame_bounds(frames, position, early)
     if not home:
         # a short way between the holder and the frames is scanned with the frame next to it
         if 0 < position - bounds[-1][1] < CROSS_LEAST:

@@ -37,7 +37,9 @@ from .sequence import LAMP, LOADER, MOTORENB, Aborted, Cancelled
 PIXELS = session.LINE_PIXELS  # of a stored line
 STAGES = {"cold": "cold", "warm": "cold", "warm, holder": "cold", "started": "started", "started, holder in": "started",
           "started, holder": "started", "loaded": "loaded", "after scan": "after_pass", "scan stopped": "after_pass",
+          "started, holder out": "started", "not taken in": "started", "ejected": "cold",  # start() closes the ejected session first
           "cold, holder": "other", "brought out": "other", "other": "other"}
+NOT_TAKEN = "The rollers did not take the holder. Push it in until it stops, hold it there and press Connect again."
 ONE_RUN = "a 135i takes one run of passes a session: Eject, then push the holder in again"
 
 
@@ -156,6 +158,8 @@ class Driver135i(Driver):
                 self._emit(step, "stopped")
                 if "before any write" in str(e):
                     raise Refused(str(e).replace("before any write: ", "")) from e
+                if load_seq.NOT_TAKEN in str(e):  # nothing is lost: the holder stands at the slot, Connect loads it again
+                    raise Refused(NOT_TAKEN) from e
                 raise Stopped(str(e), [tuple(pair) for pair in e.report["status"]], e.report["after"]) from e
             self._emit(step, "done")
             return r
@@ -173,6 +177,8 @@ class Driver135i(Driver):
             self._lock.release()
 
     def start(self) -> dict:
+        if of135i.stage(of135i.read_state(self.io))[0] == "ejected":  # the session the holder was ejected from is still open
+            self._vendors("quit", lambda steps: steps.quit())
         r = self._vendors("start", lambda steps: steps.start())
         waiting = []  # as Driver.start: a byte left unread would be taken for a push by the load
         while (byte := self.io.read_interrupt(300)) is not None and len(waiting) < 8:

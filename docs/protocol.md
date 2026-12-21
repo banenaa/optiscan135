@@ -3950,6 +3950,42 @@ infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model
 - **Not known** (a scanner's to answer): which of the two reg 0x101 reads; the level of the infrared white lines
   at our gain codes on another scanner; whether the infrared pass back lies on the colour as the 135's passes do.
 
+#### Everything on an owner's 135i (2026-12-21, Scanner Tester 0.8.0) **[hw]**
+
+The first owner ran every step (`local/owners/135i-schabert68/run5`; small copies of the scans, one pixel and one line in 12).
+Ran for the first time on a real 135i, each to its end: the scan with infrared (Toggle; 72398 lines, 291 s), the preview to the far
+end and the way home (46.6 s), frames backward and forward with crossings and two exposures (151 s), a frame and an infrared pass
+of its own at 1800 (80.8 s), a stop in a whole scan and in a preview, three starts, loads and quits in a row without the power
+switch, `out`. Reg 0x101 with the lamp off reads d0: the lamp bit is clear, as on the 135.
+
+What it showed, and what was written for it the same day (on made-up scanners only, never run):
+
+- **The rollers do not always take the holder**: 4 loads of 18. Reg 0x101 reads d9 to the end of the way in and f8 after it; in a
+  good load the home sensor goes out after 0.65 s (d1). The holder has not moved. The motor stop leaves 031=f7 032=1d 100=f0 101=d8
+  002=08 033=8e: the stage "not taken in". From there `load` selects the loader's sensor again (`load.LoaderSensor135i`), waits for
+  the holder and makes the warm load (`Load135i(again=True)`); before, the scanner had to be switched off. The two loads of
+  "Two loads that failed" on the 135 read the same (d9, f9, f8).
+- **A holder still being pushed** when the load reads the state (032=1b 100=70 101=f0; two loads refused) is waited for, 5 s at most.
+- **Taken out after the start** (031=ff 032=1b 100=70 101=f0, "started, holder out"): the load waits for it.
+- **Taken out of a closed scanner and put back**: reg 0x101 = d8, reg 0x32 = 07. **Closed after a stopped scan**: 101=e8. Both have the
+  standby bit of reg 0x31 low (77), which tells them from an open session, and are started as from f8.
+- **After the eject** that follows a scan (031=f7 032=9f 101=f8, "ejected"): the quit without a move closes the session
+  (`Quit135i(ejected=True)`), and the start goes on from there. In the editor Connect makes both.
+- **`out`** brought the holder out and stopped only because reg 0x32 read 1f after the move: bits 3 and 4 are set once the motor has
+  run. The scanner then reads "started, holder", and the load that followed went through.
+
+**Where the pictures of a strip lie: one rule for both models** (`framescan.ahead_of`). The three passes of the 135i lay 118 lines
+before, 2 and 102 lines after the lines they were sent over, where the 135 has a steady 230; the plan sent all of them 230 early, and
+frame 2 lost 107 lines at its edge backward and 207 forward. Two things explain it: a crossing at 300 dpi gets 115 lines ahead of its
+count while the motor comes up to speed (`scan.ramp_lag` gives 100 for it, with the other sign) and stays ahead, and a turn takes up
+104 lines before the holder follows (75 to 93 were measured between passes there and back). With 126 lines after the preview this
+gives 115, 0 and -104 for the 135i, and for the runs of the 135 of 2026-12-13 230 backward after the preview (227 measured) and 241
+forward after a crossing (242 measured). `from_where` now plans each frame's stretch by its own passes, on both models; passes back
+and forth over a frame take 104 lines more so that both have it whole. Not changed, for want of a measurement: runs that begin at the
+home sensor without a preview, the passes at 7200 (`ultra_weave`) and the preview of the frames (`preview_weave`). Not run on either
+scanner; the 135i's figures are from one run, read off copies of 12 lines a step. Its preview lies 87 to 135 lines before a whole
+pass at 3600 (the 135: 97). The infrared pass forward lay 92 lines after its colour frame backward.
+
 #### Pins that differ from one 135i to another (2026-12-21)
 
 A third owner's 135i (Apple silicon Mac, QuickScan Plus 2.8.8.1, Scanner Tester 0.5.0; `recordings/135i-jlwilliamsomaha`,

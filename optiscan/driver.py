@@ -662,6 +662,11 @@ class Driver:
         return self._strip[0].position if self.strip_open else None
 
     @property
+    def strip_passes(self) -> list:
+        """The passes the open strip's run has made (framescan.from_where, `before`); [] with none open."""
+        return list(self._strip[0].passes) if self.strip_open else []
+
+    @property
     def strip_far(self) -> bool:
         """The holder of an open strip stands at the far end: where strip_preview left it (or at the end of a whole
         pass), so the next preview can run backward from there. False with no strip open."""
