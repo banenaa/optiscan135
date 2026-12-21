@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from optiscan import driver, framescan, models, of135i, session, usbio
+from optiscan import driver, frames, framescan, models, moves, of135i, session, strip135i, usbio
 from optiscan.driver135i import Driver135i, narrowed, widened
 from test_framescan import Model135i
 
@@ -251,6 +251,66 @@ class AnInfraredPassOfItsOwn(unittest.TestCase):
         with self.assertRaises(ValueError) as no_light:   # the 135
             framescan.FramePasses(Model(), None, [{"first_line": 3338, "lines": 500, "exposure": 1, "infrared": True, "dpi": 1200}])
         self.assertIn("no infrared light", str(no_light.exception))
+
+
+class RoundsOfTheTester(unittest.TestCase):
+    """optiscan/strip135i.py: a round of the editor's passes as one command. Never run on a 135i."""
+
+    def round_(self, folder, name, io=None, **how):
+        io = io or (WithInfrared() if name == "infrared" else Scanner())
+        with mock.patch.dict(os.environ, TRIAL):
+            return io, strip135i.run(io, name, Path(folder) / "out", sleep=io.sleep, clock=io.clock, **how)
+
+    def test_every_round_ends_where_the_quit_starts(self):
+        for name in strip135i.ROUNDS:
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                before, parts = (moves.select, moves.percent), []
+                io, r = self.round_(folder, name, on_part=parts.append)
+                self.assertIn(r["stage_after"], of135i.SCANNED)
+                self.assertIn(r["stage_after"], of135i.STARTS_FROM["quit"])
+                self.assertEqual(io.status() & 0x09, 0x08)     # home, the motor off
+                self.assertEqual((moves.select, moves.percent), before)
+                self.assertEqual(parts, sorted(parts))
+                self.assertIsNone(io.step)
+                self.assertEqual(r["cancelled"], "ended on purpose" if name == "cancel" else "")
+                self.assertEqual(json.loads((Path(folder) / "out/strip.json").read_text())["stopped"], None)
+                self.assertEqual(len(list((Path(folder) / "out").glob("usb-*.log"))), 1)
+
+    def test_the_passes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _, r = self.round_(folder, "frames")
+            made = [(p["exposure"], p.get("reverse", False)) for p in r["passes"] if not p.get("crossing")]
+            self.assertEqual(made, [(2, True), (1, True), (2, False)])
+            for p, (y0, y1) in zip([p for p in r["passes"] if not p.get("crossing")], [frames.WINDOWS[n][:2] for n in (4, 1, 1)]):
+                self.assertTrue(p["at_line"] < y0 and p["at_line"] + p["lines"] + framescan.FAR_END_EARLY > y1)
+            self.assertNotIn("stay", r["passes"][-1])          # the chip brings the holder home
+        with tempfile.TemporaryDirectory() as folder:
+            _, r = self.round_(folder, "infrared")
+            self.assertEqual([p["dpi"] for p in r["passes"] if p.get("infrared")], [1800])
+
+    def test_stopped_by_the_person_among_the_frames(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seen = []
+            io, r = self.round_(folder, "frames", on_part=seen.append, cancelled=lambda: seen[-1] > 0.6)
+            self.assertEqual(r["cancelled"], "ended at the person's wish")
+            self.assertEqual(io.status() & 0x09, 0x08)
+
+    def test_nothing_from_elsewhere_or_without_the_trial(self):
+        with tempfile.TemporaryDirectory() as folder:
+            io = Scanner()
+            with self.assertRaises(driver.Refused):
+                strip135i.run(io, "preview", Path(folder) / "out", sleep=io.sleep, clock=io.clock)
+            io.regs[0x32] = 0x44
+            with self.assertRaises(driver.Refused):
+                self.round_(folder, "preview", io)
+            self.assertEqual(io.written, [])
+
+    def test_a_plan_that_is_refused_brings_the_holder_home(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(strip135i, "plan", side_effect=ValueError("no such frame")):
+            io = Scanner()
+            with self.assertRaises(ValueError):
+                self.round_(folder, "frames", io)
+            self.assertEqual(io.status() & 0x09, 0x08)
 
 
 class InfraredInTheEditorsScan(unittest.TestCase):

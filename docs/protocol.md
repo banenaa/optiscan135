@@ -4024,6 +4024,18 @@ ours did twice on the first unit.
   (`of135i.STARTS_FROM`). The file to send holds each command's log (`optiscan/runlog.py`), its `<step>.json`,
   the calibration lines and a copy of the scan with every twelfth line and pixel; the scans stay on the owner's
   disk.
+- **Scanner Tester 0.8.0** (written 2026-12-21, run only on the model of the scanner): what was still not known. The
+  start, the load and the quit three times without switching off, and two strips in a row at 1200: a start from reg
+  0x101 = f8 as our own quit leaves it, and the warm load after it, have not run on a scanner. The quit after a start with
+  the holder at the slot. The editor's own passes as one command each (`optiscan/strip135i.py`): the preview at 300 dpi
+  to the far end and home; frame 5 at exposure 2 and frame 2 at 1 and 2 on the way back; a frame in colour and by the
+  infrared light alone at 1800; the preview stopped after a quarter. They leave the scanner as a whole pass does, so the
+  quit follows.
+- **After an eject** a real unit read regs 0x31 = f7, 0x32 = 9f, 0x101 = f8 (schabert68, 2026-12-20), from which nothing
+  of ours starts. The vendor's program goes on from there: two recordings of the buttons (schabert68 2026-12-17 at 87.5 s,
+  jlwilliamsomaha at 54.0 s) have a load after its eject, with the lamp on and a whole register table before the way in
+  (reg 0x32 1f to 1d, 0x03 = 30, 0x101 dd, d5, f5, f4, then d5, dd, dc). That form is not written; a second strip goes
+  by the quit and a new start.
 - **Trial build of the app** (`TRIAL=<steps> zsh packaging/macos/build.sh`, into `local/appbuild/dist-trial`
   or `dist-x86_64-trial`): the steps are in `trial.txt` inside the application and
   `packaging/optiscan_app.py` puts them into `OPTISCAN_TRIAL` at the start. In it the editor drives a 135i

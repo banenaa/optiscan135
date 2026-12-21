@@ -46,7 +46,7 @@ CUT_FROM_DPI = 6  # a scan is stopped no earlier than a sixth of an inch into it
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan", "scan stopped"),
                "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped"),
-               "out": ("cold, holder", "brought out")}
+               "out": ("cold, holder", "brought out"), "preview": ("loaded",)}  # "preview": optiscan/strip135i.py, the scanner tester's
 SCANNED = ("after scan", "scan stopped")  # the holder home after a pass
 
 
@@ -115,6 +115,8 @@ def stage(state: dict) -> tuple[str, str]:
 
 class Run:
     """One step on one scanner: the checks, the log, the files."""
+
+    split = True  # pass.raw and infrared.raw are made of a scan with infrared; the scanner tester keeps the lines as they came
 
     def __init__(self, io, out: Path, sleep=time.sleep, clock=time.monotonic, say=print, environ=None):
         self.io, self.out, self.sleep, self.clock, self.say, self.environ = io, Path(out), sleep, clock, say, environ
@@ -275,7 +277,7 @@ class Run:
                     **({"infrared": "toggle"} if infrared else {})}, indent=1))
         lines = got[0] // shape.line_bytes
         split = None
-        if infrared and lines >= 2:
+        if infrared and lines >= 2 and self.split:
             try:  # the scan is on disk in any case: where numpy is missing (the scanner tester) toggle.raw is all
                 import numpy as np
                 from .picture import infrared as picture

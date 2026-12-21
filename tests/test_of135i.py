@@ -139,7 +139,7 @@ class StepsOnRecordings(unittest.TestCase):
             r = run.load(5)
             self.assertIsNone(r["stopped"])
             self.assertAlmostEqual(r["forward_seconds"], 1.6, delta=0.02)
-            logs = sorted(Path(d).glob("usb-*.log"))
+            logs = sorted(Path(d).glob("usb-*.log"), key=lambda p: p.name.split("-")[-1])  # by step: the second may change between them
             self.assertEqual([p.name.split("-")[-1] for p in logs], ["load.log", "start.log"])
             logged = outs(trace_io.load(logs[1])) + outs(trace_io.load(logs[0]))
             recorded_items = trace_io.load(OPEN1)
@@ -162,7 +162,7 @@ class StepsOnRecordings(unittest.TestCase):
             self.assertEqual(of135i.stage(io.regs)[0], "started, holder in")
             r = run.load(5)
             self.assertIsNone(r["stopped"])
-            logs = sorted(Path(d).glob("usb-*.log"))
+            logs = sorted(Path(d).glob("usb-*.log"), key=lambda p: p.name.split("-")[-1])  # by step: the second may change between them
             logged = outs(trace_io.load(logs[1])) + outs(trace_io.load(logs[0]))
             recorded_items = trace_io.load(OPEN1)
             quit_at = max(i for i, item in enumerate(recorded_items) if item[1:] == ("OUT", 0x83, 0, bytes([0x03, 0x00])))

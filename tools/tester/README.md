@@ -78,7 +78,7 @@ paper scanner; such a device is tested as unknown.
 ## Files
 
 `plan.py` models, programs and the texts of the steps; `run.py` the state of a test, the check of a recording, the archive;
-`infrared.py` whether a 135i's recording holds infrared; `drive.py` the trials of OptiScan's own driver on a 135i and an 8200i;
+`infrared.py` whether a 135i's recording holds infrared; `drive.py` the trials of OptiScan's own driver on a 135i (`optiscan/of135i.py`, `optiscan/strip135i.py`) and an 8200i;
 `mac.py` USB list, program copy and start; `windows.py` and `pcap.py` the same for Windows; `server.py` requests; `static/` the page; `entry.py` the window.
 Tests: `tests/test_tester.py`.
 
@@ -98,6 +98,16 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
+- **0.8.0** (2026-12-21). What is still not known of the 135i, in thirteen steps; about 45 minutes with all of them, and
+  they can be made in several sittings. New: the start, the load and the way out three times without switching off
+  (the load stopped in two of five tries on one scanner); a start with the holder in the slot and closed again; two
+  strips in a row at 1200; and OptiScan's own passes (`optiscan/strip135i.py`, the calls the editor makes): a
+  preview to the far end and home, a preview and two frames on the way back at exposures 1 and 2, a frame and its
+  infrared alone at 1800, a preview stopped early. The driver inside has the repairs of 2026-12-20 and 21: the scan with
+  infrared waits for the chip after its white lines; quit, eject and load take the states real scanners were found in; the
+  holder in the slot is taken out and pushed in again for a unit that sends no signal. After an eject the scanner has to be
+  switched off: the load after it is not written. The Mac program carries numpy now. The 8200i's trials are unchanged.
+  Run only on the made-up scanner.
 - **0.7.2** (2026-12-20). A scan of a 135i can be stopped: the button **Stop the scan**, also in the scan with
   infrared, and a step of its own, **Scan and stop early**, that ends a scan at 3600 after a quarter of it. The driver
   ends the pass as Plustek's program does and the scanner brings the holder home. It has not run on a 135i yet.

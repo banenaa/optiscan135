@@ -2,14 +2,25 @@
 # Builds "OptiScan Scanner Tester.app" into local/testerbuild/dist and packs it as a zip beside it.
 # usage: zsh tools/tester/build.sh      (PYTHON=<python with pyinstaller and pywebview>, default local/appbuild/venv)
 # The recorder inside is for both kinds of Mac; the application is for the kind it is built on, or for the one ARCH names
-# (ARCH=x86_64 on a Mac with Apple silicon; needs a universal Python, such as the one of python.org).
+# (ARCH=x86_64 on a Mac with Apple silicon: run under Rosetta in local/appbuild/venv-x86_64, made as packaging/macos/build.sh
+# says, because numpy comes for one kind of Mac at a time; the tools of Xcode are reached as that build does).
 set -e
 ROOT=${0:A:h:h:h}
 cd "$ROOT"
-PY=${PYTHON:-local/appbuild/venv/bin/python}
 B="$ROOT/local/testerbuild"
 NAME="OptiScan Scanner Tester"
 ARCH=${ARCH:-$(uname -m)}
+if [[ $ARCH == x86_64 && $(uname -m) == arm64 ]]; then
+  PY=(arch -x86_64 ${PYTHON:-local/appbuild/venv-x86_64/bin/python})
+  TOOLS=local/appbuild/tools-arm64; mkdir -p $TOOLS
+  for t in lipo codesign otool install_name_tool strip; do
+    print -r -- "#!/bin/sh
+exec arch -arm64 /usr/bin/$t \"\$@\"" > $TOOLS/$t; chmod +x $TOOLS/$t
+  done
+  export PATH="$ROOT/$TOOLS:$PATH"
+else
+  PY=(${PYTHON:-local/appbuild/venv/bin/python})
+fi
 mkdir -p "$B"
 clang -arch x86_64 -arch arm64 -mmacosx-version-min=10.13 -dynamiclib -O1 \
     -o "$B/libusbtrace-universal.dylib" tools/usbtrace/usbtrace.c -framework IOKit -framework CoreFoundation
@@ -24,7 +35,8 @@ $PY -m PyInstaller --noconfirm --clean --windowed --target-arch "$ARCH" --name "
     --paths "$ROOT" --add-data "$ROOT/tools/tester/static:static" --add-data "$B/THIRD-PARTY-NOTICES.txt:." \
     --add-data "$B/libusbtrace-universal.dylib:." --add-binary "$B/libusb-1.0.dylib:." \
     --hidden-import usb.backend.libusb1 --hidden-import optiscan.of135i --hidden-import optiscan.driver8200i --hidden-import optiscan.toggle \
-    --exclude-module numpy --exclude-module PIL --exclude-module onnxruntime --exclude-module tkinter \
+    --hidden-import optiscan.strip135i --hidden-import optiscan.picture.wide --hidden-import numpy \
+    --exclude-module PIL --exclude-module onnxruntime --exclude-module tkinter \
     --distpath "$B/dist" --workpath "$B/work" --specpath "$B" tools/tester/entry.py >"$B/build.log" 2>&1 ||
     { tail -20 "$B/build.log"; exit 1; }
 codesign --force --deep -s - "$B/dist/$NAME.app"

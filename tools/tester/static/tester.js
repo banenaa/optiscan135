@@ -119,7 +119,7 @@ function programStep() {
   return [el("p", {}, windows() ? "Choose the one you normally scan with." : "Choose the one you normally scan with. For each recording the tester makes a copy of it, records the copy and deletes it when the recording has ended. The installed program itself is not changed, but the copy may share its settings and licence."),
     el("div", { class: "choices" }, ...seen.programs.map((p) => el("button", { type: "button", class: "choice", onclick: () => act("program", { path: p.path }, goNext) },
       el("span", {}, el("b", {}, p.name), p.kind === "OptiScan driver" ? el("span", { class: "tag" }, "New") : null,
-        p.kind === "OptiScan driver" ? el("small", {}, el("br"), "Nothing is recorded: the commands of our own driver are sent to the scanner one at a time, each when you press its button. No scanner of this model has run them yet.") : null),
+        p.kind === "OptiScan driver" ? el("small", {}, el("br"), "Nothing is recorded: the commands of our own driver are sent to the scanner one at a time, each when you press its button. Some of them have not run on a scanner of this model yet, so please stay beside it.") : null),
       el("small", {}, p.version)))), noSilverFast, el("div", { class: "row" }, again)];
 }
 
@@ -179,7 +179,7 @@ function driveStep(step) {
   const r = result(step.id), runs = r.runs || [], seen = r.stage, name = (c) => state.command_names[c];
   const warn = el("p", { class: "dim" }, "If the scanner grinds or knocks, or the motor does not stop, switch it off with its button.");
   if (state.busy === "drive") {
-    const c = state.command, scan = c.startsWith("scan") || c === "infrared";
+    const c = state.command, scan = c.startsWith("scan") || c.startsWith("strip") || c === "infrared";
     return [el("div", { class: "live" }, el("b", {}, `${name(c)}…`),
       c === "load" ? "Push the holder gently into the slot until the scanner pulls it in." : scan ? el("progress", { id: "progress", max: 1, value: state.progress, "aria-label": "Progress" }) : null),
       c === "stage" ? null : warn, state.stoppable ? el("div", { class: "row" }, button(c === "load" ? "Cancel the wait" : "Stop the scan", () => act("stop"))) : null];
@@ -197,7 +197,9 @@ function driveStep(step) {
     ? el("p", {}, el("b", {}, `${name(last.command)} stopped half-way. `), "The scanner did not answer as in the recordings, so nothing more was sent. If the motor still runs or the holder is stuck, switch the scanner off. Please write below what you saw and heard.")
     : el("p", {}, el("b", {}, "Nothing was sent to the scanner. "), `${name(last.command)} does not start from where the scanner stands. Read the state again, or start this step afresh: switch the scanner off, wait half a minute and switch it on.`));
   const buttons = el("div", { class: "row" }, ...step.commands.map((c) => send(c, c === fitting[0] && r.status !== "check")), send("stage", !fitting.length && r.status !== "check"), button("Skip", () => act("skip", { step: step.id }, goNext)));
-  const body = [todo(step), now, table, notice, buttons];
+  const ends = runs.filter((x) => x.command === step.commands.at(-1) && x.result === "done").length;
+  const rounds = step.rounds > 1 ? el("p", { id: "rounds" }, ends < step.rounds ? `Round ${ends + 1} of ${step.rounds}.` : `All ${step.rounds} rounds are done.`) : null;
+  const body = [todo(step), rounds, now, table, notice, buttons];
   if (runs.length && ["check", "done"].includes(r.status)) {
     const note = el("textarea", { id: "note", value: r.note || "", maxLength: 2000 });
     const radio = (value, text) => el("label", {}, el("input", { type: "radio", name: "odd", value, checked: r.odd === (value === "yes") }), text);

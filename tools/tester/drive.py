@@ -13,10 +13,13 @@ from pathlib import Path
 
 # command of a trial -> the driver's step it stands for (optiscan/models.py: STEPS)
 GATE = {"start": "start", "load": "load", "scan:1200": "scan", "scan:3600": "scan", "scan:cancel": "scan", "infrared": "infrared", "eject": "eject", "quit": "quit", "out": "out",
+        "strip:preview": "preview", "strip:frames": "preview", "strip:infrared": "preview", "strip:cancel": "preview",
         "start8200": "8200i-start", "scan8200:600": "8200i-scan", "scan8200:1200": "8200i-scan",
         "scan8200:3600": "8200i-scan", "scan8200:cancel": "8200i-scan", "scan8200:infrared": "8200i-infrared"}
+OPENS = {"preview": "preview,frames"}   # the lock opened for a command, where it is more than its step (a strip: the pass and the way back)
 NAMES = {"stage": "Read the state", "start": "Start the scanner", "load": "Take the holder in", "scan:1200": "Scan at 1200 dpi",
          "scan:3600": "Scan at 3600 dpi", "scan:cancel": "Scan and stop early", "infrared": "Scan with infrared", "eject": "Eject the holder", "quit": "Bring the holder out", "out": "Move the holder an inch out",
+         "strip:preview": "Make a preview", "strip:frames": "Scan two frames", "strip:infrared": "Scan a frame and its infrared", "strip:cancel": "Preview and stop early",
          "start8200": "Start the scanner", "scan8200:600": "Scan a preview", "scan8200:1200": "Scan at 1200 dpi",
          "scan8200:3600": "Scan at 3600 dpi", "scan8200:cancel": "Scan and stop early", "scan8200:infrared": "Scan with infrared"}
 STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", "warm, holder": "closed by a program, a holder in the slot",
@@ -29,9 +32,9 @@ STAGES = {"cold": "just switched on", "warm": "closed by a program, no holder", 
 STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "started, holder in", "started, holder"), "scan": ("loaded",),
                "infrared": ("loaded",), "eject": ("loaded", "after scan", "scan stopped"),
                "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped"),
-               "out": ("cold, holder", "brought out"),
+               "out": ("cold, holder", "brought out"), "preview": ("loaded",),
                "8200i-start": ("not started",), "8200i-scan": ("ready",), "8200i-infrared": ("ready",)}
-STOPPABLE = ("load", "scan", "infrared")   # commands the person can end: how each begins
+STOPPABLE = ("load", "scan", "infrared", "strip")   # commands the person can end: how each begins
 STOP_AT = 0.25           # the part of the pass after which "Scan and stop early" ends it
 WHOLE = 16_000_000       # a scan of an 8200i up to this size goes into the file as it is, a larger one by every third pixel
 WAIT_FOR_HOLDER = 90.0   # seconds the load waits for the holder to be pushed in
@@ -62,8 +65,25 @@ def small(raw: Path, pixels: int, target: Path, first: int = 0, every: int = SMA
             "lines_step": lines_step}
 
 
+def small_strip(folder: Path) -> list[dict]:
+    """The small copies of a round over a strip (optiscan/strip135i.py), all at 300 dots an inch across: the preview
+    with every line it has, the frames and the infrared pass with as many lines an inch."""
+    out = []
+    for raw in sorted([*folder.glob("preview/pass.raw"), *folder.glob("frames/frame-*.raw")]):
+        about = raw.with_suffix(".json")
+        if raw.name.endswith("-sensor.raw") or not about.is_file():   # a pass that was cut short
+            continue
+        said = json.loads(about.read_text())
+        name = "small-preview.raw" if raw.parent.name == "preview" else f"small-{raw.name}"
+        out.append({**small(raw, said["line_pixels"], folder / name, 0, SMALL, max(1, said.get("dpi", 3600) // 300)), "dpi": said.get("dpi", 3600)})
+    (folder / "small.json").write_text(json.dumps(out, indent=1))
+    return out
+
+
 def smalls(folder: Path) -> list[dict]:
     """The small copies of what a scan left in `folder`; the whole scan stays there and is not sent."""
+    if (folder / "strip.json").is_file():
+        return small_strip(folder)
     try:
         about = json.loads((folder / "pass.json").read_text())
     except (OSError, ValueError):
@@ -124,11 +144,14 @@ class Real:
             return {"result": "refused", "text": f"this command is not for an {io.model.name}", "seconds": 0.0}
         said: list[str] = []
         before, t0 = os.environ.get(models.TRIAL_VARIABLE), time.time()
-        os.environ[models.TRIAL_VARIABLE] = GATE[command]
+        os.environ[models.TRIAL_VARIABLE] = OPENS.get(GATE[command], GATE[command])
         try:
             if io.model is models.OF8200I:
                 return self._run_8200i(io, command, out, progress, cancelled)
+            if command.startswith("strip:"):
+                return self._run_strip(io, command.partition(":")[2], out, progress, cancelled)
             run = of135i.Run(io, out, say=said.append)
+            run.split = False   # the lines go into the file as they came; two more files of 1 GB would stay on the owner's disk
 
             def wait(io, seconds, found=None):
                 end = time.monotonic() + seconds
@@ -168,6 +191,20 @@ class Real:
                 os.environ[models.TRIAL_VARIABLE] = before
             io.close()
 
+    @staticmethod
+    def _run_strip(io, what: str, out: Path, progress, cancelled) -> dict:
+        """A round of the editor's own passes on a 135i (optiscan/strip135i.py)."""
+        from optiscan import strip135i
+        from optiscan.driver import Refused, Stopped
+        t0 = time.time()
+        try:
+            r = strip135i.run(io, what, out, progress, cancelled)
+        except (Refused, Stopped) as e:
+            sent = isinstance(e, Stopped) or (out / "preview").is_dir()
+            return {"result": "stopped" if sent else "refused", "text": str(e), "after": getattr(e, "stage_after", None), "seconds": time.time() - t0}
+        early = r["cancelled"]
+        lines = {"lines": r["preview_lines"] + r.get("frame_lines", 0), "of_lines": r["preview_lines"] + r.get("of_frame_lines", 0)} if "preview_lines" in r else {}
+        return {"result": "ended" if early and early != "ended on purpose" else "done", "text": early, "after": r["stage_after"], "seconds": time.time() - t0, **lines}
 
     @staticmethod
     def _run_8200i(io, command: str, out: Path, progress, cancelled) -> dict:
@@ -192,7 +229,8 @@ class Pretend:
     """A made-up 135i or 8200i that goes from stage to stage as the commands say."""
 
     AFTER = {"start": "started", "load": "loaded", "scan:1200": "after scan", "scan:3600": "after scan", "scan:cancel": "scan stopped", "infrared": "after scan",
-             "eject": "started", "quit": "warm", "out": "brought out", "start8200": "ready"}
+             "strip:preview": "after scan", "strip:frames": "after scan", "strip:infrared": "after scan", "strip:cancel": "scan stopped",
+             "eject": "other", "quit": "warm, holder", "out": "brought out", "start8200": "ready"}
 
     def __init__(self, seconds: float = 0.0, product: int = 0x1436):
         self.stage, self.seconds, self.stops = "not started" if product == 0x1825 else "cold", seconds, set()   # `stops`: commands that stop half-way
@@ -210,7 +248,7 @@ class Pretend:
         (out / f"usb-{time.strftime('%Y%m%d-%H%M%S')}-{GATE[command]}.log").write_text("NOTE pretend\n")
         for i in range(10):
             time.sleep(self.seconds / 10)
-            if progress and (command.startswith("scan") or command == "infrared"):
+            if progress and (command.startswith(("scan", "strip")) or command == "infrared"):
                 progress((i + 1) / 10)
         if command in self.stops:
             self.stage = "away" if "8200" in command else "other"
@@ -220,6 +258,12 @@ class Pretend:
             lines = 48 if command == "infrared" else 24
             (out / ("toggle.raw" if command == "infrared" else "pass.raw")).write_bytes(bytes(lines * 24 * 6))
             (out / "pass.json").write_text(json.dumps({"line_pixels": 24}))
+        if command.startswith("strip"):
+            for name, dpi in (("preview/pass", 300), *((("frames/frame-1", 3600),) if command in ("strip:frames", "strip:infrared") else ())):
+                (out / name).parent.mkdir(exist_ok=True)
+                (out / f"{name}.raw").write_bytes(bytes(24 * 24 * 6))
+                (out / f"{name}.json").write_text(json.dumps({"line_pixels": 24, "dpi": dpi}))
+            (out / "strip.json").write_text(json.dumps({"round": command.partition(":")[2]}))
         if command.startswith("scan8200"):
             (out / "pass.raw").write_bytes(bytes(24 * 24 * 6))
             (out / "pass.json").write_text(json.dumps({"line_pixels": 24, "window": {}, "dpi": 600}).replace("{}", '{"dpi": 600}'))

@@ -15,7 +15,7 @@ from pathlib import Path
 from . import drive, infrared, plan
 from .mac import Problem, Unread
 
-VERSION = "0.7.2"
+VERSION = "0.8.0"
 END_SECONDS = 20                            # a program that was asked to quit and has not is stopped after this long
 FREE_GB = 10
 OFF_SECONDS = 30
@@ -167,8 +167,9 @@ class Run:
     def _own(self) -> list[Path]:
         """What the trials of OptiScan's own driver left, without the scans themselves (their small copies go)."""
         folders = {r["folder"] for result in self.data["results"].values() for r in result.get("runs", []) if r.get("folder")}
-        return [p for name in sorted(folders) for p in sorted((self.folder / name).glob("*"))
-                if p.is_file() and p.name not in ("pass.raw", "toggle.raw", "infrared.raw")]
+        return [p for name in sorted(folders) for p in sorted((self.folder / name).rglob("*"))
+                if p.is_file() and (p.suffix != ".raw" or p.name.startswith("small-"))
+                and not (p.parent.name == "frames" and p.suffix == ".bin")]   # a strip's calibration lines, in preview/ already
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -512,7 +513,8 @@ class Run:
                 result = self.data["results"].setdefault(step.id, {})
                 runs = [*result.get("runs", []), {"command": command, "at": time.time(), **got}]
                 done = {r["command"] for r in runs if r["result"] == "done"}
-                whole = step.commands[-1] in done and all(c in done for c in step.commands if not c.startswith("start"))
+                ends = sum(r["command"] == step.commands[-1] and r["result"] == "done" for r in runs)
+                whole = ends >= step.rounds and all(c in done for c in step.commands if not c.startswith("start"))
                 status = "check" if whole or got["result"] == "stopped" else "part"
                 result.update(runs=runs, status=status)
                 self.save()
@@ -599,7 +601,7 @@ class Run:
                 z.writestr(f"{name}/state.json", self._private(json.dumps(self.data, indent=1), words=False))
                 taken = set()
                 for path in files + own + pictures:
-                    inside = f"{path.parent.name}/{path.name}" if path in own else path.name
+                    inside = path.relative_to(self.folder).as_posix() if path in own else path.name
                     if path in pictures:
                         n = 2
                         while inside in taken:

@@ -392,7 +392,8 @@ class TestOurDriverOnA135i(TesterCase):
 
     def test_the_steps(self):
         steps = self.run_.steps()
-        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "low", "plain", "infrared", "cancel", "stuck", "pack"])
+        self.assertEqual([s.id for s in steps], ["scanner", "program", "cycle", "state", "moves", "again", "slot", "low", "plain", "infrared", "cancel",
+                                                 "strip", "frames", "light", "stopstrip", "stuck", "pack"])
         commands = {s.id: s.commands for s in steps if s.kind == "drive"}
         self.assertEqual(commands["state"], ("stage",))
         self.assertEqual(commands["infrared"], ("start", "load", "infrared", "quit"))
@@ -421,22 +422,44 @@ class TestOurDriverOnA135i(TesterCase):
             self.assertEqual((result["runs"][-1]["result"], result["stage"]["stage"], result["status"]), ("done", after, "part"))
         self.assertEqual(result["runs"][-1]["small"][0]["lines"], 2)
         result = self.drive("low", "quit")
-        self.assertEqual((result["status"], result["stage"]["stage"]), ("check", "warm"))
+        self.assertEqual((result["status"], result["stage"]["stage"]), ("part", "warm, holder"))   # one strip of two
+        for command in ("start", "load", "scan:1200", "quit"):
+            self.assertEqual(result["status"], "part")
+            result = self.drive("low", command)
+        self.assertEqual(result["status"], "check")
         with self.assertRaises(Problem):
             self.run_.drive("low", "infrared")   # not a command of this step
         self.run_.answer("low", False, "as usual")
         self.assertEqual(self.run_.data["results"]["low"]["status"], "done")
-        self.assertIn("Scan at 1200 dpi, scan:1200: done", self.run_.report())
+        self.assertIn("Two strips in a row at 1200 dpi, scan:1200: done", self.run_.report())
 
     def test_a_scan_that_stops_early(self):
-        for command, after in (("start", "started"), ("load", "loaded"), ("scan:cancel", "scan stopped"), ("quit", "warm")):
+        for command, after in (("start", "started"), ("load", "loaded"), ("scan:cancel", "scan stopped"), ("quit", "warm, holder")):
             result = self.drive("cancel", command)
             self.assertEqual((result["runs"][-1]["result"], result["stage"]["stage"]), ("done", after))
         self.assertEqual(result["status"], "check")
-        for command in ("scan:1200", "scan:3600", "infrared", "scan8200:600", "load"):
+        for command in ("scan:1200", "scan:3600", "infrared", "scan8200:600", "load", "strip:preview", "strip:frames"):
             self.assertTrue(command.startswith(drive.STOPPABLE))
         for command in ("start", "quit", "eject", "out", "start8200"):
             self.assertFalse(command.startswith(drive.STOPPABLE))
+
+    def test_the_rounds_over_a_strip(self):
+        for step, command, small in (("strip", "strip:preview", ["small-preview.raw"]), ("frames", "strip:frames", ["small-frame-1.raw", "small-preview.raw"])):
+            for c in ("start", "load", command, "quit"):
+                result = self.drive(step, c)
+                self.assertEqual(result["runs"][-1]["result"], "done")
+            self.assertEqual(result["status"], "check")
+            scan = next(r for r in result["runs"] if r["command"] == command)
+            self.assertEqual(sorted(s["file"] for s in scan["small"]), small)
+            sent = {p.relative_to(self.run_.folder / scan["folder"]).as_posix() for p in self.run_._own() if scan["folder"] in p.parts}
+            self.assertTrue({"strip.json", "preview/pass.json", *small} <= sent)
+            self.assertFalse([p for p in sent if p.endswith(".raw") and not p.startswith("small-")])   # the scans stay
+
+    def test_three_rounds_without_switching_off(self):
+        for n in range(3):
+            for command in ("start", "load", "quit"):
+                result = self.drive("again", command)
+            self.assertEqual(result["status"], "check" if n == 2 else "part")
 
     def test_a_command_from_the_wrong_place_sends_nothing(self):
         result = self.drive("moves", "load")   # the scanner is cold
