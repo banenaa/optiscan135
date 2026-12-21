@@ -50,7 +50,10 @@ class Pins(unittest.TestCase):
         self.assertEqual(start.start_kind_135i(0x00, 0x14, 0x40), "cold")
         self.assertEqual(start.start_kind_135i(0x00, 0x14, 0xD0), "warm")
         self.assertEqual(start.start_kind_135i(0x00, 0xB4, 0xF8), "warm, holder")
-        for reg37, reg101 in ((0x34, 0xF0), (0x74, 0xD0), (0x16, 0x40)):  # a holder pulled out by hand; bit 6; bit 1
+        # the holder taken out after it came out (f0, e0), and bit 6 of reg 0x37 kept after scans (74)
+        for reg37, reg101 in ((0x34, 0xF0), (0x74, 0xD0), (0x74, 0xE0)):
+            self.assertEqual(start.start_kind_135i(0x00, reg37, reg101), "warm")
+        for reg37, reg101 in ((0x16, 0x40), (0x34, 0xB0)):  # bit 1 of reg 0x37; reg 0x101 on no recording
             with self.assertRaises(ValueError):
                 start.start_kind_135i(0x00, reg37, reg101)
 
@@ -59,8 +62,12 @@ class Pins(unittest.TestCase):
         for state, name in (
             ({**base, "037": 0x14, "031": 0x7E, "032": 0x03, "101": 0x40}, "cold"),
             ({**base, "037": 0x34, "031": 0x7E, "032": 0x03, "101": 0xD0}, "warm"),
+            ({**base, "037": 0x34, "031": 0x7E, "032": 0x1B, "101": 0xF0}, "warm"),
             ({**base, "037": 0x14, "031": 0xFE, "032": 0x03, "101": 0xD0}, "started"),
+            ({**base, "037": 0x34, "031": 0xFE, "032": 0x43, "101": 0xD0}, "started"),  # what its program polls
+            ({**base, "037": 0x34, "031": 0xFE, "032": 0x5B, "101": 0xD0}, "started"),
             ({**base, "037": 0x14, "031": 0xFE, "032": 0x07, "101": 0xD8}, "started, holder in"),
+            ({**base, "037": 0x34, "031": 0xFE, "032": 0x1F, "101": 0xD8}, "started, holder in"),
             ({**base, "037": 0x14, "031": 0xFE, "032": 0x05, "101": 0xD8}, "loaded"),
         ):
             with self.subTest(name):
@@ -97,32 +104,44 @@ class AHolderFoundByReading(unittest.TestCase):
 @recorded
 class TheThirdUnitsRecordings(unittest.TestCase):
     def test_starts(self):
-        for name, kind, status in (("open", "warm", [0xD0, 0xD8, 0xD0]), ("plain", "warm", [0xD0, 0xD8, 0xD0]),
-                                   ("infrared", "warm, holder", [0xF8, 0xD8, 0xD9, 0xF9, 0xF8]),
-                                   ("low", "warm, holder", [0xF8, 0xD8, 0xD9, 0xF9, 0xF8])):
+        plain, home, holder = [0xD0, 0xD8, 0xD0], [0xD0, 0xD9, 0xD8, 0xD0], [0xF8, 0xD8, 0xD9, 0xF9, 0xF8]
+        for name, kind, status in (("open", "warm", plain), ("plain", "warm", plain),
+                                   ("infrared", "warm, holder", holder), ("low", "warm, holder", holder),
+                                   # the holder taken out after it came out: reg 0x101 = f0 (e0 for buttons)
+                                   ("top", "warm", [0xF0] + plain), ("bw", "warm", [0xF0] + plain),
+                                   ("slides", "warm", [0xF0] + plain), ("ladder", "warm", [0xF0] + plain),
+                                   ("empty", "warm", [0xF0] + plain),
+                                   # a scan stopped before: back to the home sensor first
+                                   ("cancel", "warm", [0xF0] + home), ("buttons", "warm", [0xE0] + home)):
             with self.subTest(name):
                 io, result = started(name)
                 self.assertEqual(result["kind"], kind)
                 self.assertEqual([v for _, v in result["status"]], status)
                 if kind == "warm, holder":
                     self.assertAlmostEqual(result["move_seconds"], 1.6, delta=0.03)
+                if status[-3:] == home[-3:]:
+                    self.assertAlmostEqual(result["move_seconds"], 0.23, delta=0.02)
 
-    def test_states_not_on_record_are_refused_before_any_write(self):
-        for name in ("top", "ladder", "buttons"):  # a holder pulled out by hand (0x101 = f0), reg 0x37 = 74
+    def test_loads(self):
+        # the program found the holder by its poll of reg 0x32 (no interrupt byte came) and loaded 0.5 s later
+        for name, found in (("plain", 59.6225), ("top", 18.2255), ("bw", 36.2085), ("slides", 40.7163),
+                            ("ladder", 29.0187), ("empty", 29.0449), ("cancel", 52.6714), ("buttons", 17.5668)):
             with self.subTest(name):
                 io = ProgramPolls(LOGS[name])
-                with self.assertRaises(Aborted):
-                    start.cold_start(io, sleep=io.sleep, clock=io.clock)
-                self.assertFalse(any(item[0] == "OUT" for item in io.sent))
+                io.seek(found + 0.5 - load.PAUSE_AFTER_SIGNAL - 0.05)
+                io.sleep(load.PAUSE_AFTER_SIGNAL)
+                result = load.Load135i(io, io.sleep, io.clock, moved=name in ("cancel", "buttons")).run()
+                self.assertEqual([v for _, v in result["status"]], [0xD8, 0xD9, 0xD1, 0xF1, 0xF0, 0xD1, 0xD9, 0xD8])
+                self.assertAlmostEqual(result["forward_seconds"], 1.60, delta=0.02)
+                self.assertEqual(io.sent.count(("OUT", *START)), 2)
 
-    def test_load(self):
-        io = ProgramPolls(LOGS["plain"])
-        io.seek(59.6225)  # the program found the holder by its poll of reg 0x32 here; no interrupt byte came
-        io.sleep(load.PAUSE_AFTER_SIGNAL)
-        result = load.load(io, sleep=io.sleep, clock=io.clock)
-        self.assertEqual([v for _, v in result["status"]], [0xD8, 0xD9, 0xD1, 0xF1, 0xF0, 0xD1, 0xD9, 0xD8])
-        self.assertAlmostEqual(result["forward_seconds"], 1.60, delta=0.02)
-        self.assertEqual(io.sent.count(("OUT", *START)), 2)
+    def test_what_the_load_reads_after_these_starts(self):
+        regs = load.AFTER_START_REGS
+        state = dict(zip(regs, load.AFTER_START_135I))
+        for change in ({0x32: 0x1F}, {0x02: 0x1C}, {0x31: 0xF6}):
+            with self.subTest(change):
+                self.assertIsNone(load.after_start_problem_135i(tuple({**state, **change}[r] for r in regs)))
+        self.assertIsNotNone(load.after_start_problem_135i(tuple({**state, 0x02: 0x18}[r] for r in regs)))
 
     def test_quits(self):
         for name, cut in (("plain", False), ("infrared", False), ("empty", False), ("cancel", True)):

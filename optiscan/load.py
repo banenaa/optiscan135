@@ -38,7 +38,7 @@ import time
 from . import models, motor_tables, moves
 from .sequence import (
     BUFEMPTY, FEEDFSH, HOME_SENSOR, LAMP, LOADER, LOADER_INTERRUPT, MOTORENB, PAUSE_AFTER_STOP,
-    PWRBIT, REG31, REG_STATUS, SCANFSH, STATUS_IDLE, TABLE_ADDRESSES, Aborted, Sequence, differences, same_unit,
+    PWRBIT, REG31, REG32_135I_KEPT, REG_STATUS, SCANFSH, STATUS_IDLE, TABLE_ADDRESSES, Aborted, Sequence, differences, same_unit,
     unit_variants,
 )
 from .tables import BASE_REGS, EXT_REGS
@@ -256,6 +256,10 @@ REG32_135I = 0x07  # reg 0x32 of a 135i started from power-on, with a holder at 
 AFTER_START_135I = (0x22, 0x78, 0x00, 0x00, REG31, REG32_135I, REG100, STATUS_IDLE)
 REG32_135I_WARM = 0x1F  # reg 0x32 after the start of a scanner the program had closed on, the holder at the slot
 AFTER_WARM_START_135I = (0x22, 0x18, 0x00, 0x00, REG31, REG32_135I_WARM, REG100, STATUS_IDLE | FEEDFSH)
+# Reg 0x02 after the start's move home (start.ColdStart135i._home_move), and the bits of reg 0x32 a session leaves
+# set (sequence.REG32_135I_KEPT): a third unit, 2026-12-20. After the move home the program writes the way in as the long
+# line it writes after the start-up move.
+REG02_135I_MOVED_HOME = 0x1C
 _VENDOR_RAMP = ((0xAE, 0x00), (0xAF, 0xFF))
 
 
@@ -267,6 +271,12 @@ def after_start_problem_135i(state: tuple, warm: bool = False) -> str | None:
     i = AFTER_START_REGS.index(0x31)
     if same_unit(0x31, state[i], REG31):  # the pins of the unit (sequence.UNIT_PINS)
         state = (*state[:i], REG31, *state[i + 1:])
+    if not warm:
+        i, j = AFTER_START_REGS.index(0x32), AFTER_START_REGS.index(0x02)
+        if state[i] == REG32_135I | REG32_135I_KEPT:
+            state = (*state[:i], REG32_135I, *state[i + 1:])
+        if state[j] == REG02_135I_MOVED_HOME:
+            state = (*state[:j], AFTER_START_135I[j], *state[j + 1:])
     differ = differences(AFTER_START_REGS, state, AFTER_WARM_START_135I if warm else AFTER_START_135I)
     return "the scanner is not as the start and a holder pushed in leave it: " + differ if differ else None
 
@@ -286,16 +296,18 @@ class Load135i(Load):
     move made; three recordings): reg 0x101 reads f8 and reg 0x32 1f before the moves, the registers of the way
     in are the long line of the way back, and after the four writes that follow the load the program only reads
     regs 0x31, 0x100 and 0x101. In three other recordings the program wrote a whole register table with the way
-    in and switched the lamp on (as the 135's "lamp on with the load"); that form is not written."""
+    in and switched the lamp on (as the 135's "lamp on with the load"); that form is not written.
 
-    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, warm: bool = False):
+    `moved`: after a start with no holder that made the move home (reg 0x02 = 1c): the way in is the long line."""
+
+    def __init__(self, io, sleep=time.sleep, clock=time.monotonic, warm: bool = False, moved: bool = False):
         super().__init__(io, sleep, clock)
-        self.warm = warm
+        self.warm, self.moved = warm, moved
 
     def steps(self) -> dict:
         before = STATUS_IDLE | FEEDFSH if self.warm else STATUS_IDLE
         self.expect(REG_STATUS, before)
-        self.set_bit(HOME_SENSOR, False, REG32_135I_WARM if self.warm else REG32_135I)
+        self.set_bit(HOME_SENSOR, False, REG32_135I_WARM if self.warm else (REG32_135I, REG32_135I | REG32_135I_KEPT))
         self.where = "load"
         self.expect(0x100, REG100)
         self.expect(REG_STATUS, before)
@@ -313,7 +325,7 @@ class Load135i(Load):
         )
 
     def _registers(self) -> None:
-        if self.warm:
+        if self.warm or self.moved:
             self._move_registers(0x18, FORWARD_STEPS)
         else:
             self.write((0x02, 0x18), *_VENDOR_RAMP, *_steps(FORWARD_STEPS))
@@ -338,7 +350,8 @@ class Load135i(Load):
             return
         for pair in lights:
             self.write(pair)
-        self.set_bit(LOADER_INTERRUPT, True, REG32_135I & ~HOME_SENSOR[1])
+        idle = REG32_135I & ~HOME_SENSOR[1]
+        self.set_bit(LOADER_INTERRUPT, True, (idle, idle | REG32_135I_KEPT))
 
 
 def load(io, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False, after_eject: bool = False,

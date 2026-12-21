@@ -3952,7 +3952,7 @@ infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model
 
 #### Pins that differ from one 135i to another (2026-12-21)
 
-A third owner's 135i (Apple silicon Mac, QuickScan Plus 2.8.8.1, Scanner Tester 0.5.0; `local/owners/135i-jlwilliamsomaha`,
+A third owner's 135i (Apple silicon Mac, QuickScan Plus 2.8.8.1, Scanner Tester 0.5.0; `recordings/135i-jlwilliamsomaha`,
 the analysis in `journal/2026-12-21/135i-jlwilliamsomaha.md`) reads two registers otherwise than the first owner's:
 
 | Reading | First unit | Second unit | Third unit |
@@ -3972,7 +3972,9 @@ bit 0 and reg 0x31 bits 0 and 3, the 135i's checks (`start.start_kind_135i`, `Co
 writes what was read. Bit 3 of reg 0x31 therefore no longer tells a holder from none; the status (reg 0x101) and reg 0x32
 still do. With the readings taken so, the third unit's start (no holder, and with the holder at the slot), load, scan
 at 3600 and 1200, scan with infrared (Toggle), stop in a pass and quit are the recorded ones
-(`tests/test_135i_units.py` replays the start, the load and the quit; the scan was checked in scratch).
+(`tests/test_135i_units.py` replays the starts, the loads and the quits; the scans were replayed in scratch, with
+the program's polls and its one extra red gain write after the white lines left out; the modes top, ladder, bw and
+slides are not ours and part where the owner's settings do).
 
 A holder pushed in sends no interrupt byte on that unit. The program there clears bit 6 of reg 0x35 (`0x35 = bb`,
 `CAsic::LoaderEjectSel`) and reads regs 0x35 and 0x32 every 0.9 s: bit 6 of reg 0x32 then reads 1 with no holder at the
@@ -3981,10 +3983,23 @@ at the slot (stages "started" and "started, holder in") the load's wait takes re
 (`load.wait_for_insert(by_status=True)`), reads only. Its settings keys (`LoaderEjectSwitch`, `LoaderReadyReg`) are not in
 our copy of the 135i's plist (2.8.8.2): his file most likely differs; not seen.
 
-Still refused on it, as on any 135i, before any write: a start with reg 0x101 = f0 or e0 (the holder pulled out by hand
-after a quit or a stop: the program sends a way back to the home sensor there, 0.23 s) and with reg 0x37 = 74 (bit 6;
-also 75 on the first unit, never a start of ours). The vendor's own load fails on it when nobody pushes the holder
-(f8 after the way in, then a 3090-step move out), as ours did twice on the first unit.
+Starts from more warm states (2026-12-21, from the same recordings). Reg 0x101 = f0 or e0 (the holder taken out after
+it came out; seven starts on the third unit, many on the second unit's Windows recordings, one refused on the first
+unit by our tester) is a warm start with no holder: the program writes what it writes from d0, and reg 0x32 reads 1b
+and 1d there for 03 and 05 (bits 3 and 4, `sequence.REG32_135I_KEPT`, set until the power goes; 1f for 07 when the
+holder is pushed in). Bit 6 of reg 0x37 stays set after scans as bits 5 and 7 do (74 on the third unit, 75 on the
+second): `start.REG37_135I_KEPT = e0`. Where a scan had been stopped before the program was closed (two starts), the
+home sensor does not see the carriage after reg 0x32 bit 1 is cleared (reg 0x101 = d0 for d8): the program reads reg
+0x100 twice and moves home, the start-up move's writes and tables with reg 0x02 = 1c (backwards), no reg 0x09 around
+it and a feed of 71490 steps that the home sensor ends (0.23 s, reg 0x101 d9 then d8); the rest is as without it,
+reg 0x32 reading 03 and 05 (the move clears the kept bits). Reg 0x02 stays 1c, and the load that follows writes the
+way in as the long line it writes after the start-up move (`load.Load135i(moved=True)`, chosen by reg 0x02 in
+`of135i.Run.load`). `ColdStart135i._home_move`; all eleven starts and the eight loads of the third unit are replayed.
+
+Still refused on any 135i before any write: a start with a holder at the slot of a scanner just switched on (reg
+0x101 = 48; VueScan does it on the second unit, QuickScan Plus never), and reg 0x101 values on no recording. The vendor's
+own load fails on the third unit when nobody pushes the holder (f8 after the way in, then a 3090-step move out), as
+ours did twice on the first unit.
 
 #### Trials by owners, written 2026-12-19
 

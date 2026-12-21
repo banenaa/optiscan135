@@ -48,7 +48,7 @@ from . import models, motor_tables, moves
 from .sequence import (  # noqa: F401  (re-exported: tests and __main__ use them from here)
     BREQUEST, BUFEMPTY, FEEDFSH, HOME_SENSOR, LOADER, LOADER_INTERRUPT, MOTORENB,
     PAUSE_AFTER_STOP, PWRBIT, REG_STATUS, SCANFSH, STANDBY, START, TABLE_ADDRESSES,
-    Aborted, BEFORE_ANY_WRITE, Bulk, Sequence, Write, emergency_stop, same_unit, unit_variants,
+    Aborted, BEFORE_ANY_WRITE, Bulk, REG32_135I_KEPT, Sequence, Write, emergency_stop, same_unit, unit_variants,
 )
 from .tables import BASE_REGS, EXT_REGS
 
@@ -208,14 +208,21 @@ PAUSE_135I_AFTER_RESET = 0.038    # its flash reads sit here
 PINS_135I = {False: (0xFF, 0x03), True: (0xF7, 0x07)}
 
 
-# Reg 0x37 of a 135i: 15 from power-on; bits 5 and 7 stay set after scans (35 after a plain scan, 95 and b5 after
-# an infrared one) until the power goes. The vendor's program writes the register back as it read it.
-REG37_135I_KEPT = 0xA0
+# Reg 0x37 of a 135i: 15 from power-on; bits 5, 6 and 7 stay set after scans (35 after a plain scan, 95 and b5 after
+# an infrared one, 74 and 75 on two other units) until the power goes. The vendor's program writes the register back
+# as it read it.
+REG37_135I_KEPT = 0xE0
 # A 135i the vendor's program has closed on (quit.Quit135i): reg 0x101 = f8 with the holder left at the slot
 # (seven recordings start there), d0 with none (one), and regs 0x31 and 0x32 read with the bits a session set.
+# With none it also reads f0 or e0 (the holder taken out after it came out: a third unit, 2026-12-20, five starts of
+# QuickScan Plus on the Mac and two more that moved home first; the second unit's starts on Windows likewise), and reg
+# 0x32 reads 1b and 1d there where d0 gives 03 and 05: the program writes the same either way.
 WARM_135I = {True: STATUS_HOLDER | FEEDFSH, False: STATUS_NO_HOLDER}
+WARM_135I_NO_HOLDER = (STATUS_NO_HOLDER, STATUS_NO_HOLDER | FEEDFSH, STATUS_NO_HOLDER & ~SCANFSH | FEEDFSH)  # d0, f0, e0
 PINS_135I_WARM = {False: (0xFF, 0x03), True: (0xF7, 0x1F)}
 MOVE_135I_SECONDS = 1.6
+HOME_MOVE_STEPS = 0x011742  # the vendor's feed of the move home, longer than the whole travel
+HOME_MOVE_SECONDS = 20.0    # the start-up move's speed over HOME_MOVE_STEPS is 17 s
 
 
 def start_kind_135i(gpio: int, reg37: int, reg101: int) -> str:
@@ -233,7 +240,7 @@ def start_kind_135i(gpio: int, reg37: int, reg101: int) -> str:
                          "that way; pull the holder out, start, then push it in")
     if reg101 == WARM_135I[True]:
         return "warm, holder"
-    if reg101 == WARM_135I[False]:
+    if reg101 in WARM_135I_NO_HOLDER:
         return "warm"
     raise ValueError("reg 0x101 = %02x (with reg 0x37 = %02x) is on no recording of a start; switch the scanner "
                      "off and on first" % (reg101, reg37))
@@ -280,17 +287,21 @@ class ColdStart135i(ColdStart):
         self.sleep(PAUSE_135I_BEFORE_WRITES)
         self._to_the_sensors(reg37)
         reg31, reg32 = (PINS_135I_WARM if self.holder else PINS_135I)[self.holder]
+        kept = (lambda v: (v, v | REG32_135I_KEPT)) if self.kind == "warm" else (lambda v: (v,))
         self.set_bit(STANDBY, False, unit_variants(0x31, reg31))
         self.set_bit(STANDBY, True, unit_variants(0x31, reg31 & ~STANDBY[1]))
-        self.set_bit(HOME_SENSOR, False, reg32)
-        self.expect(REG_STATUS, STATUS_HOLDER)  # the home sensor selected: the bit is set with no holder
+        self.set_bit(HOME_SENSOR, False, kept(reg32))
+        # the home sensor selected: the bit is set with no holder, unless what moves the holder stands away from home
+        away = (STATUS_NO_HOLDER,) if self.kind == "warm" else ()
+        if self.expect(REG_STATUS, STATUS_HOLDER, *away) == STATUS_NO_HOLDER:
+            self._home_move()
         self.write((0x36, 0xFC))
         self.write((0x33, 0x8E))
-        self.set_bit(HOME_SENSOR, True, reg32 & ~HOME_SENSOR[1] if self.holder else 0x05)
+        self.set_bit(HOME_SENSOR, True, reg32 & ~HOME_SENSOR[1] if self.holder else kept(0x05))
         self.expect(REG_STATUS, self.idle_status)
         if self.holder:
             self._startup_move()
-        self.set_bit(LOADER_INTERRUPT, True, reg32)
+        self.set_bit(LOADER_INTERRUPT, True, kept(reg32))
         return {"holder": self.holder, "kind": self.kind, "beyond_home": False, "move_seconds": self.move_seconds,
                 "status": self.status}
 
@@ -320,6 +331,26 @@ class ColdStart135i(ColdStart):
             raise Aborted("start-up move: the motor stopped before the feed was finished")
         self.sleep(PAUSE_AFTER_STOP)
         self.write((0x09, 0x00))
+
+
+    def _home_move(self) -> None:
+        """Back to the home sensor, with no holder in: what QuickScan Plus did when a scan had been stopped before
+        the program was closed (a third unit, 2026-12-20: two starts from reg 0x101 = f0 and e0; 0.23 s). The writes
+        of the start-up move with reg 0x02 = 1c (backwards) in place of 18, no reg 0x09 around it, and a feed of
+        HOME_MOVE_STEPS that the home sensor ends."""
+        self.where = "move home"
+        self.read(0x100)
+        self.read(0x100)
+        table = motor_tables.pack(self.profile.start_table)
+        self.write((0x02, 0x1C), (0xAE, 0x00), (0xAF, 0xFF),
+                   (0x3D, HOME_MOVE_STEPS >> 16), (0x3E, HOME_MOVE_STEPS >> 8 & 0xFF), (0x3F, HOME_MOVE_STEPS & 0xFF))
+        for address in TABLE_ADDRESSES:
+            self.upload(address, table)
+        status, self.move_seconds = self.run_motor(HOME_MOVE_SECONDS)
+        if status != STATUS_HOLDER:
+            self.stop()
+            raise Aborted("move home: the motor stopped with reg 0x101 = %02x, not at the home sensor" % status)
+        self.sleep(PAUSE_AFTER_STOP)
 
 
 class BringOut135i(ColdStart135i):

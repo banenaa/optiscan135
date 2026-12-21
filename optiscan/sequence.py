@@ -28,6 +28,8 @@ REG31 = 0xF7  # reg 0x31 with a holder in (after the load and after a scan)
 # these bits as they read them, and what they write there is what was read (Sequence.set_bit), as the vendor's
 # program does. Never applied to the 135.
 UNIT_PINS = {0x31: 0x09, 0x37: 0x01}
+# The bits of reg 0x32 of a 135i that a session leaves set until the power goes (start.WARM_135I_NO_HOLDER).
+REG32_135I_KEPT = 0x18
 
 
 def unit_variants(reg: int, value: int) -> tuple:

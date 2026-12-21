@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import load as load_seq
 from . import models, quit as quit_seq, runlog, scan as scan_seq, session, start as start_seq, toggle
-from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, STATUS_IDLE, Aborted, Cancelled, same_unit
+from .sequence import BREQUEST, FEEDFSH, LAMP, LOADER, MOTORENB, REG32_135I_KEPT, STATUS_IDLE, Aborted, Cancelled, same_unit
 
 # What is read to tell the stage. The vendor's program reads the gpio and regs 0x37, 0x101 before its start, and
 # regs 0x31, 0x100, 0x101 whenever it is idle; reg 0x32 before every use of the sensors. The others are what the
@@ -89,11 +89,13 @@ def stage(state: dict) -> tuple[str, str]:
             return "other", "reg 0x31 = %02x: not as the quit leaves a scanner" % reg31
         return kind, ""
     # after a start the program reads nothing until the holder is pushed in: only regs 0x32 and 0x101 are known
-    if reg101 == start_seq.STATUS_NO_HOLDER and reg32 == start_seq.PINS_135I[False][1]:
+    # bits 3 and 4 of reg 0x32 as a session left them; bit 6 set with no holder at the slot on a third unit (its
+    # program polls it), clear on the first
+    if reg101 == start_seq.STATUS_NO_HOLDER and reg32 & ~(REG32_135I_KEPT | 0x40) == start_seq.PINS_135I[False][1]:
         return "started", ""
     # the holder pushed in before the load was asked for (an owner's scanner, 2026-12-19): the signal waits unread
     pins = same_unit(0x31, reg31, start_seq.PINS_135I[True][0])
-    if reg101 == STATUS_IDLE and pins and reg32 == start_seq.PINS_135I[True][1] and reg100 == 0xF0:
+    if reg101 == STATUS_IDLE and pins and reg32 & ~REG32_135I_KEPT == start_seq.PINS_135I[True][1] and reg100 == 0xF0:
         return "started, holder in", ""
     if reg101 == STATUS_IDLE | FEEDFSH and pins and reg32 | 0x04 == start_seq.PINS_135I[True][1]:
         return "brought out", ""
@@ -195,6 +197,8 @@ class Run:
         cancelled: optiscan/driver135i.py)."""
         wait = wait or (lambda io, seconds, by_status=False: load_seq.wait_for_insert(io, seconds, self.clock, by_status=by_status))
 
+        moved = [False]  # the start made the move home: the load's way in is the long line (load.Load135i)
+
         def prepare(io, name):
             io.join()
             self.say(f"push the holder in until it stops (waiting {wait_seconds:.0f} s for the scanner's signal)")
@@ -206,9 +210,10 @@ class Run:
             reason = load_seq.after_start_problem_135i(state, warm=name == "started, holder")
             if reason:
                 raise Aborted("before any write: " + reason)
+            moved[0] = state[load_seq.AFTER_START_REGS.index(0x02)] == load_seq.REG02_135I_MOVED_HOME
 
-        return self._run("load", STARTS_FROM["load"],
-                         lambda io, name: load_seq.Load135i(io, self.sleep, self.clock, warm=name == "started, holder"), prepare)
+        return self._run("load", STARTS_FROM["load"], lambda io, name: load_seq.Load135i(
+            io, self.sleep, self.clock, warm=name == "started, holder", moved=moved[0]), prepare)
 
     def scan(self, dpi: int = 3600, on_data=None, infrared: bool = False, cancelled=None, stop_at: float | None = None) -> dict:
         """The vendor's scan into pass.raw of the run's directory. `infrared`: its scan with infrared

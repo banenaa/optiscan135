@@ -107,13 +107,15 @@ class Refusals(unittest.TestCase):
 
     def test_states_on_no_recording(self):
         self.refused(Cold(reg101=0xD8), "on no recording")   # a holder loaded: a session is open
-        self.refused(Cold(reg101=0xF0), "on no recording")
+        self.refused(Cold(reg101=0xB0), "on no recording")   # f0 and e0 are: a holder taken out after it came out
         self.refused(Cold(reg37=0x21, reg101=0x40), "on no recording")  # the 135's value of reg 0x37
         self.refused(Cold(gpio=0x02), "on no recording")
 
     def test_kinds_of_start(self):
         self.assertEqual(start.start_kind_135i(0x00, 0x15, 0x40), "cold")
         self.assertEqual(start.start_kind_135i(0x00, 0x95, 0xD0), "warm")
+        for reg37, reg101 in ((0x34, 0xF0), (0x74, 0xE0), (0x75, 0xF0)):  # a third unit and the second
+            self.assertEqual(start.start_kind_135i(0x00, reg37, reg101), "warm")
         for reg37 in (0x15, 0x35, 0xB5):
             self.assertEqual(start.start_kind_135i(0x00, reg37, 0xF8), "warm, holder")
 
