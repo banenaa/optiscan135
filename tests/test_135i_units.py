@@ -4,7 +4,6 @@ recorded ones, and what is not on record must still be refused before any write.
 recordings/ (tests/owners.py)."""
 
 import unittest
-from pathlib import Path
 
 from optiscan import load, of135i, quit, start
 from optiscan.sequence import START, Aborted, same_unit, unit_variants

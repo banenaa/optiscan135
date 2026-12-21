@@ -139,6 +139,18 @@ class PerChannel(unittest.TestCase):
         self.assertEqual(own["exposure"], 3.9)
         self.assertEqual(meter.frame_plan(peak, 8, light, scan.FLAT[1]), meter.frame_plan(peak, 8, light))
 
+    def test_every_figure_of_a_135is_frame_is_on_its_own_level(self):
+        """Not only frame_plan: the exposure of a frame on its own, the converter's share, the balance and the
+        exposures per colour measure() gives are on the level the pass was made with (the review of 2026-12-22)."""
+        from optiscan import models
+        peak, level = (37790, 16941, 10237), scan.flat(models.OF135I)[1]
+        self.assertLess(meter.converter_share(peak[0], 0, 4, level), meter.converter_share(peak[0], 0, 4) * 1.3)
+        self.assertGreater(meter.converter_share(peak[0], 0, 4, level), meter.converter_share(peak[0], 0, 4))
+        self.assertLessEqual(meter.frame_exposure(peak, level), meter.frame_exposure(peak))
+        self.assertLessEqual(meter.channel_exposures(peak, meter.OPEN_UNIT, level), meter.channel_exposures(peak))
+        self.assertEqual(meter.channel_balance(peak, scan.FLAT[1]), meter.channel_balance(peak))
+        self.assertGreater(meter.channel_balance(peak, level)["share"][0], meter.channel_balance(peak)["share"][0])
+
     def test_open_light_from_a_white_line(self):
         import os, tempfile
         factory = [round(u / k) for u, k in zip(meter.OPEN_UNIT, meter.WHITE_LINE_SCALE)]

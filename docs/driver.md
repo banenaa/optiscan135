@@ -59,7 +59,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 ```
 
 The Mac application installs with Homebrew (`brew install --cask sasha-nordiclab/optiscan/optiscan-135`, see the
-README); `packaging/homebrew/optiscan.rb` is a draft of a formula for the command alone and is not published.
+README).
 
 ## A session
 

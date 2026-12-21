@@ -26,13 +26,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sys
 import tempfile
 import time
 from pathlib import Path
 
-from . import framescan, load as load_seq, models, of135i, runlog, session, widescan
+from . import framescan, load as load_seq, models, of135i, runlog, session
 from .driver import Driver, Refused, Stopped, whole_pass
-from .sequence import LAMP, LOADER, MOTORENB, Aborted, Cancelled
+from .sequence import LAMP, LOADER, MOTORENB, Aborted
 
 PIXELS = session.LINE_PIXELS  # of a stored line
 STAGES = {"cold": "cold", "warm": "cold", "warm, holder": "cold", "started": "started", "started, holder in": "started",
@@ -177,7 +178,7 @@ class Driver135i(Driver):
             self._lock.release()
 
     def start(self) -> dict:
-        if of135i.stage(of135i.read_state(self.io))[0] == "ejected":  # the session the holder was ejected from is still open
+        if self.stage()["why"]["135i"] == "ejected":  # read under the lock: Busy while another call runs  # the session the holder was ejected from is still open
             self._vendors("quit", lambda steps: steps.quit())
         r = self._vendors("start", lambda steps: steps.start())
         waiting = []  # as Driver.start: a byte left unread would be taken for a push by the load
@@ -313,8 +314,8 @@ class Driver135i(Driver):
                                  [out / f"frame-{n}.raw" for n in whole], True)
             (out / "passes.json").write_text(json.dumps({**about, "passes": passes, "whole": whole, "stopped": True,
                                                          "table_level": list(run.flat[1])}, indent=1) + "\n")
-        except Exception:
-            pass  # stopped before the calibration was over, or the disk is gone: nothing is kept
+        except Exception as e:
+            print("the passes read whole are not kept: %r" % e, file=sys.stderr)  # stopped before the calibration was over, or the disk is gone: nothing is kept; the log says why
 
     def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
         self._emit("scan", "develop")

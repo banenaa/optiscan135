@@ -27,8 +27,8 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from optiscan import framefind, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
-from optiscan.driver import EJECT_PRESSED, Busy, Driver, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
+from optiscan import atomic, framefind, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
+from optiscan.driver import EJECT_PRESSED, Busy, DiskFull, Driver, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
 from optiscan.usbio import ScannerNotFound, UsbIo  # noqa: E402
 from optiscan import editor8200i  # noqa: E402
 from optiscan.picture import defects, fill, infrared, wide  # noqa: E402  (numpy, like the rest of the station)
@@ -141,9 +141,7 @@ LISTEN_SECONDS = 0.2  # between two looks at the buttons while nothing else runs
 
 def write_atomic(path: Path, text: str) -> None:
     """`text` into `path` through a file beside it: a crash leaves the old file or the new one, never half of one."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
-    tmp.replace(path)
+    atomic.write(path, text)
 
 
 def plain_name(name) -> bool:
@@ -529,10 +527,10 @@ class Station:
         with self._lock:
             if self._plan and self._plan[0] == key:
                 return self._plan[1]
-        data = np.fromfile(raw, dtype="<u2")
-        result = meter.measure(frames.words(memoryview(data).cast("B")), white_line=folder / meter.WHITE_LINE, holder=holder)
         level = self._read_json(folder / "pass.json").get("table_level")  # a 135i's preview: its own shading level (meter.channel_limits)
         level = level if isinstance(level, list) and len(level) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in level) else None
+        data = np.fromfile(raw, dtype="<u2")
+        result = meter.measure(frames.words(memoryview(data).cast("B")), white_line=folder / meter.WHITE_LINE, holder=holder, level=level)
         found = result.get("found") or {}
         # what the preview found (optiscan/framefind.py): the holder and the frames, for the page to say; a frame longer
         # than a window of the strip holder is planned as one pass over its lines (never run on a scanner, 2026-12-18)
@@ -837,8 +835,12 @@ class Station:
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False) and not out:
             # Stop: the holder is back at the home sensor and stays inside; the next pass starts from what a pass ended
             # early leaves (calibrate.after_pass_problem). The preview and its frames stay: the film has not moved.
-            self._say("Stopped. Preview or Scan again." if getattr(self._driver, "by_hand", False)
-                      else "Stopped. The holder is inside: Preview or Scan again, or Eject.")
+            if isinstance(e.__cause__, DiskFull):  # the pass ended as a Stop does, for want of room
+                self._fail("stopped", "The disk is full: the scan stopped, the holder is back inside. Make room on the disk, "
+                                      "then Scan again, or Eject.")
+            else:
+                self._say("Stopped. Preview or Scan again." if getattr(self._driver, "by_hand", False)
+                          else "Stopped. The holder is inside: Preview or Scan again, or Eject.")
             self._holder, self._inside = True, False
             return
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False):
@@ -2410,7 +2412,7 @@ def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
         if shifts:
             infrared.moved_across(one, shifts).tofile(out / (INFRARED_PART % n))
     if seen:
-        (out / "infrared.json").write_text(json.dumps({"frames": seen}, indent=1))
+        write_atomic(out / "infrared.json", json.dumps({"frames": seen}, indent=1))
     return seen
 
 
@@ -2443,7 +2445,7 @@ def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int =
 def write_width(out: Path, width: int, dpi: int) -> None:
     """pass.json beside a pass.raw made of frames: frames.pass_width reads the width of a line from it (5184 when it
     is missing, so a pass of 10368 pixels without it would be read as twice the lines)."""
-    (out / "pass.json").write_text(json.dumps({"line_pixels": width, "dpi": dpi, "lines": session.pass_lines(dpi)}, indent=1))
+    write_atomic(out / "pass.json", json.dumps({"line_pixels": width, "dpi": dpi, "lines": session.pass_lines(dpi)}, indent=1))
 
 
 def join_frames(out: Path, chosen: list, dpi: int = frames.DPI, width: int = frames.WIDTH) -> None:
@@ -2451,7 +2453,7 @@ def join_frames(out: Path, chosen: list, dpi: int = frames.DPI, width: int = fra
     with each frame's lines at their place and zeros where no pass went (holes of the file: they take no room on the
     disk). The windows of the plan go to cut.json; the part files are removed, their bytes being in pass.raw."""
     size = width * 6
-    with open(out / "pass.raw", "wb") as dst:
+    with atomic.writing(out / "pass.raw") as dst:  # a pass.raw is there whole or not at all: the editor opens any it finds
         dst.truncate(session.pass_lines(dpi) * size)
         for n, f in enumerate(chosen, 1):
             dst.seek(f["first_line"] * size)
@@ -2460,7 +2462,7 @@ def join_frames(out: Path, chosen: list, dpi: int = frames.DPI, width: int = fra
                 while room > 0 and (block := src.read(min(1 << 24, room))):
                     dst.write(block)
                     room -= len(block)
-    (out / CUT_FILE).write_text(json.dumps({"windows": [f["window"] for f in chosen]}))
+    write_atomic(out / CUT_FILE, json.dumps({"windows": [f["window"] for f in chosen]}))
     write_width(out, width, dpi)
     for n in range(1, len(chosen) + 1):
         (out / f"part-{n}.raw").unlink()
@@ -2727,7 +2729,7 @@ def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = 
             lo, hi = max(0, -at), min(len(part), whole - at)
             dst.seek((at + lo) * size)
             dst.write(part[lo:hi].tobytes())
-    (out / CUT_FILE).write_text(json.dumps({"windows": windows}))
+    write_atomic(out / CUT_FILE, json.dumps({"windows": windows}))
     write_width(out, width, dpi)
     for n in range(1, len(chosen) + 1):
         (out / f"part-{n}.raw").unlink()

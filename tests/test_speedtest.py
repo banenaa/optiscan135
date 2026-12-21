@@ -10,11 +10,10 @@ import unittest
 from pathlib import Path
 
 from optiscan import __main__ as cli
-from optiscan import calibrate, framescan, quit, scan, session, speedtest
+from optiscan import framescan, quit, scan, session, speedtest
 from test_afe import TRACES
 from test_calibrate import image_data, line
 from test_framescan import Model
-from test_scan import block
 
 LINES = 40
 SPEED2 = {"018": 0x00, "052": 0x0F, "053": 0x02, "054": 0x05, "055": 0x08, "056": 0x0A, "057": 0x0D,

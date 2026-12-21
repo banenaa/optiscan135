@@ -188,5 +188,26 @@ class WholeStrip(unittest.TestCase):
         self.assertFalse(any(v & 0xFF == 0x8B for v, _ in scanner.sent if v != "bulk"))
 
 
+class RecordedModel(unittest.TestCase):
+    """The replay sends a recording only to a scanner of the model it was made on (replay.open_scanner)."""
+
+    def test_the_model_of_the_recording(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "r.log"
+            p.write_text("t=0.000000 NOTE recorded with USBPcap\n"
+                         "t=0.000000 CTL IN rt=80 rq=06 val=0100 idx=0000 len=18 ret=0 data=12010002ffffff40b307221402070a0b0c01\n")
+            self.assertEqual(replay.recorded_product(p), 0x1422)
+            p.write_text("t=0.000000 CTL IN rt=c0 rq=8e val=0101 idx=0000 len=1 ret=0 data=40\n")
+            self.assertEqual(replay.recorded_product(p), replay.PRODUCT_135I)
+
+    def test_another_model_is_refused(self):
+        from types import SimpleNamespace
+        a135, a135i = SimpleNamespace(idProduct=0x1422), SimpleNamespace(idProduct=0x1436)
+        with self.assertRaises(SystemExit) as e:
+            replay.the_one([a135], 0x1436)
+        self.assertIn("1422", str(e.exception))
+        self.assertIs(replay.the_one([a135, a135i], 0x1436), a135i)
+
+
 if __name__ == "__main__":
     unittest.main()

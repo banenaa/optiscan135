@@ -24,7 +24,6 @@ import os
 import sys
 import re
 import shutil
-import subprocess
 import threading
 import time
 import traceback
@@ -39,7 +38,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from optiscan import dng, framefind, frames, session  # noqa: E402
+from optiscan import atomic, dng, framefind, frames, session  # noqa: E402
 from optiscan.picture import chain, colour, crop, defects, detail, develop, fill, infrared, negative, noise, sharpness, stripes  # noqa: E402
 import dust  # noqa: E402  (app/dust.py)
 import orient  # noqa: E402  (app/orient.py)
@@ -319,13 +318,8 @@ def keep_file(path: Path, write) -> None:
     """write(open file) into `path` through a file of its own beside it, renamed when it is whole: a cache file is there
     or it is not, never half of one (it is written in a thread while the scan is already shown, and another opening
     of the scan may read the folder meanwhile)."""
-    tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
-    try:
-        with open(tmp, "wb") as fh:
-            write(fh)
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    with atomic.writing(path) as fh:
+        write(fh)
 
 
 def film_head(pictures, strip: dict | None, positive: bool, each=map) -> dict | None:
@@ -638,7 +632,7 @@ class Scan:
             windows, tight = [tuple(w) for w in doc["windows"]], [(tuple(t), ok) for t, ok in doc["tight"]]
         except (OSError, ValueError, KeyError, TypeError):
             windows, tight = self.with_pass(work)
-            kept.write_text(json.dumps({"cache": CACHE_VERSION, "pass": (self.dir / "pass.raw").stat().st_mtime_ns, "scanned": 1, "holder": self.holder,
+            scanner.write_atomic(kept, json.dumps({"cache": CACHE_VERSION, "pass": (self.dir / "pass.raw").stat().st_mtime_ns, "scanned": 1, "holder": self.holder,
                                         "windows": [[int(v) for v in w] for w in windows], "tight": [[[int(v) for v in t], bool(ok)] for t, ok in tight]}))
         found = [[t[0] - w[0], w[1] - t[1], t[2] - w[2], w[3] - t[3]] for w, (t, _) in zip(windows, tight)]  # before the trim
         inside = lambda t: (lambda dx, dy: (t[0] + dx, t[1] - dx, t[2] + dy, t[3] - dy))(round((t[1] - t[0]) * trim / 100), round((t[3] - t[2]) * trim / 100))
@@ -1090,7 +1084,7 @@ class Scan:
         self.raw_top = top
         try:
             self.cache.mkdir(parents=True, exist_ok=True)
-            self._top_path().write_text(repr(top))
+            scanner.write_atomic(self._top_path(), repr(top))
         except OSError:
             pass  # only a cache: the number is made again
 
@@ -1239,7 +1233,7 @@ class Scan:
                 except (OSError, ValueError):
                     self.sharp[n] = self.with_pass(
                         lambda samples, data: sharpness.measure_frame(data, self.windows[n - 1], self.dpi, self.mirror, self.gains))
-                    path.write_text(json.dumps(self.sharp[n]))
+                    scanner.write_atomic(path, json.dumps(self.sharp[n]))
             return self.sharp[n]
 
     def optisave(self, n: int) -> dict:
@@ -1269,7 +1263,7 @@ class Scan:
                     self.sharp[key] = json.loads(path.read_text())
                 except (OSError, ValueError):
                     self.sharp[key] = self.with_pass(lambda samples, data: noise.measure(data, self.windows[n - 1]))
-                    path.write_text(json.dumps(self.sharp[key]))
+                    scanner.write_atomic(path, json.dumps(self.sharp[key]))
             return self.sharp[key]
 
     def level(self, n: int, level: int) -> np.ndarray:
@@ -1330,9 +1324,7 @@ class Scan:
         s = chain.clean(settings)
         with self.lock:
             self.edits[str(n)] = s
-            tmp = self.dir / "edit.json.tmp"
-            tmp.write_text(json.dumps({"frames": self.edits}, indent=1))
-            tmp.replace(self.dir / "edit.json")
+            scanner.write_atomic(self.dir / "edit.json", json.dumps({"frames": self.edits}, indent=1))
         return s
 
     def render(self, n: int, d: np.ndarray, settings: dict | None = None, space: str = "srgb") -> np.ndarray:
@@ -1747,9 +1739,7 @@ class Scan:
                     kept.pop(str(n), None)
                 else:
                     kept[str(n)] = who
-            tmp = self.dir / (TURNS_FILE + ".tmp")
-            tmp.write_text(json.dumps(kept, indent=1))
-            tmp.replace(self.dir / TURNS_FILE)
+            scanner.write_atomic(self.dir / TURNS_FILE, json.dumps(kept, indent=1))
 
     def put_frame_settings(self, n: int, settings: dict, was: int | None = None) -> dict:
         """put_settings for a request of the page: a change of the turn is a turn by hand, which the automatic turn leaves alone.
@@ -2684,6 +2674,8 @@ class Handler(BaseHTTPRequestHandler):
         except BodyTooLarge as e:
             self.reply_error(str(e), 413)
         except (KeyError, ValueError, TypeError, IndexError, AttributeError) as e:  # what the request carried was not usable
+            if not isinstance(e, ValueError):  # a ValueError is how a handler refuses; the others may be a fault of the server's own
+                traceback.print_exc()          # code as well: the trace goes to the log, so one is not taken for a bad request
             self.reply_error(str(e) or type(e).__name__, 400)
         except (BrokenPipeError, ConnectionResetError):  # the page went away before the answer (a reload): nothing to say, nobody to say it to
             pass

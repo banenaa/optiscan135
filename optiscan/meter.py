@@ -80,16 +80,17 @@ def line_gain(exposure: int) -> int:
     return scan._HALF_SCALE[0] if exposure > 2 else scan.FLAT[0][0]
 
 
-def converter_share(sample: float, channel: int, exposure: int) -> float:
+def converter_share(sample: float, channel: int, exposure: int, level=None) -> float:
     """Share of the converter's full scale a place takes at `exposure`, from
-    its sample in a pass made with the default levels."""
-    return sample / scan.FLAT[1][channel] * exposure * line_gain(exposure) / FULL_SCALE
+    its sample in a pass made with the default levels. `level`: the shading
+    table's level of that pass (scan.FLAT[1], the 135's, unless given)."""
+    return sample / (level or scan.FLAT[1])[channel] * exposure * line_gain(exposure) / FULL_SCALE
 
 
-def longest_exposure(peak) -> int:
+def longest_exposure(peak, level=None) -> int:
     """Longest of scan.EXPOSURES that keeps `peak` (red, green, blue samples)
     below HEADROOM; 1 if none does."""
-    fit = [n for n in scan.EXPOSURES if all(converter_share(v, c, n) <= HEADROOM for c, v in enumerate(peak))]
+    fit = [n for n in scan.EXPOSURES if all(converter_share(v, c, n, level) <= HEADROOM for c, v in enumerate(peak))]
     return max(fit, default=1)
 
 
@@ -132,7 +133,7 @@ def open_light(path, pixels=None):
     return tuple(out)
 
 
-def channel_exposures(peak, open_unit=OPEN_UNIT) -> tuple[int, int, int]:
+def channel_exposures(peak, open_unit=OPEN_UNIT, level=None) -> tuple[int, int, int]:
     """Longest of CHANNEL_EXPOSURES each colour can take on its own: the
     thinnest place of the picture (`peak`, red, green, blue samples of a pass
     made with the default levels) lets through `peak / scan.FLAT[1]` of the
@@ -141,7 +142,7 @@ def channel_exposures(peak, open_unit=OPEN_UNIT) -> tuple[int, int, int]:
     HEADROOM of WELL. 1 for a colour where none fits."""
     out = []
     for c, v in enumerate(peak):
-        share = v / scan.FLAT[1][c]
+        share = v / (level or scan.FLAT[1])[c]
         out.append(max((n for n in CHANNEL_EXPOSURES if share * n * open_unit[c] <= HEADROOM * WELL), default=1))
     return tuple(out)
 
@@ -217,20 +218,20 @@ def _clear(lines: list, base) -> list:
     ]
 
 
-def frame_exposure(peak) -> int:
+def frame_exposure(peak, level=None) -> int:
     """Longest exposure for a frame scanned on its own, from the thinnest
     place of its picture; 1 if none fits."""
     def share(v, c, n):
-        return v / scan.FLAT[1][c] * n * PASS_LINE_GAIN / FULL_SCALE
+        return v / (level or scan.FLAT[1])[c] * n * PASS_LINE_GAIN / FULL_SCALE
     return max((n for n in scan.EXPOSURES if all(share(v, c, n) <= HEADROOM for c, v in enumerate(peak))), default=1)
 
 
-def _cut_off(lines: list, clear: list, exposure: int) -> float:
+def _cut_off(lines: list, clear: list, exposure: int, level=None) -> float:
     """Share of the picture's samples that would be past the converter's full
     scale in a pass frame by frame at `exposure`, the worst colour."""
     worst = 0.0
     for c in range(3):
-        limit = scan.FLAT[1][c] * FULL_SCALE / (exposure * PASS_LINE_GAIN)
+        limit = (level or scan.FLAT[1])[c] * FULL_SCALE / (exposure * PASS_LINE_GAIN)
         total = over = 0
         for line, skip in zip(lines[c], clear):
             if not skip:
@@ -240,7 +241,7 @@ def _cut_off(lines: list, clear: list, exposure: int) -> float:
     return round(worst, 4)
 
 
-def channel_balance(base) -> dict:
+def channel_balance(base, level=None) -> dict:
     """What the three colours get of the converter's range at the film base,
     and the exposure per colour that would even them out.
 
@@ -253,7 +254,7 @@ def channel_balance(base) -> dict:
     sensor has it, which is not known. `gain`: how many times more light the
     weakest colour then gets than with one exposure set by the strongest; its
     noise in dense places falls by about the square root of that."""
-    share = tuple(v / scan.FLAT[1][c] for c, v in enumerate(base))
+    share = tuple(v / (level or scan.FLAT[1])[c] for c, v in enumerate(base))
     least = min(share)
     return {
         "share": tuple(round(v, 3) for v in share),
@@ -271,7 +272,7 @@ def to_3600(line: float, dpi: int) -> int:
     return round((line - frames.late(dpi)) * frames.DPI / dpi)
 
 
-def measure(samples, dpi: int | None = None, white_line=None, holder: str = "auto", windows=None) -> dict:
+def measure(samples, dpi: int | None = None, white_line=None, holder: str = "auto", windows=None, level=None) -> dict:
     """Every frame of the pass: its levels, the exposure a pass over
     the whole holder can have, and for a pass frame by frame the exposure and
     the lines of each frame. `white_line`: path of the pass's calibration
@@ -280,7 +281,9 @@ def measure(samples, dpi: int | None = None, white_line=None, holder: str = "aut
     The frames are those framefind.frame_windows finds (the six windows of
     frames.find_windows with the strip holder; `holder` as the person chose
     it, framefind.CHOICES), or `windows` when given; "found" says what was
-    found (framefind.frame_windows' second value, None with `windows`)."""
+    found (framefind.frame_windows' second value, None with `windows`).
+    `level`: the shading table's level of the pass (its pass.json "table_level":
+    a 135i's is lower than the 135's scan.FLAT[1], which is the default)."""
     dpi = dpi or frames.dpi_of(samples)
     about = None
     if windows is None:
@@ -296,8 +299,8 @@ def measure(samples, dpi: int | None = None, white_line=None, holder: str = "aut
     for (x0, x1, y0, y1), m, levels in zip(windows, measured, whole):
         f = {"lines": (x0, x1), "pixels": (y0, y1)}
         f["dense"], f["middle"], f["peak"] = (tuple(l[i] for l in levels) for i in range(3))
-        f["exposure"] = longest_exposure(f["peak"])
-        f["converter"] = {n: tuple(round(converter_share(v, c, n), 3) for c, v in enumerate(f["peak"])) for n in scan.EXPOSURES}
+        f["exposure"] = longest_exposure(f["peak"], level)
+        f["converter"] = {n: tuple(round(converter_share(v, c, n, level), 3) for c, v in enumerate(f["peak"])) for n in scan.EXPOSURES}
         clear = _clear(m, base)
         f["clear_lines"] = round(sum(clear) / len(clear), 3)
         if f["clear_lines"] > MOST_CLEAR:
@@ -305,8 +308,8 @@ def measure(samples, dpi: int | None = None, white_line=None, holder: str = "aut
         f["picture_peak"] = tuple(
             _levels([v for line, c in zip(lines, clear) if not c for v in line])[2] for lines in m
         )
-        f["frame_exposure"] = frame_exposure(f["picture_peak"])
-        f["cut_off"] = {n: _cut_off(m, clear, n) for n in scan.EXPOSURES}
+        f["frame_exposure"] = frame_exposure(f["picture_peak"], level)
+        f["cut_off"] = {n: _cut_off(m, clear, n, level) for n in scan.EXPOSURES}
         a, b = to_3600(x0, dpi), to_3600(x1, dpi)
         first = max(0, a - PASS_MARGIN)
         f["pass"] = {
@@ -315,14 +318,14 @@ def measure(samples, dpi: int | None = None, white_line=None, holder: str = "aut
             "pixels": (max(0, y0 - 20), min(frames.WIDTH, y1 + 20)),
             "exposure": f["frame_exposure"],
         }
-        f["channel_exposures"] = channel_exposures(f["picture_peak"], open_unit)
+        f["channel_exposures"] = channel_exposures(f["picture_peak"], open_unit, level)
         f["pass"]["channel_exposures"] = list(f["channel_exposures"])
         f["pass"]["sweep"] = sweep_exposures(f["channel_exposures"])
         found.append(f)
     return {
         "dpi": dpi, "base": base, "frames": found, "found": about,
         "open_light": list(open_unit), "open_light_measured": bool(measured_light),
-        "balance": channel_balance(base) if base else None,
+        "balance": channel_balance(base, level) if base else None,
         "exposure": min((f["exposure"] for f in found), default=None),
     }
 

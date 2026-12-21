@@ -9,13 +9,14 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 
 from optiscan import __main__ as cli
 from optiscan import driver, framescan, load, models, quit, scan, session, widescan
 from optiscan.picture import wide
-from optiscan.sequence import Aborted, emergency_stop
+from optiscan.sequence import emergency_stop
 from optiscan.usbio import ScannerNotFound
 from test_framescan import Model
 from test_speedtest import front_end_data
@@ -529,6 +530,48 @@ class FrameByFrameThroughTheDriver(unittest.TestCase):
         self.assertEqual(model.place, 0)
         stop = [("OUT", t.value, t.index, bytes(t.data)) for t in emergency_stop(0x10)]
         self.assertFalse(any(t in model.sent for t in stop))  # no motor stop: the chip took the holder home
+
+    def test_a_full_disk_ends_the_pass_as_a_cancel_does(self):
+        """plan 5.4: a full disk mid-pass was an emergency stop with the holder inside, told as a USB error. Now the
+        chip brings the holder home, as after a cancel, and the reason says the disk is full."""
+        from unittest import mock
+
+        class Full:
+            def __init__(self, path, mode):
+                self.f, self.n = open(path, mode), 0
+
+            def write(self, data):
+                self.n += 1
+                if self.n > 2:
+                    raise OSError(28, "No space left on device")
+                return self.f.write(data)
+
+            def __getattr__(self, name):
+                return getattr(self.f, name)
+
+        model = FramesModel()
+        d = driver.Driver.over(model, sleep=model.sleep, clock=model.clock)
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(driver.Stopped) as raised, \
+                mock.patch.object(driver, "open", Full, create=True):
+            d.scan_frames(Path(directory), FRAME_PASSES)
+        e = raised.exception
+        self.assertTrue(e.cancelled and e.home, e.reason)
+        self.assertIsInstance(e.__cause__, driver.DiskFull)
+        self.assertIn("disk is full", e.reason)
+        self.assertEqual(model.place, 0)
+        stop = [("OUT", t.value, t.index, bytes(t.data)) for t in emergency_stop(0x10)]
+        self.assertFalse(any(t in model.sent for t in stop))
+
+    def test_too_little_room_sends_nothing(self):
+        from unittest import mock
+        model = FramesModel()
+        d = driver.Driver.over(model, sleep=model.sleep, clock=model.clock)
+        with tempfile.TemporaryDirectory() as directory, self.assertRaises(driver.Refused) as raised, \
+                mock.patch.object(driver.shutil, "disk_usage", lambda p: SimpleNamespace(free=10 * 2**20)):
+            d.scan_frames(Path(directory), FRAME_PASSES)
+        self.assertEqual(raised.exception.kind, "disk")
+        self.assertIn("not enough room", str(raised.exception))
+        self.assertEqual(model.sent, [])
 
     def test_a_plan_outside_the_pass_sends_nothing(self):
         model = FramesModel()

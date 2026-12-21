@@ -226,7 +226,6 @@ WARM_135I_NO_HOLDER = (STATUS_NO_HOLDER, STATUS_NO_HOLDER | FEEDFSH, STATUS_NO_H
 WARM_135I_HOLDER_ASLEEP = (STATUS_HOLDER, STATUS_HOLDER & ~SCANFSH | FEEDFSH)
 STANDBY_135I_HOLDER = 0x77
 PINS_135I_WARM = {False: (0xFF, 0x03), True: (0xF7, 0x1F)}
-MOVE_135I_SECONDS = 1.6
 HOME_MOVE_STEPS = 0x011742  # the vendor's feed of the move home, longer than the whole travel
 HOME_MOVE_SECONDS = 20.0    # the start-up move's speed over HOME_MOVE_STEPS is 17 s
 
@@ -253,15 +252,6 @@ def start_kind_135i(gpio: int, reg37: int, reg101: int, reg31: int | None = None
         return "warm, holder"
     raise ValueError("reg 0x101 = %02x (with reg 0x37 = %02x) is on no recording of a start; switch the scanner "
                      "off and on first" % (reg101, reg37))
-
-
-def cold_state_problem_135i(gpio: int, reg37: int, reg101: int) -> str | None:
-    """Reason not to send the 135i its start, or None in a state a recording starts from (start_kind_135i)."""
-    try:
-        start_kind_135i(gpio, reg37, reg101)
-    except ValueError as e:
-        return str(e)
-    return None
 
 
 class ColdStart135i(ColdStart):

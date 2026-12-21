@@ -304,15 +304,25 @@ def run_meter(raw: Path, out: Path | None = None) -> int:
         view = memoryview(m)
         samples = frames.words(view[: session.MOST_LINES * session.LINE_BYTES])
         try:
-            code = _measured(samples, out, raw.parent / meter.WHITE_LINE)
+            code = _measured(samples, out, raw.parent / meter.WHITE_LINE, _table_level(raw.parent / "pass.json"))
         finally:
             samples.release()
             view.release()
     return code
 
 
-def _measured(samples, out: Path | None, white_line: Path | None = None) -> int:
-    result = meter.measure(samples, white_line=white_line)
+def _table_level(path: Path) -> list | None:
+    """The shading table's level a pass was made with, from the pass.json beside it (a 135i's preview has one),
+    or None: the 135's scan.FLAT[1]."""
+    try:
+        level = json.loads(path.read_text()).get("table_level")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return level if isinstance(level, list) and len(level) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in level) else None
+
+
+def _measured(samples, out: Path | None, white_line: Path | None = None, level=None) -> int:
+    result = meter.measure(samples, white_line=white_line, level=level)
     meter.report(result)
     if not result["frames"]:
         return 6

@@ -272,15 +272,15 @@ Walked through by the author on a real strip, start to export; each point is "as
 
 ### 5.4 Not fixed, to weigh before the trials
 
+Fixed 2026-12-22 (on the model, not on the scanner): a full disk mid-pass ends the pass as a cancel does and free
+space is checked before it (`driver.room_problem`, `DiskFull`); the files of a scan are written whole or not at all
+(`optiscan/atomic.py`).
+
 Audit entries of medium weight that the trials above may run into; each is either fixed first or its trial is made
 knowing of it.
 
-- A full disk in the middle of a pass ends as an emergency stop with the holder inside and reads as "USB error"
-  (`optiscan/driver.py:450`, `app/scanner.py:863`); free space is not looked at before a pass. Not provoked on the
-  scanner: fixed and tried on the model first.
 - `negative.window` fails on a window closer to the end of the pass than the shift of the colours
   (`optiscan/picture/negative.py:125`): the last frame of a long strip, a panorama.
 - A slide shows and exports differently below contrast 0.9 (`optiscan/picture/chain.py:109`).
-- The cache of a scan is not written whole or not at all (`app/server.py:632`): an app killed while it opens a scan.
 - `scan --plan --per-channel` on the command line joins the rows of backward passes the wrong way
   (`optiscan/__main__.py:477`).

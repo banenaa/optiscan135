@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from . import pcap, plan
-from .mac import PICTURES, Mac, Problem, Unread
+from .mac import Mac, Problem, Unread
 
 PAGE = "https://desowin.org/usbpcap/"
 BUFFER, LARGEST = 64 << 20, 16 << 20   # USBPcap's buffer and the largest transfer it keeps whole, bytes

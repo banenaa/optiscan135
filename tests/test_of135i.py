@@ -156,6 +156,24 @@ class StepsOnRecordings(unittest.TestCase):
             self.assertIn("NOTE step load", logs[0].read_text())
             self.assertEqual(len(Path(str(logs[0]) + ".bulk").read_bytes()), 4 * 512)  # the tables of the two moves
 
+    def test_a_step_that_fails_on_usb_closes_its_gate_and_says_so(self):
+        """A USB error inside a step (not one of ours that stops it): the log is closed, the step's report is written,
+        and io.step is cleared, so no later write passes the gate under that step's name."""
+        with tempfile.TemporaryDirectory() as d:
+            io = StageIo(OPEN1, COLD)
+            run = of135i.Run(io, Path(d), io.sleep, io.clock, say=lambda text: None, environ=TRIAL)
+
+            def make(logged, name):
+                self.assertEqual(io.step, "start")
+                raise OSError("the cable came out")
+
+            with self.assertRaises(OSError):
+                run._run("start", ("cold",), make)
+            self.assertIsNone(getattr(io, "step", None))
+            report = json.loads((Path(d) / "start.json").read_text())
+            self.assertIn("cable", report["stopped"])
+            self.assertIn("failed: OSError", next(Path(d).glob("usb-*-start.log")).read_text())
+
     def test_the_holder_pushed_in_before_the_load_is_asked_for(self):
         """An owner's scanner, 2026-12-19: the holder went in between the start and the load. The stage is read with
         the holder at the slot, the signal waits on the endpoint, and the load is the recording's."""

@@ -22,7 +22,8 @@ How it goes (docs/protocol.md, "A recording sent again"):
   and the difference is in the motor, holder or home bits, the replay stops and writes no more.
 
 The check of the model in optiscan/usbio.py is not used here: what is sent is what the vendor's
-program sent to this very scanner.
+program sent to this very scanner. The scanner has to be of the model the recording was made on (its
+device descriptor, or the 135i the kit is for when the recording has none); any other is refused.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import time
 from pathlib import Path
 
 VENDOR_ID = 0x07B3
+PRODUCT_135I = 0x1436
 EP_BULK_OUT, EP_BULK_IN = 0x02, 0x81
 SET_REGISTER, BULK_SETUP, BUF_ENDACCESS, END_READ = 0x83, 0x82, 0x8C, 0x8D
 GET_REGISTER, GPIO_READ, GPIO_INDEX = 0x8E, 0x8A, 0x26FE
@@ -304,16 +306,36 @@ class Replay:
 
 # ---- the scanner -------------------------------------------------------------------------------
 
-def open_scanner():
-    """The Plustek film scanner on the bus, configured and claimed as the vendor's driver does."""
+def recorded_product(path: Path) -> int:
+    """The product id of the scanner a recording was made on: from the first device descriptor read in it
+    (GET_DESCRIPTOR, wValue 0100), or the 135i's when the recording holds none."""
+    with open(path, errors="replace") as f:
+        for line in f:
+            m = re.search(r"CTL IN rt=80 rq=06 val=0100 .* data=([0-9a-f]{36})", line)
+            if m:
+                d = bytes.fromhex(m.group(1))
+                return d[10] | d[11] << 8
+    return PRODUCT_135I
+
+
+def the_one(plustek: list, product: int):
+    """The one device of `plustek` (Plustek devices on USB) that is of model `product`; SystemExit otherwise."""
+    found = [d for d in plustek if d.idProduct == product]
+    if len(found) != 1:
+        raise SystemExit("expected one Plustek scanner %04x:%04x on USB (the model of the recording), found %d; "
+                         "Plustek devices on USB: %s" % (VENDOR_ID, product, len(found),
+                                                         ", ".join("%04x" % d.idProduct for d in plustek) or "none"))
+    return found[0]
+
+
+def open_scanner(product: int = PRODUCT_135I):
+    """The Plustek film scanner on the bus, configured and claimed as the vendor's driver does; only one of the
+    model `product`, the one the recording was made on: another model's scanner never gets its writes."""
     import usb.core
     import usb.util
 
     from .usbio import find_backend
-    found = [d for d in usb.core.find(find_all=True, idVendor=VENDOR_ID, backend=find_backend())]
-    if len(found) != 1:
-        raise SystemExit("expected one Plustek scanner on USB, found %d" % len(found))
-    dev = found[0]
+    dev = the_one(list(usb.core.find(find_all=True, idVendor=VENDOR_ID, backend=find_backend())), product)
     dev.set_configuration(1)
     usb.util.claim_interface(dev, 0)
     return dev
@@ -345,7 +367,7 @@ def main(argv=None) -> int:
     if not any(what(i) == "write" for i in items):
         print("the recording has no writes: nothing to send", file=sys.stderr)
         return 2
-    dev = open_scanner()
+    dev = open_scanner(recorded_product(args.recording))
     summary = Replay(dev, args.recording, args.out, lang=args.lang).run()
     print("stopped: %s" % summary["stopped"] if summary["stopped"] else "went through: %d transfers, %d MB of data in %.0f s"
           % (summary["sent"], summary["data_bytes"] // 2**20, summary["seconds"]))

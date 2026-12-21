@@ -18,7 +18,9 @@ holder (Driver.load); everywhere else the running call goes on to the end.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -173,6 +175,46 @@ class ScanOptions(NamedTuple):
 EJECT_BYTE = 0x44            # the Eject button, on the interrupt endpoint (docs/protocol.md, "Interrupt bytes and the eject")
 BUTTON_LOOK_SECONDS = 0.3
 EJECT_PRESSED = "cancelled; Eject pressed on the scanner"
+ROOM_SPARE = 512 * 2**20  # bytes free on the disk after a pass's files, for what the editor writes beside them
+
+
+class DiskFull(Cancelled):
+    """The disk filled in the middle of a pass. The pass is ended as a cancel ends it (the chip brings the holder
+    home), not by an emergency stop: what came before is in the files, and the holder can be taken out."""
+
+
+def room_problem(folder: Path, need: int, free=None) -> str | None:
+    """Why a pass that writes `need` bytes into `folder` should not start (too little room on its disk), or None."""
+    try:
+        have = (free or (lambda p: shutil.disk_usage(p).free))(folder)
+    except OSError:
+        return None  # the disk cannot be asked: the write itself will tell
+    if have >= need + ROOM_SPARE:
+        return None
+    gb = lambda n: "%.1f GB" % (n / 1e9)
+    return "not enough room on the disk for this scan: it needs about %s, %s is free in %s" % (gb(need + ROOM_SPARE), gb(have), folder)
+
+
+def open_all(paths: list) -> list:
+    """The files `paths` opened for writing, all or none: a path that cannot be opened closes those already open
+    and refuses (nothing has been sent to the scanner yet)."""
+    files = []
+    try:
+        for path in paths:
+            files.append(open(path, "wb"))
+    except OSError as e:
+        for f in files:
+            f.close()
+        raise Refused("cannot write %s: %s" % (e.filename or path, e.strerror or e), "disk") from e
+    return files
+
+
+def written(f, data: bytes) -> None:
+    """`data` into `f` in a pass's sink: a full disk ends the pass as a cancel does (DiskFull)."""
+    try:
+        f.write(data)
+    except OSError as e:
+        raise DiskFull("cancelled; the disk is full (%s)" % (e.strerror or e)) from e
 
 
 def whole_pass(raw: Path, preview: dict) -> None:
@@ -236,6 +278,14 @@ class Driver:
                 raise VendorAppRunning(f"{program} is running; quit it first.", program)
             self.io = self._open_io()
             self._owns = True
+            try:
+                return self._connected()
+            except BaseException:
+                self.close()  # the first reads failed: the scanner is not left claimed by a driver nobody holds
+                raise
+        return self._connected()
+
+    def _connected(self) -> dict:
         if self._model() is models.OF135I and type(self) is Driver:
             # the same calls with a 135i's sequences, its gate and its log: the editor keeps the driver it made
             from .driver135i import Driver135i
@@ -505,14 +555,17 @@ class Driver:
             raw = out / ("sensor.raw" if wide else "pass.raw")
             line_bytes = widescan.LINE_BYTES if wide else session.LINE_BYTES
             total = of_lines * line_bytes
+            reason = room_problem(out, total * 3 // 2 if wide else total)  # at speed 1 the averaged pass is written beside
+            if reason:
+                raise Refused(reason, "disk")
             got = 0
             r = None
             stopped = None
             self._emit("scan", "begin", total=total)
-            with open(raw, "wb") as f:
+            with open_all([raw])[0] as f:
                 def sink(data: bytes) -> None:
                     nonlocal got
-                    f.write(data)
+                    written(f, data)
                     got += len(data)
                     if got >= total:
                         f.flush()  # every line is on the disk before the holder is back: the caller may read the file now
@@ -593,13 +646,16 @@ class Driver:
             line_bytes = widescan.LINE_BYTES if wide else session.LINE_BYTES
             paths = [out / f"frame-{n}.raw" for n in range(1, len(passes) + 1)]
             captured = [out / f"frame-{n}-sensor.raw" for n in range(1, len(passes) + 1)] if wide else paths
-            files = [open(path, "wb") for path in captured]
             total = sum(p["lines"] for p in passes) * line_bytes
+            reason = room_problem(out, total * 3 // 2 if wide else total)
+            if reason:
+                raise Refused(reason, "disk")
+            files = open_all(captured)
             got, r, stopped = 0, None, None
 
             def sink(number: int, data: bytes) -> None:
                 nonlocal got
-                files[number].write(data)
+                written(files[number], data)
                 files[number].flush()  # what on_data tells of is in the file: the application reads the passes while they come
                 got += len(data)
                 if on_data and not wide:
@@ -678,12 +734,15 @@ class Driver:
     def _strip_part(self, out: Path, run, do, captured: list, lines: int, first: int = 0, on_data=None):
         """One part of a strip's run (`do`), its data into the files `captured` (of the passes numbered from `first`);
         the still lines of the calibration into `out`. Returns (result, lines got); raises Stopped as scan_frames does, and the run is then given up."""
-        files = [open(path, "wb") for path in captured]
         total, got, r, stopped = lines * widescan.LINE_BYTES, 0, None, None
+        reason = room_problem(out, total * 3 // 2)
+        if reason:
+            raise Refused(reason, "disk")
+        files = open_all(captured)
 
         def sink(number: int, data: bytes) -> None:
             nonlocal got
-            files[number - first].write(data)
+            written(files[number - first], data)
             files[number - first].flush()  # the application reads the passes while they come
             got += len(data)
             if on_data:
@@ -856,8 +915,8 @@ class Driver:
                 (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
             (out / "passes.json").write_text(json.dumps({**about, "passes": passes, "whole": whole, "stopped": True,
                                                          "table_level": list(scan_seq.FLAT[1])}, indent=1) + "\n")
-        except Exception:
-            pass  # stopped before the calibration was over, or the disk is gone: nothing is kept, as before
+        except Exception as e:
+            print("the passes read whole are not kept: %r" % e, file=sys.stderr)  # stopped before the calibration was over, or the disk is gone: nothing is kept; the log says why, as before
 
     def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
         """frame-N.raw of every frame-N-sensor.raw of a scan frame by frame at sensor speed 1 (optiscan/picture/wide.py),

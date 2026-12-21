@@ -141,7 +141,11 @@ class Run:
             raise Refused(models.STEP_REFUSED % (model.name, step))
         self.out.mkdir(parents=True, exist_ok=True)
         logged = runlog.Logged(self.io, self.out / time.strftime(f"usb-%Y%m%d-%H%M%S-{step}.log"), self.clock)
-        state = read_state(logged)
+        try:
+            state = read_state(logged)
+        except BaseException:
+            logged.close()
+            raise
         name, why = stage(state)
         logged.note("stage %s %s" % (name, why))
         if name not in wanted:
@@ -153,11 +157,13 @@ class Run:
 
     def _end(self, step: str, logged, before: dict, result: dict | None, stopped: Exception | None, status) -> dict:
         try:
-            after = read_state(logged)
-        except Exception as e:  # the scanner gone: the files still say what happened
-            after = {"error": str(e)}
-        logged.io.step = None
-        logged.close()
+            try:
+                after = read_state(logged)
+            except Exception as e:  # the scanner gone: the files still say what happened
+                after = {"error": str(e)}
+        finally:
+            logged.io.step = None  # the gate closes behind every step, however it ended
+            logged.close()
         report = {"model": self.io.model.name, "step": step, "log": logged.path.name, "before": before, "after": after,
                   "stage_after": stage(after)[0] if "error" not in after else None,
                   "stopped": str(stopped) if stopped else None, "status": [list(pair) for pair in status],
@@ -179,6 +185,10 @@ class Run:
                 result = {"cancelled": str(e)}
             else:
                 stopped = e
+        except BaseException as e:  # a USB error, a protocol error, Ctrl-C: the step ends, its files say how, then it goes on up
+            logged.note("failed: %r" % e)
+            self._end(step, logged, before, result, e, run.status if run else [])
+            raise
         report = self._end(step, logged, before, result, stopped, run.status if run else [])
         if stopped:
             raise Stopped(str(stopped), report)

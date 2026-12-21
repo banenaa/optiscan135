@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import frames, session, tiff  # noqa: E402
+from optiscan import frames, tiff  # noqa: E402
 from optiscan.picture import stripes  # noqa: E402
 from optiscan.picture.negative import (  # noqa: E402
     CONTRAST, KNOTS, SATURATION, binned, levels, look, positive, window,
