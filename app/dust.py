@@ -49,7 +49,7 @@ The page shows them as rings; the ones taken become marks of the same kind as
 the hand marks, with "auto": true and the "score". Samples for teaching leave
 those out: they say nothing about what a person judged.
 
-A scan of an OpticFilm 135i has an infrared picture beside its pass (infrared.raw: optiscan/picture/infrared.py).
+A scan of an OpticFilm 135i or 8200i has an infrared picture beside its pass (infrared.raw: optiscan/picture/infrared.py).
 The first time the page asks for the marks of a frame of such a scan, what the infrared shows as dust is put in
 as marks (`Marks.infrared_once`): a speck as a Dust dot, a hair or a scratch as a Scratch stroke along it, each
 with "ir": true. They are marks like the hand ones from then on: shown, rubbed out, repaired, kept. "Redo from

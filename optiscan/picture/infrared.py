@@ -9,7 +9,8 @@ Colour film dyes are nearly transparent in infrared, dust and scratches are not,
 the infrared pass is a picture of the defects alone. Coordinates: y = line, x =
 pixel across, as in the pass. Pictures are float arrays; `rgb` is lines x width x 3.
 
-The stored format, `<scan>/infrared.raw` beside `pass.raw` (OpticFilm 135i only): uint16
+The stored format, `<scan>/infrared.raw` beside `pass.raw` (an OpticFilm 135i, or an 8200i
+scanned a frame at a time in the editor: optiscan/editor8200i.py, as_infrared): uint16
 little-endian, ONE value per pixel, as many lines as pass.raw and its width. pass.raw keeps the
 colour lines as the chip sent them, its three sensor rows not on one line (frames.shift puts
 them there when a picture is cut). infrared.raw has that done already: line y is the mean of
