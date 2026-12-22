@@ -20,6 +20,23 @@ preview's calibration: a quick pass at 300 dpi crosses what is not scanned, then
 without a scan bring it home first. See "Every scan from where the holder stands" in `docs/protocol.md`. Tried in
 the simulation only.
 
+## Scan: when something fails, and when the app is closed
+
+Written 2026-12-22, tried on the model of the scanner and in the simulation only.
+
+- The computer does not go to sleep by itself while a job of the scanner runs or while the holder waits in the strip
+  (`desktop.Awake`; the display may go dark, and closing the lid still sends a laptop to sleep).
+- A failure is told as what it is (`scanner.fault`): the USB, the disk, the memory or the program itself. When it came
+  in the middle of a pass the motor has stopped with the holder inside: the message says the way out, and after the
+  next Connect only Eject is offered (`Station._broken`).
+- Passes that were read are not lost when their rows cannot be joined (`driver.NotDeveloped`): the join is tried once
+  more, the holder keeps its known place, and `passes.json` names the passes read whole until every one is joined.
+- A fault in the live picture stays there (`Station._live`): the pass goes on, the log of the Scan panel says it once.
+- A disk that fills up ends the pass as Stop does, also when it is found full only at the flush or the close of a file.
+- Closing the window while the scanner works asks first: Stop and close, or Keep open. The window then stays until the
+  scanner is at rest: the pass is stopped, the frames read whole are put together (for as long as it takes), the holder
+  comes out (`Station.release`).
+
 ## The colours of a film: one set of numbers whatever the scan
 
 The look of a frame (densest place, film base, the balance of the colours, the exposure; `develop.measure`) is

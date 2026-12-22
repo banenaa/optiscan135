@@ -31,8 +31,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import framescan, load as load_seq, models, of135i, runlog, session
-from .driver import Driver, Refused, Stopped, whole_pass
+from . import atomic, framescan, load as load_seq, models, of135i, runlog, session
+from .driver import Driver, Refused, Stopped, developing, whole_pass
 from .sequence import LAMP, LOADER, MOTORENB, Aborted
 
 PIXELS = session.LINE_PIXELS  # of a stored line
@@ -59,12 +59,19 @@ def narrowed(source: Path, path: Path, about: dict) -> Path:
     wide = np.memmap(source, dtype="<u2", mode="r")
     lines = len(wide) // (2 * PIXELS * 3)
     wide = wide[: lines * 2 * PIXELS * 3].reshape(lines, 2 * PIXELS, 3)
-    with open(path, "wb") as f:
+    with atomic.writing(path) as f:
         for y in range(0, lines, 512):
             f.write(np.ascontiguousarray(wide[y:y + 512, ::2]).tobytes())
     del wide
     path.with_suffix(".json").write_text(json.dumps({"line_pixels": PIXELS, "lines": lines, "row_distance": 0, "averaged": True, **about}, indent=1))
     return path
+
+
+def narrowed_frame(source: Path, path: Path, p: dict, dpi: int) -> None:
+    """frame-N.raw of the pass `p` of a run at `dpi` from its file of widened lines, which is removed."""
+    narrowed(source, path, {"dpi": p.get("dpi", dpi), **({"reverse": True} if p.get("reverse") else {}),
+                            **({"infrared": True} if p.get("infrared") else {})})
+    source.unlink()
 
 
 class AsWide(framescan.FramePasses):
@@ -85,6 +92,7 @@ class AsWide(framescan.FramePasses):
 class Driver135i(Driver):
     log_dir: Path | None = None  # the application sets it; a trial's archive is what lies here
     _log = None                  # the log of the run of passes under way (kept while a strip is open)
+    _widened = True              # what its passes leave on the disk before they are made frame-N.raw (AsWide)
 
     def _adopt(self) -> None:
         """After Driver.connect made this a Driver135i."""
@@ -293,11 +301,12 @@ class Driver135i(Driver):
                     self._strip = (run, out)
                 back = bool(preview.get("reverse"))
                 self._emit("scan", "develop")
-                raw = narrowed(out / "sensor.raw", out / "pass.raw", {"dpi": preview["dpi"], **({"reverse": True} if back else {}),
-                                                                      "table_level": list(run.flat[1])})  # for the exposures of the frames (meter.frame_plan)
-                (out / "sensor.raw").unlink()
-                if back:
-                    whole_pass(raw, preview)
+                with developing():
+                    raw = narrowed(out / "sensor.raw", out / "pass.raw", {"dpi": preview["dpi"], **({"reverse": True} if back else {}),
+                                                                          "table_level": list(run.flat[1])})  # for the exposures of the frames (meter.frame_plan)
+                    (out / "sensor.raw").unlink()
+                    if back:
+                        whole_pass(raw, preview)
                 self._emit("scan", "done")
                 return {**r, "raw": raw, "lines": lines, "of_lines": preview["lines"], "away": not back,
                         "position": framescan.far_end() if not back else 0, "after": of135i.read_state(self.io)}
@@ -320,9 +329,7 @@ class Driver135i(Driver):
     def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
         self._emit("scan", "develop")
         for p, source, path in zip(passes, captured, paths):
-            narrowed(source, path, {"dpi": p.get("dpi", run.run_dpi), **({"reverse": True} if p.get("reverse") else {}),
-                                    **({"infrared": True} if p.get("infrared") else {})})
-            source.unlink()
+            narrowed_frame(source, path, p, run.run_dpi)
 
     def close(self) -> None:
         if self._log is not None:

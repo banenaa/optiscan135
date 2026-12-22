@@ -364,7 +364,7 @@ window.optiscanExport = run;
 
 // ---------- deleting the project: the strip just scanned is temporary ----------
 // Asked inside the page (a dialog): which folder, how large, that it cannot be undone. Keep is the default, and so is
-// closing the question. The Mac app asks the same when its window is closed with a scan open (window.optiscanClosing).
+// closing the question. The app asks the same when its window is closed with a scan open (window.optiscanClosing).
 const ask = $("project-ask");
 const size = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
 let closing = false;  // asked because the app is being closed: whatever is answered, the app closes then
@@ -418,7 +418,44 @@ $("project-delete").onclick = async () => {
   }
 };
 $("ex-delete").onclick = () => askProject(false);
-window.optiscanClosing = () => { askProject(true); return true; };  // the app's window is closing with a scan open
+
+// ---------- closing the app while the scanner works ----------
+// The window stays open till the scanner is at rest: Api.finish (packaging/optiscan_app.py) stops the job, waits for the
+// frames to be put together and brings the holder out, and what it does is shown here meanwhile.
+const leave = $("closing-ask");
+const STOPS = ["load", "prepare", "scan", "calibrate"];  // the jobs a Stop ends (Station.cancel); the others run to their end
+let finishing = false, watch = 0;
+function tellClosing(s) {
+  const now = s.activity?.text ? `: ${s.activity.text}` : "";
+  const stops = STOPS.includes(s.busy) && s.activity?.stage !== "joining";
+  $("closing-ask-text").textContent = finishing ? `Closing${now}. The window closes by itself.`
+    : !s.busy ? "The scanner has finished."
+    : stops ? `The scanner is working${now}. Closing stops it${s.busy === "scan" ? ": the frames read to the end are kept" : ""}, and the holder comes out.`
+    : `The scanner is working${now}. OptiScan closes when this is done and the holder is out.`;
+  $("closing-go").textContent = !s.busy ? "Close" : stops ? "Stop and close" : "Close when done";
+}
+const scannerNow = async () => (await fetch("/api/scanner")).json();
+async function askClosing() {
+  if (leave.open) return;
+  let s;
+  try { s = await scannerNow(); } catch { quit(); return; }  // no server to ask: the app closes, and waits for the scanner as it does
+  if (!s.busy) { askProject(true); return; }
+  tellClosing(s);
+  leave.showModal();
+  $("closing-keep").focus();
+  clearInterval(watch);
+  watch = setInterval(() => scannerNow().then(tellClosing, () => {}), 500);
+}
+leave.addEventListener("cancel", (e) => { if (finishing) e.preventDefault(); });
+leave.addEventListener("close", () => clearInterval(watch));
+$("closing-keep").onclick = () => leave.close();
+$("closing-go").onclick = () => {
+  finishing = true;
+  $("closing-ask-row").hidden = true;
+  scannerNow().then(tellClosing, () => {});
+  window.pywebview?.api?.finish?.();
+};
+window.optiscanClosing = () => { askClosing(); return true; };  // the app's window is closing with a scan open or the scanner at work
 $("ex-go").onclick = () => run(scan ? scan.frames.filter((f) => ticked.has(f.number)).map((f) => f.number) : []);
 $("ex-add").onclick = () => {
   const now = targets(), used = new Set(now.map((t) => t.format));

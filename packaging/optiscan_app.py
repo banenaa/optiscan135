@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import sys
 import threading
 from http.server import ThreadingHTTPServer
@@ -37,7 +36,7 @@ import scanner  # noqa: E402  (app/scanner.py)
 import desktop  # noqa: E402  (app/desktop.py)
 import server  # noqa: E402  (app/server.py)
 import support  # noqa: E402  (app/support.py)
-from optiscan import moves, usbio  # noqa: E402
+from optiscan import usbio  # noqa: E402
 
 NAME = "OptiScan 135"
 
@@ -65,12 +64,6 @@ def scans_folder() -> Path:
     return DEFAULT_SCANS
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def serve() -> tuple[ThreadingHTTPServer, str]:
     """The editor's server on a thread; returns it and its address."""
     if getattr(sys, "frozen", False):
@@ -82,10 +75,7 @@ def serve() -> tuple[ThreadingHTTPServer, str]:
     scans = scans_folder()
     server.SCANS = scanner.SCANS = scans
     server.SETTINGS_FILE, server.DEFAULT_SCANS = SETTINGS, DEFAULT_SCANS
-    moves.select = moves.DEFAULT  # fast holder moves in eighth steps, as the commands make them
-    moves.percent = moves.FAST_PERCENT  # and at the commands' top speed (before 2026-12-11 the app's were at the vendor's 80 %)
-    server.Handler.station = scanner.Station(scans=scans)
-    httpd = ThreadingHTTPServer(("127.0.0.1", free_port()), server.Handler)
+    httpd = server.editor(scanner.Station(scans=scans))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, f"http://127.0.0.1:{httpd.server_address[1]}/"
 
@@ -137,10 +127,12 @@ def check(window) -> None:
 
 
 class Closing:
-    """The question when the window is closed with a scan open: "Delete the project?" is asked in the page
-    (export.js, window.optiscanClosing), which says its answer by calling Api.quit."""
+    """The questions when the window is closed, asked in the page (export.js, window.optiscanClosing). While the scanner
+    works: stop it and close? The page answers by calling Api.finish. With a scan open: "Delete the project?", and the
+    page says its answer by calling Api.quit."""
 
     allowed = False  # the page has answered (or there is nothing to ask): the window may close
+    finishing = False  # the scanner is being brought to rest, and the window closes after that (finish)
 
 
 class Api:
@@ -151,17 +143,35 @@ class Api:
         if webview.windows:
             webview.windows[0].destroy()
 
+    def finish(self) -> None:
+        """Stop and close: the window stays until the scanner is at rest, and the page shows what is being done."""
+        if not Closing.finishing:
+            Closing.finishing = True
+            threading.Thread(target=finish, daemon=True).start()
+
+
+def finish() -> None:
+    """The scanner brought to rest (Station.release: the job stopped, the frames read whole put together, the holder
+    out), then the window closed."""
+    try:
+        server.Handler.station.release()
+    except Exception as e:
+        print(f"closing: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+    Api().quit()
+
 
 def on_closing() -> bool:
-    """The window is being closed. With a scan open and the scanner idle the close is held back and the page asks whether
-    to delete the project; its answer closes the window (Api.quit). Else the window closes at once."""
+    """The window is being closed. With the scanner at work or a scan open the close is held back and the page asks what
+    is to become of them; its answer closes the window (Api.finish, Api.quit). Else the window closes at once."""
     if Closing.allowed:
         return True
+    if Closing.finishing:  # the close button pressed again meanwhile
+        return False
     try:
         scan, busy = server.Handler.scan, server.Handler.station.snapshot().get("busy")
     except Exception:
         return True
-    if scan is None or busy:
+    if scan is None and not busy:
         return True
 
     def ask() -> None:

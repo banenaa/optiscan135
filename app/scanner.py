@@ -11,6 +11,7 @@ only return what is stored; they never touch USB.
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import itertools
 import json
@@ -20,16 +21,18 @@ import shutil
 import sys
 import threading
 import time
+import traceback
 from collections import deque
 from pathlib import Path
 
 import numpy as np
+import usb.core
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import atomic, framefind, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
-from optiscan.driver import EJECT_PRESSED, Busy, DiskFull, Driver, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
-from optiscan.usbio import ScannerNotFound, UsbIo  # noqa: E402
+from optiscan.driver import EJECT_PRESSED, Busy, DiskFull, Driver, NotDeveloped, Refused, ScanOptions, Stopped, VendorAppRunning, develop_whole  # noqa: E402
+from optiscan.usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo  # noqa: E402
 from optiscan import editor8200i  # noqa: E402
 from optiscan.picture import defects, fill, infrared, wide  # noqa: E402  (numpy, like the rest of the station)
 
@@ -87,6 +90,23 @@ FRAME_MOST = 8             # the longest exposure of a frame's own pass that the
 WAY_OUT = "Off 10 s, on, then Eject."
 MORE_OUT = "Eject again, or hold Eject on the scanner: an inch a move."
 OUT_MOVES = 12  # Ejects at most when the program closes (Station.release): as start.OUT_MOVES_MOST moves of an inch
+
+
+def fault(e: BaseException) -> tuple:
+    """(kind, text) of a failure that is none of the driver's own answers (Stopped, Refused and the like), for the page:
+    "usb", the connection; "disk"; "memory"; "fault", the program itself. Before 2026-12-22 all were "USB error"."""
+    if isinstance(e, usb.core.USBError):
+        text = str(e.strerror or e)
+        return "usb", text if text.startswith("USB error") else f"USB error: {text}"  # sequence.UsbFailed says where it was
+    if isinstance(e, (LibusbNotFound, ProtocolError)):
+        return "usb", f"USB error: {e}"
+    if isinstance(e, OSError):
+        if not e.filename and e.errno in (errno.ENODEV, errno.ENXIO, errno.EPIPE, errno.ETIMEDOUT):
+            return "usb", f"USB error: {e}"
+        return "disk", f"Disk error: {e.strerror or e}" + (f": {e.filename}" if e.filename else "")
+    if isinstance(e, MemoryError):
+        return "memory", "Not enough memory" + (f": {e}" if str(e) else "")
+    return "fault", f"Program error: {type(e).__name__}" + (f": {e}" if str(e) else "")
 
 
 def home_text(path: Path) -> str:
@@ -192,8 +212,11 @@ class Station:
         self._scanned: dict = {}  # dpi of a scan of frames -> the numbers of the frames scanned in this strip at it (a new scan of one replaces it)
         self._strip_root = None  # the preview the frames scanned so far in this strip go back to: scans after an Eject add to them
         self._ejected = False  # after the eject: the holder pushed in again is loaded by itself, as the vendor's driver does
+        self.awake, self._awake_now = None, False  # fn(bool): keeps the computer from going to sleep (desktop.Awake.keep), and what it was told last
         self.on_lines_in = None  # called with the folder of a pass when its last line is on the disk, before the holder is back
         self._plan = None  # (key, plan) of the preview measured last
+        self._moving = None  # the step of the driver ("start", "load", "scan", "quit", "out") between its begin and its end: what fails then leaves the holder on its way (_broken)
+        self._live_failed = False  # the live picture of this job failed once: said in the log, once (_live)
         self._progress = None  # fn(bytes got): where a scan without a live picture (sensor speed 1, frame by frame) is, from the driver's count
         self._previewed: dict = {}  # preview -> the last preview made frame by frame from its frames (Station._preview_base)
         self._loads, self._loaded_at = 0, 0.0  # holders loaded in this run of the program, and when the last was
@@ -654,6 +677,7 @@ class Station:
             if self._busy:
                 return False
             self._busy, self._error, self._out_after = name, None, False
+            self._moving, self._live_failed = None, False
             self._forget_cancel()  # a Cancel from here on belongs to this job, and is kept until a driver call sees it
             if self._worker is None:
                 self._worker = threading.Thread(target=self._work, daemon=True, name="scanner")
@@ -691,27 +715,45 @@ class Station:
                 try:
                     self._listen()
                 except Exception as e:  # nothing here may kill the worker
-                    self._fail("usb", f"{type(e).__name__}: {e}")
+                    self._broken(e)
+                self._keep_awake(self._waiting())
                 continue
             self._heard = False  # a button pressed during a job is dropped, as the vendor's driver drops it
+            self._keep_awake(True)
             try:
                 try:
                     fn()
                 except Exception as e:  # nothing here may kill the worker
-                    self._fail("usb", f"{type(e).__name__}: {e}")
+                    self._broken(e)
                 self._eject_if_asked()
             except Exception as e:
-                self._fail("usb", f"{type(e).__name__}: {e}")
+                self._broken(e)
             finally:
+                self._keep_awake(self._waiting())
                 with self._lock:
-                    self._busy, self._activity = None, None
+                    self._busy, self._activity, self._moving = None, None, None
+
+    def _waiting(self) -> bool:
+        """The holder waits away from the home sensor for the next Scan, and _listen brings it home in time."""
+        return self._strip_since is not None and self._strip_open() and not self._stale
+
+    def _keep_awake(self, on: bool) -> None:
+        """The computer kept from sleeping while a job runs and while the holder waits to be brought home. In the worker
+        thread only (desktop.Awake); a system that refuses is told of in the log and stops no job."""
+        if self.awake is None or on == self._awake_now:
+            return
+        self._awake_now = on  # asked once, also when it fails: this runs with every look at the buttons
+        try:
+            self.awake(on)
+        except Exception as e:
+            print(f"the computer may go to sleep: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
     def _listen(self) -> None:
         """One look at the buttons of the scanner, in the worker thread between jobs: a read of the interrupt endpoint,
         nothing written. Only with the holder loaded (before that the byte 08 of a holder pushed in belongs to the
         load). The first look after a job, or after the holder went in, drops what waited from before. A press goes
         into the snapshot; the page then does what its own button does."""
-        if (self._strip_since is not None and time.monotonic() - self._strip_since > STRIP_WAIT_SECONDS and self._strip_open()):
+        if self._waiting() and time.monotonic() - self._strip_since > STRIP_WAIT_SECONDS:
             self._strip_since = None
             self._say(f"No scan for {STRIP_WAIT_SECONDS / 60:g} minutes: the holder goes home.")
             self._submit("home", self._strip_home)
@@ -781,6 +823,19 @@ class Station:
                 return
             self._activity = {**now, "since": time.monotonic()}
 
+    def _live(self, show, *args) -> None:
+        """show(*args), a part of the live picture, called from inside a pass. Whatever fails in it stays here: an
+        exception let into the pass stops the motor with the holder inside, for a picture that is only for looking at
+        (the scan itself is in the files the driver writes). It is called again with the next data."""
+        try:
+            show(*args)
+        except Exception as e:
+            if not self._live_failed:
+                self._live_failed = True
+                traceback.print_exc()  # into the log file
+                with self._lock:
+                    self._log.append(f"{time.strftime('%H:%M:%S')} The live picture is not complete ({type(e).__name__}: {e}); the scan goes on.")
+
     def _report(self, event: dict) -> None:
         step, what = event["step"], event["event"]
         if what == "data":
@@ -788,8 +843,12 @@ class Station:
                 if self._pass:
                     self._pass["got"] = event["got"] // self._line_bytes
             if self._progress:
-                self._progress(event["got"])
+                self._live(self._progress, event["got"])
             return
+        if what == "begin":
+            self._moving = step
+        elif what in ("done", "stopped", "develop"):  # develop: the pass is over, its files are worked on
+            self._moving = None
         texts = {("start", "begin"): "Starting...", ("load", "begin"): "Loading...",
                  ("scan", "begin"): "Scanning...", ("quit", "begin"): "Ejecting...",
                  ("load", "waiting"): "Push the holder in (%d s)." % event.get("seconds", 0)}
@@ -889,9 +948,28 @@ class Station:
             self._fail("vendor_app", f"Quit {getattr(e, 'program', 'QuickScan Plus')}.")
         elif isinstance(e, ScannerNotFound):
             self._fail("not_found", "Scanner not found.")
+        elif isinstance(e, NotDeveloped):  # nothing is wrong with the scanner, and where the holder waits is known
+            self._fail("develop", f"Read, but not put together. {fault(e.__cause__ or e)[1]}. Preview or Scan again.")
         else:
-            self._fail("usb", f"USB error: {e}.")
+            self._broken(e)
+
+    def _broken(self, e: Exception) -> None:
+        """A failure that is no answer of the driver: the connection, the disk, the memory or the program itself (fault).
+        In the middle of a step of the driver the sequence stopped the motor where it was, as in a Stopped without
+        `home`: the holder is inside and the way out is told. So it is when the connection fails while the holder waits
+        away from the home sensor: nothing remembers its place once the scanner is opened anew."""
+        kind, text = fault(e)
+        if kind == "fault":
+            traceback.print_exception(e)  # into the log file
+        step, self._moving = self._moving, None
+        inside = step == "scan" or (kind == "usb" and self._strip_open())
+        if inside:
+            self._holder, self._inside = True, True
+        elif step:
+            self._holder = None
+        if inside or step or kind == "usb":
             self._stale = True  # the handle may be dead (the scanner switched off and on): the next Connect opens it anew
+        self._fail(kind, f"{text}. {WAY_OUT}" if inside or step else f"{text}.")
 
     def _connect(self) -> None:
         self._stage("connecting", "Connecting to the scanner")
@@ -1236,7 +1314,8 @@ class Station:
             return None
         except Exception as e:
             self._problem(e)
-            self._reread(driver)
+            if not self._stale:  # else nothing more is read either: it would only hide what is told
+                self._reread(driver)
             return None
         self._say(done)
         self._reread(driver)
@@ -1258,36 +1337,41 @@ class Station:
             return True
         self._stage("returning", "Holder returning to the home sensor")
         self._strip_since = None
-        if self._call("scan", lambda d: d.strip_home(), "Holder home.") is not None:
-            return True
+        self._moving = "scan"  # the driver tells of no begin here
+        try:
+            if self._call("scan", lambda d: d.strip_home(), "Holder home.") is not None:
+                return True
+        finally:
+            self._moving = None
         if self._strip_open():  # refused before anything was sent (a Cancel just before): the wait timer runs again
             self._strip_since = time.monotonic()
         return False
 
     def settle(self, seconds: float = 60.0) -> None:
         """Before the program closes: a holder waiting away from the home sensor is brought home (nothing else knows afterwards
-        that it is there). A job that runs is stopped if it is in a pass (cancel: the chip brings the holder home) and
-        waited for, then the way home; up to `seconds` for the job and again up to `seconds` for the way home."""
-        def idle(within: float) -> bool:
-            end = time.monotonic() + within
-            while time.monotonic() < end:
-                with self._lock:
-                    if self._busy is None:
-                        return True
-                time.sleep(0.1)
-            return False
-
-        with self._lock:
-            busy = self._busy
-        if busy is not None:
-            if busy == "scan":
-                self._closing = True  # a chain cut short by closing ends at once: its whole frames are not put together
-                self.cancel()
-            if not idle(seconds):
-                return
+        that it is there). A job that runs is stopped as the page's Stop does it (cancel: in a pass the chip brings the
+        holder home, and the frames read whole are kept) and waited for, then the way home; up to `seconds` for the job
+        and again up to `seconds` for the way home, not counting the time a join takes (_idle)."""
+        self.cancel()  # nothing when no job runs, or one that is not stopped (the way out or home)
+        if not self._idle(seconds):
+            return
         if not self._strip_open() or not self._submit("home", self._strip_home):
             return
-        idle(seconds)
+        self._idle(seconds)
+
+    def _idle(self, within: float) -> bool:
+        """Waits for the job under way: up to `within` seconds for the scanner, and for the program's own work on the
+        files (stage "joining") as long as it takes: cut off, it would lose the scan. False when the time ran out."""
+        end = time.monotonic() + within
+        while True:
+            with self._lock:
+                if self._busy is None:
+                    return True
+                if self._activity and self._activity["stage"] == "joining":
+                    end = time.monotonic() + within
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.1)
 
     def release(self, seconds: float = 60.0) -> None:
         """When the program closes: what settle does (a job stopped, the holder brought home), then the holder out all
@@ -1295,20 +1379,10 @@ class Station:
         state a cold start leaves each move is an inch, so it is made again while the holder is still in (up to
         start.OUT_MOVES_MOST moves). Nothing when no holder is in or the scanner is not connected."""
         self.settle(seconds)
-
-        def idle(within: float) -> bool:
-            end = time.monotonic() + within
-            while time.monotonic() < end:
-                with self._lock:
-                    if self._busy is None:
-                        return True
-                time.sleep(0.1)
-            return False
-
         for _ in range(OUT_MOVES):
             with self._lock:
                 go = self._connected and not self._stale and self._holder and self._busy is None
-            if not go or not self.eject() or not idle(seconds):
+            if not go or not self.eject() or not self._idle(seconds):
                 return
 
     def _loaded(self) -> None:
@@ -1457,8 +1531,8 @@ class Station:
         halved = False  # the pass made into 1800 dpi (half): finish() says so in scan.json
 
         def on_data(data: bytes) -> None:
-            self._on_data(data, k)
             seen[0] += len(data)
+            self._live(self._on_data, data, k)
             if not calibration:  # derived: the first data is the pass, the last line in is the chip's way back
                 if seen[0] < whole:
                     self._stage("pass", f"Scanning at {dpi} dpi, exposure {exposure:g}", exposure=exposure)
@@ -1483,17 +1557,17 @@ class Station:
             def rough(data: bytes) -> None:
                 """The sensor's lines as they come (both rows, not corrected): the strip and where the pass is."""
                 if back:
-                    self._over(data, k)
+                    self._live(self._over, data, k)
                 else:
-                    self._on_data(data, k, False)
+                    self._live(self._on_data, data, k, False)
 
             try:
                 result = self._call("scan", lambda d: d.strip_preview(out, after_pass, on_data=rough), f"Preview done: {out.name}")
             finally:
                 self._progress = None
+                if self._strip_open():  # it waits at the far end, whatever became of the preview: the wait is timed
+                    self._strip_since = time.monotonic()
             if result is not None:  # the picture of the strip, from the pass as the rows were joined
-                away = result.get("away", True) if isinstance(result, dict) else True
-                self._strip_since = time.monotonic() if away else None
                 with self._lock:
                     had = len(self._rows), len(self._fine)
                     self._rows, self._fine, self._back = [], [], None
@@ -1774,6 +1848,7 @@ class Station:
 
         def on_data(number: int, data: bytes) -> None:
             p = passes[number]
+            got[number] += len(data)  # first: the count holds even when the picture below fails (_live)
             begin(number)
             # The fill shows the first pass of a frame. A later pass (a longer exposure) is shown by itself as it comes,
             # over the rows of the pass before and not rescaled by the exposures (that made the live picture red,
@@ -1786,7 +1861,6 @@ class Station:
                 self._over(data, k)
             # derived: data of pass N is pass N; all its lines in is the chip's way back, then the move to the next pass
             # (the driver says nothing of either; they are told apart only if it emits "move" and "return")
-            got[number] += len(data)
             with self._lock:
                 if self._raw is not None:  # the file has it (the driver flushes each write): raw_lines may read it now
                     self._raw["got"][number] = got[number] // session.LINE_BYTES
@@ -1877,7 +1951,8 @@ class Station:
                 result = self._call("scan", lambda d: d.strip_frames(out, passes, average=not ultra),
                                     f"Frames {'previewed' if preview else 'scanned'}: {out.name}")
             else:
-                result = self._call("scan", lambda d: d.scan_frames(out, passes, after_pass=after_pass, on_data=on_data, **more),
+                result = self._call("scan", lambda d: d.scan_frames(out, passes, after_pass=after_pass,
+                                                                    on_data=lambda number, data: self._live(on_data, number, data), **more),
                                     f"Frames {'previewed' if preview else 'scanned'}: {out.name}")
         finally:
             self._progress = None
@@ -1891,8 +1966,8 @@ class Station:
         # passes were read whole are put together as if only they had been asked for, the others are dropped
         # (whole_frames). `short`: what the page was told of the stop, and the film numbers kept and not scanned.
         short = None
-        # Not while the program closes (settle): the join takes longer than settle waits, and the holder would stay inside.
-        if result is None and not preview and not getattr(self, "_closing", False):
+        if result is None and not preview:
+            self._stage("joining", "Keeping the frames read whole")
             with self._lock:
                 told, lines_in = (self._message, self._error), None
                 if self._raw is not None and self._raw["out"] == out:
@@ -1911,7 +1986,12 @@ class Station:
             if less is not None:
                 asked = [f["number"] for f in chosen]
                 passes, chosen = less
-                short = (told, [f["number"] for f in chosen], [n for n in asked if n not in {f["number"] for f in chosen}])
+                lost = [n for n in asked if n not in {f["number"] for f in chosen}]
+                if told[1] and told[1]["kind"] == "develop" and not lost:
+                    with self._lock:  # every pass was read, their rows were not joined the first time and are now: a scan like any other
+                        self._error = None
+                else:
+                    short = (told, [f["number"] for f in chosen], lost)
                 with self._lock:
                     if self._raw is not None and self._raw["out"] == out:
                         self._raw["passes"], self._raw["got"] = passes, [0] * len(passes)

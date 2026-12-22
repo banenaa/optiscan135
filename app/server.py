@@ -2694,6 +2694,23 @@ class Handler(BaseHTTPRequestHandler):
             pass  # the page went away
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128  # the page asks for ~30 modules at once; with the 5 of the standard library some were refused
+
+
+def editor(station, port: int = 0) -> Server:
+    """The editor's server on `port` (0: a free one) with its scanner, bound and not yet serving. Everything the
+    application (packaging/optiscan_app.py) and the editor run from a checkout (main) set up alike is set up here, so
+    that neither lacks what the other has."""
+    from optiscan import moves
+    moves.select = moves.DEFAULT  # fast holder moves in eighth steps, as the commands make them
+    moves.percent = moves.FAST_PERCENT  # and at the commands' top speed (before 2026-12-11 the app's were at the vendor's 80 %)
+    station.on_lines_in = lines_in
+    station.awake = desktop.Awake().keep
+    Handler.station = station
+    return Server(("127.0.0.1", port), Handler)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("scan", type=Path, nargs="?", help="scan directory with pass.raw (none: the page offers a list)")
@@ -2709,9 +2726,6 @@ def main(argv=None) -> int:
         global SCANS
         args.scans.mkdir(parents=True, exist_ok=True)
         SCANS = args.scans.resolve()
-    from optiscan import moves
-    moves.select = moves.DEFAULT  # fast holder moves in eighth steps, as the commands make them
-    moves.percent = moves.FAST_PERCENT  # and at the commands' top speed
     Handler.mirror = args.mirror
     if args.simulate:
         if not args.simulate.is_file():
@@ -2723,19 +2737,18 @@ def main(argv=None) -> int:
             driver = scanner.SimulatedDriver(args.simulate, report=report, preview_raw=args.simulate_preview)
             driver.return_seconds = 8.0
             return driver
-        Handler.station = scanner.Station(make, SCANS)
+        station = scanner.Station(make, SCANS)
     else:
-        Handler.station = scanner.Station(scans=SCANS)
-    Handler.station.on_lines_in = lines_in
+        station = scanner.Station(scans=SCANS)
+    server = editor(station, args.port)
     if args.scan:
         scan = Scan(args.scan.resolve(), args.mirror)
         if not (scan.dir / "pass.raw").exists() and not (scan.cache / f"meta-{scan.ktag()}.json").exists():
             print(f"no pass.raw in {scan.dir}", file=sys.stderr)
+            server.server_close()
             return 2
         Handler.scan = scan
         threading.Thread(target=scan.load, daemon=True).start()
-    ThreadingHTTPServer.request_queue_size = 128  # the page asks for ~30 modules at once
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"http://127.0.0.1:{args.port}/", flush=True)
     try:
         server.serve_forever()

@@ -400,13 +400,14 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-replace { color: #e0b070; margin: 2px 0 0; }
 #sc-replace[hidden] { display: none; }
 .frame-row.scanned .pick::after { content: "\2022"; color: #e0b070; margin-left: 1px; }
-#project-ask { width: 420px; max-width: calc(100vw - 40px); box-sizing: border-box; padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
-#project-ask::backdrop { background: rgba(0, 0, 0, .45); }
-#project-ask h3 { margin: 0 0 6px; }
-#project-ask .note { color: var(--text); font-size: 13px; }
+#project-ask, #closing-ask { width: 420px; max-width: calc(100vw - 40px); box-sizing: border-box; padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+#project-ask::backdrop, #closing-ask::backdrop { background: rgba(0, 0, 0, .45); }
+#project-ask h3, #closing-ask h3 { margin: 0 0 6px; }
+#project-ask .note, #closing-ask .note { color: var(--text); font-size: 13px; }
 #project-ask .err { color: #e8a0a0; }
-#project-ask #project-delete { flex: none; }
-#project-ask #project-keep { flex: 1; }
+#project-ask #project-delete, #closing-ask #closing-go { flex: none; }
+#project-ask #project-keep, #closing-ask #closing-keep { flex: 1; }
+#closing-ask .row[hidden] { display: none; }
 #ex-delete[hidden] { display: none; }
 
 /* The page is at work (main.js busy()): a small line over the top bar, from the first paint until the scan is in the page. */

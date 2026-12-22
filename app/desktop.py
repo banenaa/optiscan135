@@ -82,6 +82,50 @@ def in_browser(url: str, busy) -> None:
         text = "The scanner is still working. Wait until it has finished, or stop it in your browser, then press OK."
 
 
+class Awake:
+    """Keeps the computer from going to sleep by itself while the scanner works (app/scanner.py, Station.awake): asleep
+    it answers no USB, and what the scanner does with a pass under way then is not known. The display may still go
+    dark, and closing the lid still sends a laptop to sleep.
+
+    macOS: `caffeinate`, which ends with this process whatever becomes of it (-w). Linux: `systemd-inhibit` holding
+    a `tail` that ends the same way; nothing where there is no systemd. Windows: a state of the calling thread, so
+    keep() is always called from the same one (the station's worker). Tried on macOS only."""
+
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+
+    def __init__(self):
+        self._on, self._held = False, None
+
+    @staticmethod
+    def command() -> list | None:
+        """The program that keeps this computer awake for as long as it runs, None when there is none."""
+        me = str(os.getpid())
+        if MAC:
+            return ["/usr/bin/caffeinate", "-i", "-w", me]
+        if shutil.which("systemd-inhibit"):
+            return ["systemd-inhibit", "--what=idle:sleep", f"--who={NAME}", "--why=The scanner is working", "--mode=block",
+                    "tail", f"--pid={me}", "-f", "/dev/null"]
+        return None
+
+    def keep(self, on: bool) -> None:
+        """Awake from now on, or no longer. Asked again for what already is, it does nothing."""
+        if on == self._on:
+            return
+        self._on = on
+        if WINDOWS:
+            import ctypes
+
+            ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(self.ES_CONTINUOUS | (self.ES_SYSTEM_REQUIRED if on else 0)))
+        elif on:
+            command = self.command()
+            if command:
+                self._held = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif self._held is not None:
+            held, self._held = self._held, None
+            held.terminate()
+            held.wait(5)
+
+
 def show_folder(path: Path) -> None:
     """Show a folder in the file manager: on a Mac and on Windows selected in the folder it lies in, as show_file does.
     Not the plain `open` of a Mac nor os.startfile: both act like a double click, so a folder that is an application,

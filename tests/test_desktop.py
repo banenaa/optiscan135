@@ -1,4 +1,5 @@
 """app/desktop.py: what the editor asks of the system, never a real dialog or file manager in the tests."""
+import os
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,47 @@ class ChooseFolderTests(unittest.TestCase):
                 self.assertEqual(run.call_args[0][0][0], "zenity")
             with mock.patch.object(desktop.shutil, "which", return_value=None), self.assertRaises(desktop.NoDialog):
                 desktop.choose_folder("Pick")
+
+
+class AwakeTests(unittest.TestCase):
+    """The computer kept from sleeping while the scanner works; no program is started and no state set here."""
+
+    def test_a_mac_holds_one_program_that_ends_with_this_one(self):
+        with mock.patch.multiple(desktop, MAC=True, WINDOWS=False), mock.patch.object(desktop.subprocess, "Popen") as popen:
+            awake = desktop.Awake()
+            awake.keep(False)
+            popen.assert_not_called()
+            awake.keep(True)
+            awake.keep(True)
+            popen.assert_called_once()
+            self.assertEqual(popen.call_args[0][0], ["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
+            awake.keep(False)
+            popen.return_value.terminate.assert_called_once()
+            awake.keep(True)
+            self.assertEqual(popen.call_count, 2)
+
+    def test_linux_with_and_without_systemd(self):
+        with mock.patch.multiple(desktop, MAC=False, WINDOWS=False), mock.patch.object(desktop.subprocess, "Popen") as popen:
+            with mock.patch.object(desktop.shutil, "which", return_value=None):
+                awake = desktop.Awake()
+                awake.keep(True)
+                awake.keep(False)
+                popen.assert_not_called()
+            with mock.patch.object(desktop.shutil, "which", return_value="/usr/bin/systemd-inhibit"):
+                desktop.Awake().keep(True)
+                command = popen.call_args[0][0]
+                self.assertEqual(command[0], "systemd-inhibit")
+                self.assertIn(f"--pid={os.getpid()}", command)
+
+    def test_windows_sets_and_clears_the_state_of_the_thread(self):
+        import ctypes
+        kernel = mock.Mock()
+        with mock.patch.multiple(desktop, MAC=False, WINDOWS=True), \
+                mock.patch.object(ctypes, "windll", mock.Mock(kernel32=kernel), create=True):
+            awake = desktop.Awake()
+            awake.keep(True)
+            awake.keep(False)
+        self.assertEqual([c[0][0].value for c in kernel.SetThreadExecutionState.call_args_list], [0x80000001, 0x80000000])
 
 
 class ShowFolderTests(unittest.TestCase):

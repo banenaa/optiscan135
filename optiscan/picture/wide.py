@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import shading
+from .. import atomic, shading
 
 GAIN_MOST = 0xFFFF / shading.UNITY_GAIN  # the most an entry of the chip's table can hold
 ROW_LINES = 2  # lines of 3600 per inch between the two rows of the sensor
@@ -161,7 +161,7 @@ def develop(directory: Path, report=print, sensor: str = "sensor.raw", out: str 
     info["dpi"] = dpi or info["dpi"]
     distance = row_distance(info["dpi"]) * (-1 if reverse else 1)
     path = directory / out
-    with open(path, "wb") as f:
+    with atomic.writing(path) as f:  # whole or not at all: a pass whose rows were half joined is not taken for one that is done
         for y0 in range(0, len(sensor), CHUNK):
             f.write(corrected(sensor, y0, min(y0 + CHUNK, len(sensor)), dark, gain, distance, average).tobytes())
     path.with_suffix(".json").write_text(json.dumps(

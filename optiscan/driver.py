@@ -7,7 +7,8 @@ registers as the command did, refuses on the same state, runs the same
 sequence of the same module, and reads the same registers afterwards. What the
 command printed on the way comes out as events: `report(event)` is called with
 a dict that has "step" ("start", "load", "scan", "quit") and "event" ("begin",
-"state", "waiting", "data", "done", "stopped").
+"state", "waiting", "data", "done", "stopped", and "develop" when a pass is
+over and the rows of the sensor are joined).
 
 One call at a time: the scanner has one user. A call that finds another one
 running raises Busy. `cancel()` is honoured while a pass delivers its lines
@@ -17,6 +18,7 @@ holder (Driver.load); everywhere else the running call goes on to the end.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import subprocess
@@ -26,7 +28,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from . import calibrate, framescan, load as load_seq, models, quit as quit_seq, scan as scan_seq, session, start as start_seq, widescan
+from . import atomic, calibrate, framescan, load as load_seq, models, quit as quit_seq, scan as scan_seq, session, start as start_seq, widescan
 from .sequence import BEFORE_ANY_WRITE, LOADER, MOTORENB, Aborted, Cancelled
 from .usbio import UsbIo
 
@@ -90,11 +92,25 @@ class VendorAppRunning(Exception):
         self.program = program
 
 
+class NotDeveloped(Exception):
+    """The passes were read to their last line and the scanner is as after any scan; what failed is the work on the
+    files afterwards (the two rows of the sensor joined): memory, the disk. The cause is __cause__."""
+
+
+@contextlib.contextmanager
+def developing():
+    """The work on the files of a pass that is over: a failure in here is NotDeveloped."""
+    try:
+        yield
+    except Exception as e:
+        raise NotDeveloped(f"{type(e).__name__}: {e}") from e
+
+
 def develop_whole(out: Path) -> list:
-    """After a run of frames cut short (Driver._note_whole): frame-N.raw of every pass of passes.json's "whole" that
-    has only its frame-N-sensor.raw yet (sensor speed 1), as Driver._develop_frames makes them, the sensor file removed
-    once averaged. Returns "whole" (the passes from 1 read to their last line), [] when `out` holds no such record.
-    Nothing is sent to the scanner."""
+    """After a run of frames cut short (Driver._note_whole), or one whose rows could not be joined (Driver._developed):
+    frame-N.raw of every pass of passes.json's "whole" that has only its frame-N-sensor.raw yet (sensor speed 1), as
+    Driver._develop_frames makes them, the sensor file removed once averaged. Returns "whole" (the passes from 1 read
+    to their last line), [] when `out` holds no such record. Nothing is sent to the scanner."""
     out = Path(out)
     try:
         about = json.loads((out / "passes.json").read_text())
@@ -105,6 +121,10 @@ def develop_whole(out: Path) -> list:
     for n in whole:
         source, path, p = out / f"frame-{n}-sensor.raw", out / f"frame-{n}.raw", passes[n - 1]
         if about.get("sensor_speed") != 1 or path.exists() or not source.exists():
+            continue
+        if about.get("widened"):  # a 135i's lines, made as wide as those of both rows (optiscan/driver135i.py)
+            from .driver135i import narrowed_frame
+            narrowed_frame(source, path, p, about["dpi"])
             continue
         from .picture import wide  # numpy is needed only here
         wide.develop(out, report=lambda text: None, sensor=source.name, out=path.name, exposure=p["exposure"], average=average,
@@ -209,11 +229,37 @@ def open_all(paths: list) -> list:
 
 
 def written(f, data: bytes) -> None:
-    """`data` into `f` in a pass's sink: a full disk ends the pass as a cancel does (DiskFull)."""
+    """`data` into `f` in a pass's sink, and out of the file's buffer: what on_data tells of is in the file (the
+    application reads the passes while they come), and a full disk is heard of here, where it ends the pass as a
+    cancel does (DiskFull)."""
     try:
         f.write(data)
+        f.flush()
     except OSError as e:
         raise DiskFull("cancelled; the disk is full (%s)" % (e.strerror or e)) from e
+
+
+def close_all(files: list) -> None:
+    """The files of a pass closed. Every write was flushed (`written`), so a close that fails has only what a full disk
+    refused before: it must not take the place of what ended the pass."""
+    for f in files:
+        try:
+            f.close()
+        except OSError:
+            pass
+
+
+def still_lines(out: Path, run, files: dict | None = None) -> None:
+    """What a pass that is over leaves beside its data, into `out`: the still lines of the calibration, or `files`
+    ({name: bytes}). A disk that refuses them (the full one that ended the pass, most likely) is told of in the log and
+    does not take the place of what ended it; where they are needed (the join of the rows) they are then missed."""
+    if files is None:
+        files = {name.replace(",", "").replace(" ", "-") + ".bin": data for name, data in {**run.lines, **run.blocks}.items()}
+    try:
+        for name, data in files.items():
+            (out / name).write_bytes(data)
+    except OSError as e:
+        print("the calibration lines of the pass are not kept: %s" % e, file=sys.stderr)
 
 
 def whole_pass(raw: Path, preview: dict) -> None:
@@ -243,6 +289,8 @@ def whole_pass(raw: Path, preview: dict) -> None:
 
 
 class Driver:
+    _widened = False  # the lines of a pass are kept as the scanner's own two rows (a 135i's are made as wide: driver135i.py)
+
     def __init__(self, report=None, open_io=UsbIo.open, app_running=scan_app_running, sleep=time.sleep,
                  clock=time.monotonic):
         self._report = report
@@ -560,32 +608,32 @@ class Driver:
             r = None
             stopped = None
             self._emit("scan", "begin", total=total)
-            with open_all([raw])[0] as f:
-                def sink(data: bytes) -> None:
-                    nonlocal got
-                    written(f, data)
-                    got += len(data)
-                    if got >= total:
-                        f.flush()  # every line is on the disk before the holder is back: the caller may read the file now
-                    if on_data:
-                        on_data(data)
-                    self._emit("scan", "data", got=got, total=total)
-                    if self._cancel.is_set():
-                        raise Cancelled("cancelled")
-                    if self._eject_pressed():
-                        raise Cancelled(EJECT_PRESSED)
+            files = open_all([raw])
 
-                run.sink = sink
-                try:
-                    r = run.run()
-                except Aborted as e:
-                    stopped = e
-            for name, data in {**run.lines, **run.blocks}.items():
-                (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
+            def sink(data: bytes) -> None:
+                nonlocal got
+                written(files[0], data)
+                got += len(data)
+                if on_data:
+                    on_data(data)
+                self._emit("scan", "data", got=got, total=total)
+                if self._cancel.is_set():
+                    raise Cancelled("cancelled")
+                if self._eject_pressed():
+                    raise Cancelled(EJECT_PRESSED)
+
+            run.sink = sink
+            try:
+                r = run.run()
+            except Aborted as e:
+                stopped = e
+            finally:
+                close_all(files)
+            still_lines(out, run)
             after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
             lines = got // line_bytes
             if wide:
-                (out / "sensor.json").write_text(json.dumps({**widescan.info(run), "lines": lines}, indent=1))
+                still_lines(out, run, {"sensor.json": json.dumps({**widescan.info(run), "lines": lines}, indent=1).encode()})
             if stopped is not None:
                 self._emit("scan", "stopped")
                 raise Stopped(str(stopped), run.status, after, isinstance(stopped, Cancelled), raw, lines, of_lines,
@@ -654,7 +702,6 @@ class Driver:
             def sink(number: int, data: bytes) -> None:
                 nonlocal got
                 written(files[number], data)
-                files[number].flush()  # what on_data tells of is in the file: the application reads the passes while they come
                 got += len(data)
                 if on_data and not wide:
                     on_data(number, data)
@@ -672,15 +719,12 @@ class Driver:
             except Aborted as e:
                 stopped = e
             except Exception:  # a USB error, a full disk: the passes read whole before it are told of all the same
-                for f in files:
-                    f.close()
+                close_all(files)
                 self._note_whole(out, run, passes, captured, line_bytes, {"dpi": dpi, **more})
                 raise
             finally:
-                for f in files:
-                    f.close()
-            for name, data in {**run.lines, **run.blocks}.items():
-                (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
+                close_all(files)
+            still_lines(out, run)
             after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
             lines, of_lines = got // line_bytes, total // line_bytes
             if stopped is not None:
@@ -690,10 +734,13 @@ class Driver:
                               home=isinstance(stopped, Cancelled) and getattr(run, "home", False)) from stopped
             if stay and run.open:
                 self._strip = (run, out)  # the holder waits where the last pass stopped
-            (out / "passes.json").write_text(json.dumps({"dpi": dpi, "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
-                                                         "table_level": list(scan_seq.FLAT[1]), **more}, indent=1) + "\n")
+            record = {"dpi": dpi, "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
+                      "table_level": list(scan_seq.FLAT[1]), **more}
             if wide:
-                self._develop_frames(out, run, passes, captured, paths, average)
+                self._developed(out, run, passes, captured, paths, average, record)
+            else:
+                with developing():
+                    (out / "passes.json").write_text(json.dumps(record, indent=1) + "\n")
             self._emit("scan", "done")
             return {**r, "frames": paths, "line_bytes": line_bytes, "lines": lines, "of_lines": of_lines, "after": after}
         finally:
@@ -741,7 +788,6 @@ class Driver:
         def sink(number: int, data: bytes) -> None:
             nonlocal got
             written(files[number - first], data)
-            files[number - first].flush()  # the application reads the passes while they come
             got += len(data)
             if on_data:
                 on_data(data)
@@ -761,10 +807,8 @@ class Driver:
             self._strip = None  # a USB error or any other failure: where the holder stands is no longer known
             raise
         finally:
-            for f in files:
-                f.close()
-        for name, data in {**run.lines, **run.blocks}.items():
-            (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
+            close_all(files)
+        still_lines(out, run)
         if stopped is not None:
             self._strip = None
             after = self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))
@@ -819,20 +863,21 @@ class Driver:
                 r, lines = self._strip_part(out, run, run.run, [out / "sensor.raw"], preview["lines"], 0, on_data)
                 self._strip = (run, out)
             back = bool(preview.get("reverse"))
-            from .picture import wide
-            (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
             self._emit("scan", "develop")
-            raw = wide.develop(out, report=lambda text: None, exposure=preview["exposure"], average=True, dpi=preview["dpi"],
-                               reverse=back)
-            (out / "sensor.raw").unlink()
-            if back:
-                whole_pass(raw, preview)
-            # the white line of the front end as a pass of 5184 pixels has it, for optiscan/meter.py
-            line = out / "white-line.bin"
-            if line.exists() and line.stat().st_size == widescan.LINE_BYTES:
-                import numpy as np
-                pairs = np.frombuffer(line.read_bytes(), dtype="<u2").reshape(-1, 2, 3).astype(np.float32)
-                line.write_bytes(np.rint(pairs.mean(axis=1)).astype("<u2").tobytes())
+            with developing():
+                from .picture import wide
+                (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
+                raw = wide.develop(out, report=lambda text: None, exposure=preview["exposure"], average=True, dpi=preview["dpi"],
+                                   reverse=back)
+                (out / "sensor.raw").unlink()
+                if back:
+                    whole_pass(raw, preview)
+                # the white line of the front end as a pass of 5184 pixels has it, for optiscan/meter.py
+                line = out / "white-line.bin"
+                if line.exists() and line.stat().st_size == widescan.LINE_BYTES:
+                    import numpy as np
+                    pairs = np.frombuffer(line.read_bytes(), dtype="<u2").reshape(-1, 2, 3).astype(np.float32)
+                    line.write_bytes(np.rint(pairs.mean(axis=1)).astype("<u2").tobytes())
             self._emit("scan", "done")
             return {**r, "raw": raw, "lines": lines, "of_lines": preview["lines"], "away": not back,
                     "position": framescan.far_end() if not back else 0,
@@ -869,10 +914,10 @@ class Driver:
                 raise
             if not run.open:
                 self._strip = None
-            (out / "passes.json").write_text(json.dumps({"dpi": max(p.get("dpi", 3600) for p in passes), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
-                                                         "table_level": list(getattr(run, "flat", scan_seq.FLAT)[1]), "sensor_speed": 1, "averaged": average,
-                                                         "from_far_end": True}, indent=1) + "\n")
-            self._develop_frames(out, run, passes, captured, paths, average)
+            self._developed(out, run, passes, captured, paths, average,
+                            {"dpi": max(p.get("dpi", 3600) for p in passes), "passes": passes, "done": r["passes"], "gains": list(r["gains"]),
+                             "table_level": list(getattr(run, "flat", scan_seq.FLAT)[1]), "sensor_speed": 1, "averaged": average,
+                             "from_far_end": True})
             self._emit("scan", "done")
             return {**r, "frames": paths, "line_bytes": widescan.LINE_BYTES, "lines": lines, "of_lines": of_lines,
                     "after": self._regs((*calibrate.AFTER_LOAD_REGS, 0x03, 0x101))}
@@ -915,6 +960,17 @@ class Driver:
                                                          "table_level": list(scan_seq.FLAT[1])}, indent=1) + "\n")
         except Exception as e:
             print("the passes read whole are not kept: %r" % e, file=sys.stderr)  # stopped before the calibration was over, or the disk is gone: nothing is kept; the log says why, as before
+
+    def _developed(self, out: Path, run, passes: list, captured: list, paths: list, average: bool, record: dict) -> None:
+        """passes.json (`record`) and frame-N.raw (_develop_frames) of a run read to its last line. Until the last of
+        them is made passes.json names every pass as whole, as after a run cut short (_note_whole): should the rows
+        not be joined now (NotDeveloped), the passes are not lost and develop_whole makes them later."""
+        with developing():
+            path = out / "passes.json"
+            atomic.write(path, json.dumps({**record, "whole": list(range(1, len(passes) + 1)),
+                                           **({"widened": True} if self._widened else {})}, indent=1) + "\n")
+            self._develop_frames(out, run, passes, captured, paths, average)
+            atomic.write(path, json.dumps(record, indent=1) + "\n")
 
     def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
         """frame-N.raw of every frame-N-sensor.raw of a scan frame by frame at sensor speed 1 (optiscan/picture/wide.py),
