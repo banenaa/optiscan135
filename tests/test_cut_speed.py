@@ -208,7 +208,7 @@ class Cache(Table):
         for name in stay + ["gains.npy"] + tables:
             self.assertIn(name, names)
         self.assertEqual([n for n in names if again.ckey_cut in n],
-                         sorted([f"meta-{again.ktag()}.json", f"strip-{again.ktag()}.jpg"] + [f"preview-{n}-{again.tag()}.npy" for n in (1, 2, 3)]))
+                         sorted([f"meta-{again.ktag()}.json", again.strip_path().name] + [f"preview-{n}-{again.tag()}.npy" for n in (1, 2, 3)]))
         self.assertTrue((self.folder / "preview-1-p-w01234567.npy").exists())
         self.assertEqual([n for n in names if n.endswith(".tmp")], [])
         # the cache does not grow with the changes: the same count after another one
@@ -236,7 +236,7 @@ class Cache(Table):
 
     def test_a_cut_that_reads_its_own_previews_back_leaves_no_file_half_named(self):
         scan = self.opened()
-        (scan.cache / f"strip-{scan.ktag()}.jpg").unlink()  # the previews and the meta are there
+        scan.strip_path().unlink()  # the previews and the meta are there
         again = self.opened()
         self.assertEqual(again.strip_jpg, scan.strip_jpg)
         (scan.cache / f"preview-2-{scan.tag()}.npy").unlink()  # one preview gone: the others are their own donors

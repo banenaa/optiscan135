@@ -319,6 +319,38 @@ class StripNumbers(unittest.TestCase):
         data = np.fromfile(self.preview / "pass.raw", "<u2").reshape(-1, s.width, 3)
         self.assertEqual(s.numbers, develop.measure([negative.window(data, *w, 300, False, s.gains) for w in s.windows], auto=True))
 
+    def test_the_strip_shows_frames_of_other_densities_as_edit_does(self):
+        """Each frame of the strip has its own shift (issue 24): frames two stops apart came out almost black and washed out."""
+        import numpy as np
+        from PIL import Image
+        from optiscan import frames, session
+        from optiscan.picture import chain, colour
+        w, (y0, y1) = frames.WIDTH, frames.ACROSS
+        data = np.full((session.pass_lines(300), w, 3), 600, "<u2")
+        for (a, b), light in zip(frames._windows(300), (1, 0.25, 0.5, 1, 0.25, 0.5)):
+            data[a:b, y0:y1] = (np.broadcast_to(np.linspace(6000, 40000, y1 - y0), (b - a, y1 - y0))[..., None] * [1.0, 0.6, 0.35] * light).astype("<u2")
+        (self.preview / "pass.raw").write_bytes(data.tobytes())
+        for mirror in (False, True):
+            s = openscan.Scan(self.preview, mirror)
+            s.load()
+            self.assertIsNone(s.error)
+            self.assertGreater(np.ptp([f["shift"] for f in s.numbers["frames"]]), 0.05)  # the frames do differ
+            strip = np.asarray(Image.open(io.BytesIO(s.strip_jpg)).convert("RGB"), np.float32) / 255
+            kl, kp = max(1, openscan.STRIP_PIXELS * s.dpi // frames.DPI), s.strip_pixels()
+            for n, (x0, x1, p0, p1) in enumerate(s.windows, 1):
+                part = strip[:, ::-1] if mirror else strip
+                got = part[x0 // kl + 2:x1 // kl - 2, p0 // kp + 2:p1 // kp - 2].mean()
+                whole = colour.to_srgb(chain.render_wide(s.density[n], s.look(chain.clean(None)), s.exposure, *s.stats[n])).mean()
+                self.assertAlmostEqual(got, whole, delta=0.04, msg=f"frame {n}, mirror {mirror}")
+
+    def test_a_strip_kept_before_the_shift_is_made_again(self):
+        first = self.opened(self.preview)
+        (first.cache / f"strip-{first.ktag()}.jpg").write_bytes(first.strip_path().read_bytes())
+        first.strip_path().unlink()
+        again = self.opened(self.preview)
+        self.assertEqual(again.strip_jpg, first.strip_jpg)
+        self.assertTrue(again.strip_path().is_file())
+
     def test_the_table_is_made_again_for_other_numbers(self):
         s = self.opened(self.preview)
         s.table_jpg(), s.table_jpg(raw=True)

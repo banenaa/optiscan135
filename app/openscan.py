@@ -787,7 +787,7 @@ class Scan(Exports):
             return None, {}
         self.gains = self._with_defects(gains)
         try:
-            strip = (self.cache / f"strip-{self.ktag()}.jpg").read_bytes()
+            strip = self.strip_path().read_bytes()
             with Image.open(io.BytesIO(strip)) as picture:
                 picture.load()
             self.strip_jpg = strip
@@ -890,7 +890,7 @@ class Scan(Exports):
             self.alive()
             self.stage = "the strip"
             self.strip_jpg = strip_jpg = self._strip(data)
-        tag, ktag, text = self.tag(), self.ktag(), json.dumps(meta)
+        tag, ktag, text, strip_path = self.tag(), self.ktag(), json.dumps(meta), self.strip_path()
 
         def late():
             # The meta says the cache is whole, so it is written last and an old one is taken away first: a stop in
@@ -912,7 +912,7 @@ class Scan(Exports):
                 # in one piece: np.save of the binned picture as it comes (not contiguous) took 0.25 s a frame, not 0.02
                 keep_file(path, lambda fh, a=a: np.save(fh, np.ascontiguousarray(a)))
             if strip_jpg is not None:
-                keep_file(self.cache / f"strip-{ktag}.jpg", lambda fh: fh.write(strip_jpg))
+                keep_file(strip_path, lambda fh: fh.write(strip_jpg))
             keep_file(self.cache / f"meta-{ktag}.json", lambda fh: fh.write(text.encode()))
 
         return meta, previews, late
@@ -1013,6 +1013,10 @@ class Scan(Exports):
         """Pixels of the sensor between two columns of the strip."""
         return STRIP_PIXELS * self.width // frames.WIDTH
 
+    def strip_path(self) -> Path:
+        """The strip in the cache. 2: every frame with its own shift; one kept before that is not shown again."""
+        return self.cache / f"strip-2-{self.ktag()}.jpg"
+
     def _strip(self, data) -> bytes:
         """The whole pass, rough: every k-th line and pixel, the colours on one
         line; the frames as positives, everything else (the holder, the open
@@ -1032,11 +1036,12 @@ class Scan(Exports):
         black, white, pivot = np.mean(list(self.stats.values()), axis=0)
         rgb = colour.to_srgb(chain.render_wide(d, self.look(chain.clean(None)), self.exposure, black, white, pivot))
         cols = picture.shape[1]
-        for n, (x0, x1, y0, y1) in enumerate(self.windows, 1):  # a frame with its own black, white and pivot, as Edit shows it
+        for n, (x0, x1, y0, y1) in enumerate(self.windows, 1):  # a frame with its own shift, black, white and pivot, as Edit shows it
             if n in self.stats:
                 r, c0, c1 = slice(-(-x0 // kl), -(-x1 // kl)), -(-y0 // kp), -(-y1 // kp)
                 c = slice(cols - c1, cols - c0) if self.mirror else slice(c0, c1)
-                rgb[r, c] = colour.to_srgb(chain.render_wide(d[r, c], self.look(chain.clean(None)), self.exposure, *self.stats[n]))
+                own = develop.density(picture[r, c], self.numbers, n)
+                rgb[r, c] = colour.to_srgb(chain.render_wide(own, self.look(chain.clean(None)), self.exposure, *self.stats[n]))
         rgb[~film] = HOLDER
         return jpeg(rgb, 88)
 

@@ -170,7 +170,7 @@ class Opened(unittest.TestCase):
         first = self.opened()
         numbers, windows = json.dumps(first.numbers), first.windows
         files = {name: (first.cache / name).read_bytes() for name in (f"meta-{first.ktag()}.json", f"preview-2-{first.tag()}.npy", "gains.npy",
-                                                                     f"strip-{first.ktag()}.jpg")}
+                                                                     first.strip_path().name)}
         for name, whole in files.items():
             for what, data in (("empty", b""), ("cut short", whole[: len(whole) // 2]), ("something else", b"[1, 2, 3]")):
                 with self.subTest(name, what=what):
