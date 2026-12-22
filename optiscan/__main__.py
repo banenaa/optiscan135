@@ -492,7 +492,8 @@ def run_scan_frames(io: UsbIo, out: Path, passes: list, after_pass: bool = False
             print("frame %d: exposure %g, move %.1f s, pass %.1f s, holder back %.1f s after the last data"
                   % (number, p["exposure"], d["move_seconds"], d["pass_seconds"], d["return_seconds"]))
         if wide_run:
-            wide.develop(out, sensor=raw_name % number, out=f"frame-{number}.raw", exposure=p["exposure"], average=average)
+            wide.develop(out, sensor=raw_name % number, out=f"frame-{number}.raw", exposure=p["exposure"], average=average,
+                         reverse=bool(p.get("reverse")), dpi=p.get("dpi"))
             if average:
                 (out / (raw_name % number)).unlink()
         if "pixels" in p:

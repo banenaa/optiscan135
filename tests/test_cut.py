@@ -26,6 +26,7 @@ import server  # noqa: E402
 openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
 openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames, session  # noqa: E402
+from optiscan.picture import negative  # noqa: E402
 
 W = frames.WIDTH
 LINES = session.pass_lines(300)
@@ -55,6 +56,15 @@ class Validate(unittest.TestCase):
                               ([[500, 900, 0, 3000], [0, 400, 0, 3000]], "overlap")]:
             with self.assertRaisesRegex(ValueError, word):
                 self.check(windows)
+
+    def test_a_window_ends_where_all_three_colours_do(self):
+        """Red comes 24 lines late at 3600 dpi: the last lines of a pass have no red and no green of their own."""
+        for dpi, late in ((300, 2), (1800, 12), (3600, 24), (7200, 48)):
+            for end in (9000, 9000 - late + 1, 9000 - late, 9000 - late - 1):
+                with self.subTest(dpi=dpi, end=end):
+                    self.assertEqual(self.check([[5000, end, 0, 3000]], lines=9000, dpi=dpi), [(5000, min(end, 9000 - late), 0, 3000)])
+        with self.assertRaisesRegex(ValueError, "small"):
+            self.check([[8630, 9000, 0, 3000]], lines=9000, dpi=3600)
 
     def test_at_most_forty(self):
         self.check([[i * 50, i * 50 + 40, 0, 3000] for i in range(40)], lines=5000, dpi=300)
@@ -107,6 +117,23 @@ class Cutting(unittest.TestCase):
         t.cache.mkdir()
         t.with_pass(lambda samples, data: t._build(None, {}, samples, data))
         self.assertEqual(t.windows, [(a[0] + 5, a[1] - 5, a[2], a[3])])
+
+    def test_a_frame_down_to_the_last_line_of_the_pass_opens(self):
+        """It once did not, and neither did the scan any more: cut.json had the window."""
+        last = frames.last_line(LINES, 300)
+        s = self.scan()
+        self.assertEqual(s.cut_info()["lines"], last)  # as far as the page lets a frame go
+        a = self.found[-1]
+        s.put_cut([[a[0], LINES, a[2], a[3]]])
+        self.assertEqual(json.loads((self.folder / "cut.json").read_text()), {"windows": [[a[0], last, a[2], a[3]]]})
+        for kept in (last, LINES):  # LINES: a cut kept by an earlier version
+            with self.subTest(kept):
+                (self.folder / "cut.json").write_text(json.dumps({"windows": [[a[0], kept, a[2], a[3]]]}))
+                t = openscan.Scan(self.folder, False)
+                t.load()
+                self.assertIsNone(t.error)
+                self.assertEqual(t.windows, [(a[0], last, a[2], a[3])])
+                self.assertEqual(t.with_pass(lambda samples, data: negative.window(data, *t.windows[0], 300)).shape[1], last - a[0])
 
     def test_settings_follow_their_frame(self):
         s = self.scan()
@@ -423,7 +450,7 @@ class Served(unittest.TestCase):
         self.j("/api/open", {"path": str(self.folder)})
         self.ready()
         code, c = self.j("/api/cut")
-        self.assertEqual((code, c["custom"], len(c["windows"]), c["lines"], c["pixels"]), (200, False, len(self.found), LINES, W))
+        self.assertEqual((code, c["custom"], len(c["windows"]), c["lines"], c["pixels"]), (200, False, len(self.found), frames.last_line(LINES, 300), W))
         w = c["windows"]
         a = w[0]
         self.assertEqual(self.j("/api/cut", {"windows": [[0, 5, 0, 5]]})[0], 400)

@@ -106,13 +106,15 @@ def check(window) -> None:
         body = json.dumps({"name": name}).encode()
         urllib.request.urlopen(urllib.request.Request(base + "api/open", data=body, method="POST")).read()
         window.load_url(base)
-        ready = "typeof window.selfCheck === 'function' && !!(window.debug && window.debug.state.scan && window.debug.geom)"
         time.sleep(5)  # the page is being replaced: asking it earlier reaches the old one
-        for _ in range(120):
-            time.sleep(1)
-            if window.evaluate_js(ready):
-                break
-        window.evaluate_js("document.querySelector('#tabs [data-tab=edit]').click()")  # the check draws in the Edit tab's canvas
+        # the check draws in the Edit tab's canvas, and the page draws there only while that tab is shown
+        for ready, then in (("typeof window.selfCheck === 'function' && !!(window.debug && window.debug.state.scan)", "document.querySelector('#tabs [data-tab=edit]').click()"),
+                            ("!!window.debug.geom", "0")):
+            for _ in range(120):
+                time.sleep(1)
+                if window.evaluate_js(ready):
+                    break
+            window.evaluate_js(then)
         time.sleep(3)
         window.evaluate_js("window.__check = null; window.selfCheck().then(r => { window.__check = "
                            "{points: r.points, worst: r.worst, off: r.off_by_more_than_1, space: window.debug.space}; })"

@@ -98,7 +98,8 @@ def found_windows(samples, data, dpi: int, width: int, holder: str = "auto", pos
 
 def validate_windows(windows, lines: int, width: int, dpi: int) -> list[tuple[int, int, int, int]]:
     """The windows (first line, line after the last, first pixel, pixel after the last; the units of frames.find_windows) as
-    a list of int tuples, or ValueError saying what is wrong: inside the pass, a sane size, sorted along the pass, no overlap."""
+    a list of int tuples, or ValueError saying what is wrong: inside the pass, a sane size, sorted along the pass, no overlap.
+    One that reaches into the last lines of the pass ends where all three colours do (frames.last_line)."""
     if not isinstance(windows, list) or not windows:
         raise ValueError("windows must be a list of [x0, x1, y0, y1]")
     if len(windows) > MAX_FRAMES:
@@ -112,12 +113,21 @@ def validate_windows(windows, lines: int, width: int, dpi: int) -> list[tuple[in
     for i, (x0, x1, y0, y1) in enumerate(out, 1):
         if x0 < 0 or x1 > lines or y0 < 0 or y1 > width:
             raise ValueError(f"frame {i} lies outside the pass ({lines} lines of {width} pixels)")
+        x1 = min(x1, frames.last_line(lines, dpi))
+        out[i - 1] = (x0, x1, y0, y1)
         if x1 - x0 < least_along or y1 - y0 < least_across:
             raise ValueError(f"frame {i} is too small (at least {least_along} lines by {least_across} pixels)")
     for i in range(1, len(out)):
         if out[i][0] < out[i - 1][1]:
             raise ValueError(f"frames {i} and {i + 1} overlap along the pass or are not in order")
     return out
+
+
+def within(windows, lines: int, dpi: int) -> list:
+    """The windows of a cut kept before validate_windows looked at the end of the pass, or made by a scan of the last frame
+    of a strip: ended where all three colours of the pass do. A scan with one that reached further did not open."""
+    end = frames.last_line(lines, dpi)
+    return [(x0, min(x1, end), y0, y1) for x0, x1, y0, y1 in windows]
 
 
 CROP_MOST = 2048  # output pixels a side of one raw crop
@@ -444,9 +454,9 @@ class Scan(Exports):
 
     def cut_info(self) -> dict:
         """The windows in force, whether they are the person's, and what the page needs to draw and move them in the strip:
-        kl lines and kp pixels of the pass per pixel of the strip."""
+        the lines a frame may lie in, kl lines and kp pixels of the pass per pixel of the strip."""
         kp = self.strip_pixels()
-        return {"windows": [list(w) for w in self.windows], "custom": self.cut is not None, "lines": self.pass_lines(), "pixels": self.width,
+        return {"windows": [list(w) for w in self.windows], "custom": self.cut is not None, "lines": frames.last_line(self.pass_lines(), self.dpi), "pixels": self.width,
                 "dpi": self.dpi, "kl": max(1, STRIP_PIXELS * self.dpi // frames.DPI), "kp": kp, "strip_width": len(range(0, self.width, kp)),
                 "mirror": self.mirror, "max_frames": MAX_FRAMES, "found": self.found}
 
@@ -739,7 +749,7 @@ class Scan(Exports):
             dpi = self._own_dpi() or frames.dpi_of(samples, self.width)
             about = None
             if self.cut:
-                windows = self.cut
+                windows = within(self.cut, data.shape[0], dpi)
             else:
                 windows, about = found_windows(samples, data, dpi, self.width, self.holder, self.positive)
             self.dpi, self.windows, self.total = dpi, [tuple(w) for w in windows], len(windows) + 1
@@ -859,7 +869,7 @@ class Scan(Exports):
                 samples = frames.words(memoryview(mm), width)
                 data = np.frombuffer(samples, dtype="<u2").reshape(-1, width, 3)
                 dpi = frames.dpi_of(samples, width)
-                windows = self.cut_of(src) or found_windows(samples, data, dpi, width, self.holder, self.positive)[0]
+                windows = within(self.cut_of(src) or found_windows(samples, data, dpi, width, self.holder, self.positive)[0], len(data), dpi)
                 gains = None
                 kept = src / "app-cache" / "gains.npy"  # the preview's streaks, when it was opened since it was made; read, not written
                 if kept.exists() and kept.stat().st_mtime >= (src / "pass.raw").stat().st_mtime:
@@ -1190,12 +1200,12 @@ class Scan(Exports):
     def grain_level(self, n: int, settings: dict) -> dict:
         """The grain level of frame n by tone (detail.measure_grain), measured on the centre of the
         frame rendered with the colour settings but without detail work; kept in memory per frame
-        and those settings (a change of colour measures again; the detail sliders do not)."""
-        s = self.look(chain.clean(settings))
-        key = (n, json.dumps({k: v for k, v in s.items() if k not in ("rotation", "patch", *detail.KEYS)}, sort_keys=True))
+        and those settings (a change of colour measures again; the detail sliders do not). `settings`: as the
+        picture is made with them (cleaned, after look(), which on a slide must not be done twice)."""
+        key = (n, json.dumps({k: v for k, v in settings.items() if k not in ("rotation", "patch", *detail.KEYS)}, sort_keys=True))
         with self.grain_lock:
             if key not in self.grain:
-                plain = {**s, **{k: 0.0 for k in detail.KEYS}}
+                plain = chain.Clean({**settings, **{k: 0.0 for k in detail.KEYS}})
                 rows, cols = develop.frame_size(self.windows[n - 1], self.dpi, self.width)
                 pitch = develop.pitch_dpi(self.dpi, self.width)
                 side = int(detail.GRAIN_CROP * pitch / 3600)

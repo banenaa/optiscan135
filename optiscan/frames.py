@@ -82,6 +82,12 @@ def shift(dpi: int = DPI) -> tuple:
     return tuple(s * dpi // DPI for s in SHIFT)
 
 
+def last_line(lines: int, dpi: int = DPI) -> int:
+    """Where a window of a pass of `lines` lines may end: the last lines of a pass have no red and no green of their own
+    any more (these come `shift` lines later)."""
+    return lines - max(shift(dpi))
+
+
 PREVIEW_LATE = -8.1  # lines of 300 dpi; nine previews of 2026-12-11..13 against 3600 passes of the same load
 
 

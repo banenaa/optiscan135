@@ -24,7 +24,7 @@ import scanner  # noqa: E402
 openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
 openscan.BACKGROUND = False  # and without work done ahead in a thread
 from optiscan import frames, session  # noqa: E402
-from optiscan.picture import develop  # noqa: E402
+from optiscan.picture import chain, develop  # noqa: E402
 from test_develop import read_tiff  # noqa: E402
 
 W = frames.WIDTH
@@ -270,6 +270,19 @@ class Repaired(Bed):
             for c in made.call_args_list:
                 self.assertIs(given(c)["grain"], level)
         self.assertEqual(self.scan.export_dust, {"repaired": [1], "unrepaired": []})
+
+    def test_the_grain_of_a_slide_is_measured_in_the_contrast_it_is_shown_in(self):
+        """look() counts a slide's contrast from the film's own; done twice (or clamped again) the grain was measured in a
+        picture much flatter than the one that is sharpened."""
+        s, names = self.scan, inspect.signature(develop.render_float)
+        for contrast in (1.8, 0.6):
+            settings = chain.slide(chain.clean({"contrast": contrast, "sharpen": 40}))
+            with self.subTest(contrast), mock.patch.object(s, "film", "positive"), \
+                    mock.patch.object(develop, "render_float", wraps=develop.render_float) as made:
+                s.grain_level(1, settings)
+                given = names.bind(*made.call_args.args, **made.call_args.kwargs).arguments["settings"]
+                self.assertIsInstance(given, chain.Clean)
+                self.assertEqual((given["contrast"], given["sharpen"]), (contrast / chain.CONTRAST, 0.0))
 
 
 class Changed(Bed):

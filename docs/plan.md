@@ -275,17 +275,14 @@ Walked through by the author on a real strip, start to export; each point is "as
   - **Then**: windows other than the recorded frame (crop, slides holder); Windows builds; the infrared shift
     checked on AlLaguna's logs (1 line and 2 px on his unit).
 
-### 5.4 Not fixed, to weigh before the trials
+### 5.4 Left by the audit, fixed since
 
 Fixed 2026-12-22 (on the model, not on the scanner): a full disk mid-pass ends the pass as a cancel does and free
 space is checked before it (`driver.room_problem`, `DiskFull`); the files of a scan are written whole or not at all
-(`optiscan/atomic.py`).
+(`optiscan/atomic.py`); a frame that reached into the last lines of the pass, where red and green have no lines of
+their own any more, kept the scan from opening: it now ends where all three colours do (`frames.last_line`), one
+kept in an earlier cut too, and the Cut table lets a frame go no further; `scan --plan --per-channel` joined the
+sensor rows of a backward pass as those of a forward one.
 
-Audit entries of medium weight that the trials above may run into; each is either fixed first or its trial is made
-knowing of it.
-
-- `negative.window` fails on a window closer to the end of the pass than the shift of the colours
-  (`optiscan/picture/negative.py:125`): the last frame of a long strip, a panorama.
-- A slide shows and exports differently below contrast 0.9 (`optiscan/picture/chain.py:109`).
-- `scan --plan --per-channel` on the command line joins the rows of backward passes the wrong way
-  (`optiscan/__main__.py:477`).
+A slide's contrast below 0.9 was the same in the file and on the page since 2026-12-19 already (`chain.Clean`); the grain
+for its sharpening and softening was still measured in a flatter picture, until 2026-12-22 (`Scan.grain_level`).
