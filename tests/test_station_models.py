@@ -129,6 +129,7 @@ class WhichScanner(Models):
         station.connect()
         s = wait(station)
         self.assertEqual((s["error"]["kind"], s["connected"], s["by_hand"], s["key"], s["offers"]), ("not_found", False, True, "8300i", offers))
+        self.assertIn("press its IntelliScan button", s["error"]["text"])   # it may be asleep
         self.assertEqual(self.go(station)["error"], {"kind": "refused", "text": "Not connected: press Connect."})
         station._driver.next = simulated.SimulatedDriver
         station.connect()

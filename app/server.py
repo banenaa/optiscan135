@@ -534,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
     def raw_crop(self, query: dict):
         """GET /api/raw/crop.jpg?source=live|scan&line=L&pixel=P&lines=N&pixels=M&step=S[&v=...]: a part of the raw negative (the
         pass as the sensor read it) at full resolution, a JPEG ceil(pixels/step) x ceil(lines/step), lines running down.
-        line/lines are lines of the pass, pixel/pixels columns as displayed (flipped when the scan's mirror is on), so a crop lies
+        line/lines are lines of the pass, pixel/pixels columns as displayed (turned over unless the film is mirrored: Scan.flipped), so a crop lies
         over the same place of the raw base picture. Clamped to the pass (X-Line, X-Pixel, X-Lines, X-Pixels say what came back);
         400 for a bad parameter or more than 2048 output pixels a side.
         source=scan: the open scan, in the look of strip.jpg?size=table&look=raw (gains, same white, colours from their own
@@ -577,7 +577,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"error": "The region holds no lines yet.", "have_lines": have}, 404)
             line, count = at, -(-lines // step)
             cols = np.arange(pixel, pixel + pixels, step)
-            cols = live["width"] - 1 - cols if live["mirror"] else cols
+            cols = cols if live["mirror"] else live["width"] - 1 - cols  # as openscan.Scan.flipped
             picture = colours_aligned(rows[:, cols], lag, step, count)
             body = jpeg(np.clip(picture.astype(np.float32) / 65535, 0, 1) ** (1 / 2.2), 90)
             got = {"line": line, "pixel": pixel, "lines": lines, "pixels": pixels}

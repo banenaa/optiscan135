@@ -55,8 +55,8 @@ scanner reads the next one (`app/ahead.py`), and what is left at the end of a sc
 
 ## Scan: a scanner fed by hand (OpticFilm 8200i, 8300i)
 
-Written 2026-12-20 to 22, on the simulated scanner and owners' recorded passes; the editor has not been reported on from a
-real one. Only a trial build sends anything to these scanners ([linux-windows.md](linux-windows.md),
+Written 2026-12-20 to 22, on the simulated scanner and owners' recorded passes; run by an owner on an 8200i Ai on
+2026-12-22 (`trial-3`), not on an 8300i. Only a trial build sends anything to these scanners ([linux-windows.md](linux-windows.md),
 `packaging/macos/build.sh`; the steps: [plan.md](plan.md), 5.3).
 
 - **Connect** (`Driver8200i.prepare`): a scanner just switched on is started; an 8200i that another program or an earlier run
@@ -93,6 +93,11 @@ real one. Only a trial build sends anything to these scanners ([linux-windows.md
 - Ctrl-C, Stop or a read that fails while the chip brings the carriage home stops nothing: the way home is waited out.
 - An 8200i whose lamp another program left on is started again before a scan. The picture of a pass is not kept in the log
   folders (`<scans>/<model>-logs`), only the log and the calibration lines.
+- **Emulsion**: *Down* turns the picture of these scanners over, *Up* does not, the reverse of the 135 (until 2026-12-22 it was the
+  same, and a film lying emulsion down came out mirrored). A scan made before keeps the way round it was stored with, and so shows
+  the other word; choosing the other side of an open scan turns it over.
+- A scanner that does not answer while nothing was under way, or is not found, may be asleep (orange light): the message says to press
+  its IntelliScan button, then Connect.
 - **No streaks taken out**: the columns of such a scan are lines of the carriage, not pixels of the sensor. The correction for a
   135 put 0.3 % (up to 1.8 %) of the shapes of one frame into the others, and the file of bad columns does not fit either.
 - Frames scanned at 7200 before 2026-12-22 have jagged edges, a comb of 4 lines between even and odd columns
