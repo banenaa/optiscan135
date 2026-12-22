@@ -308,6 +308,8 @@ def whole_pass(raw: Path, preview: dict) -> None:
 
 
 class Driver:
+    joins_ahead = True  # its frames may be made while the next ones are read (`ahead`)
+    ahead = None        # app/ahead.py Ahead, for one run of frames: told when the calibration is over, asked which passes are made already
     _widened = False  # the lines of a pass are kept as the scanner's own two rows (a 135i's are made as wide: driver135i.py)
 
     def __init__(self, report=None, open_io=UsbIo.open, app_running=scan_app_running, sleep=time.sleep,
@@ -597,6 +599,8 @@ class Driver:
 
         def sink(number: int, data: bytes) -> None:
             nonlocal got
+            if self.ahead and not got:  # the calibration is over
+                self.ahead.began(lambda folder: self._known_rows(folder, run))
             written(files[number - first], data)
             got += len(data)
             if on_data:
@@ -968,24 +972,35 @@ class Driver:
             path = out / "passes.json"
             atomic.write(path, json.dumps({**record, "whole": list(range(1, len(passes) + 1)),
                                            **({"widened": True} if self._widened else {})}, indent=1) + "\n")
-            self._develop_frames(out, run, passes, captured, paths, average)
-            atomic.write(path, json.dumps(record, indent=1) + "\n")
+            if not self._develop_frames(out, run, passes, captured, paths, average):
+                atomic.write(path, json.dumps(record, indent=1) + "\n")
 
-    def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
+    def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> set:
         """frame-N.raw of every frame-N-sensor.raw of a scan frame by frame at sensor speed 1 (optiscan/picture/wide.py),
-        the sensor files removed once averaged. Nothing is sent to the scanner."""
+        the sensor files removed once averaged. Returns the passes `ahead` had made (their sensor files stay, and
+        passes.json names them as whole, until the caller has taken them over). Nothing is sent to the scanner."""
         from .picture import wide  # numpy is needed only here
         self._rows_info(out, run)
         self._emit("scan", "develop")
-        for p, source, path in zip(passes, captured, paths):
+        made = self.ahead.settled(out) if self.ahead else set()
+        for n, (p, source, path) in enumerate(zip(passes, captured, paths), 1):
+            if n in made:
+                continue
             wide.develop(out, report=lambda text: None, sensor=source.name, out=path.name, exposure=p["exposure"], average=average,
                          reverse=bool(p.get("reverse")), dpi=p.get("dpi"))
             if average:
                 source.unlink()
+        return made
 
     @staticmethod
     def _rows_info(out: Path, run) -> None:
         (out / "sensor.json").write_text(json.dumps(widescan.info(run), indent=1) + "\n")
+
+    def _known_rows(self, out: Path, run) -> None:
+        """What the rows of a pass are joined by, as far as `run` has it now: the still lines and sensor.json."""
+        for name, data in calibration_files(run).items():
+            (out / name).write_bytes(data)
+        self._rows_info(out, run)
 
     def eject(self) -> dict:
         """The eject of optiscan/quit.py: the quit move without the standby."""

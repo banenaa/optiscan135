@@ -42,9 +42,10 @@ flowchart LR
   (`Exports`, its base class, in `app/exports.py`). The list of scans and the project open are `app/projects.py`.
 - **The scanner side** (`app/scanner.py`) has no HTTP in it. A `Station` owns one driver and one worker thread. What
   a scan of frames is, how it is shown while it runs and how its passes become the files of a scan folder is
-  `app/framesjob.py`; the joins themselves are `app/joins.py`, the live picture `app/livepicture.py`. With
-  `--simulate` the station is given a `SimulatedDriver` (`app/simulated.py`), which replays a stored pass, in place of
-  the driver: no USB at all (`SimulatedDriver8200i` with `--simulate-model 8200i`).
+  `app/framesjob.py`; the joins themselves are `app/joins.py`, the live picture `app/livepicture.py`. Switched on in
+  the settings ("Join frames during the scan"), a process of its own joins the passes of a frame while the next one
+  is read (`app/ahead.py`). With `--simulate` the station is given a `SimulatedDriver` (`app/simulated.py`), which
+  replays a stored pass, in place of the driver: no USB at all (`SimulatedDriver8200i` with `--simulate-model 8200i`).
 - **The driver** (`optiscan/`) is what talks to the scanner. `Driver` is how a program calls it; the sequences are
   the steps themselves; `usbio.py` is the only place that touches USB. On connect the same `Driver` becomes a
   `Driver135i` (`optiscan/driver135i.py`) or a `Driver8200i` (`optiscan/editor8200i.py`) when the scanner is one of

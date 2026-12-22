@@ -50,18 +50,20 @@ def ran_full(measured: dict, c: int, exposure: float) -> bool:
     return ch.get("clipped", 0) > SHOWN_CLIPPED or ch["peak"] * share >= SENSOR_FULL
 
 
-def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, ultra: bool, across: int, seen=None) -> dict:
+def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, ultra: bool, across: int, seen=None,
+              but: set = frozenset()) -> dict:
     """For every frame of `chosen` (place from 1) scanned by several passes (OptiScan): how full the sensor was,
     each colour measured in its own pass, the longest one in which it did not run full. As optiscan/picture/fill.py
     measures a frame, on the passes themselves (frame-N.raw in `out`, before the join); "each" has the exposure of
     every colour's pass. Scan quality shows these: the joined picture is brought to the first pass and would show
     the same bars whatever the further passes gave. A frame that cannot be measured is left out. `seen`: the
     preview the frames of a strip are placed by (preview_place), each pass where its own picture lies in it (a
-    pass that turned round lies some 80 lines off one that did not); else each pass at the frame's "first_line"."""
+    pass that turned round lies some 80 lines off one that did not); else each pass at the frame's "first_line".
+    `but`: the frames measured already (app/ahead.py)."""
     said = {}
     for n, f in enumerate(chosen, 1):
         mine = [(i, p) for i, p in enumerate(passes, 1) if p["frame"] == n and not p.get("crossing")]
-        if len(mine) < 2:
+        if len(mine) < 2 or n in but:
             continue
         window = list(f["window"]) if preview else across_window(f.get("cut", f["window"]), across)
         if ultra and not preview:
@@ -92,10 +94,11 @@ def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, 
     return said
 
 
-def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, width: int = frames.WIDTH) -> list:
+def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, width: int = frames.WIDTH, made: dict | None = None) -> list:
     """The passes of `out` (frame-N.raw, N the place in `passes`) made into one file per frame, part-F.raw: the
     only pass of a frame as it is, several joined by tools/merge.py. Returns per frame what the join says: {} for
-    one pass, else {"joined": passes used, "noise": {colour: noise of the dense film against the first pass alone}}."""
+    one pass, else {"joined": passes used, "noise": {colour: noise of the dense film against the first pass alone}}.
+    `made`: {frame: what this said of it} of the frames whose part-F.raw is there already (app/ahead.py)."""
     sys.path.insert(0, str(ROOT / "tools"))
     try:
         import merge  # numpy; tools/merge.py
@@ -106,14 +109,17 @@ def join_passes(out: Path, passes: list, count: int, dpi: int = frames.DPI, widt
     if dpi == framescan.PREVIEW_DPI:  # a frame is some 450 lines there: the blocks of 3600 dpi would not fit three times
         bt.SKIP_LINES, bt.BLOCK, bt.BLOCK_REACH = PREVIEW_JOIN
     try:
-        return _join_passes(out, passes, count, merge, recs)
+        return _join_passes(out, passes, count, merge, recs, made or {})
     finally:
         bt.SKIP_LINES, bt.BLOCK, bt.BLOCK_REACH = made_for
 
 
-def _join_passes(out: Path, passes: list, count: int, merge, recs: list) -> list:
+def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: dict) -> list:
     said = []
     for frame in range(1, count + 1):
+        if frame in made:
+            said.append(made[frame])
+            continue
         mine = [r for r in recs if passes[r["number"] - 1]["frame"] == frame and not passes[r["number"] - 1].get("crossing")]
         if len(mine) == 1:
             if mine[0].get("backward"):  # the only pass of the frame ran backwards: its lines turned round along the holder

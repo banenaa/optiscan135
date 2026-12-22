@@ -37,6 +37,22 @@ Written 2026-12-22, tried on the model of the scanner and in the simulation only
   scanner is at rest: the pass is stopped, the frames read whole are put together (for as long as it takes), the holder
   comes out (`Station.release`).
 
+## Scan: a frame joined while the next one is scanned (off)
+
+Written 2026-12-22, not run with a scanner. "Join frames during the scan" (Settings, General, "Being tried";
+`joinahead` in editor.json) is off until it is switched on. The passes of a frame are then put together while the
+scanner reads the next one (`app/ahead.py`), and what is left at the end of a scan is the frame that was read last.
+
+- For the 135, scans of frames at 3600 and 1800 dpi. Not for a preview, ultra resolution or a pass with infrared.
+- It is done by a process of its own at a low priority, by the same functions, in the folder `ahead` of the scan. The
+  file is the same to the byte (`tests/test_ahead.py`), and nothing else is sent to the scanner.
+- The sensor's files stay until the frame is taken over. When anything goes wrong (the process dies, a frame takes too
+  long, the still lines at the end of the run are not those the frame was made with) the frames are made after the
+  scan as always, and the log of the Scan panel says so. A scan cut short throws the folder away.
+- Measured on a Mac without a scanner: a frame of three passes takes 13 s beside a writer at the pace of the quickest
+  scan (15.8 MB/s); the longest single write to the disk was then 51 ms, alone 2.4 ms. Whether the scanner minds such
+  a wait is what a trial has to show.
+
 ## The colours of a film: one set of numbers whatever the scan
 
 The look of a frame (densest place, film base, the balance of the colours, the exposure; `develop.measure`) is

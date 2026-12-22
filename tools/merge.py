@@ -112,8 +112,9 @@ def read_passes(src: Path, width: int = bt.LINE_PIXELS) -> list:
     meta = json.loads(plan.read_text())["passes"] if plan.exists() else []
     out = []
     for k, f in enumerate(files):
-        m = meta[k] if len(meta) == len(files) else {}
-        out.append({"number": int(f.stem.split("-")[1]), "path": f, "exposure": m.get("exposure"),
+        number = int(f.stem.split("-")[1])
+        m = meta[number - 1] if number <= len(meta) else {}  # by its number: some may be made into frames already (app/ahead.py)
+        out.append({"number": number, "path": f, "exposure": m.get("exposure"),
                     "backward": bool(m.get("reverse", k % 2 == 1 and not meta)),
                     "frame": m.get("frame"), "pass_of_frame": m.get("pass_of_frame"),
                     "window": m.get("window_pixels"), "width": width})

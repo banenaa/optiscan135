@@ -170,6 +170,12 @@ last two.
   - Stop in the very first frame (nothing is kept, everything as before the fix).
   Written down each time: the time from Stop to the scan on the screen, and whether the message was seen before the
   page opened the scan (it flashes by in the simulation).
+- **A frame joined while the next one is scanned** (`app/ahead.py`, "Join frames during the scan" in the settings; off
+  until this trial). Three frames with OptiScan (two or three exposures each), once with it off and once on, without
+  moving the film. Done when: the scan with it on ends without "no data after 1 s" and without a stop of the motor
+  that is not heard with it off, the frames show no stripe or step across the film at the lines read while a frame was
+  joined, the log says nothing of frames not joined during the scan, and the time from the last line to the open scan
+  is written down for both.
 - **A failure in a chain** keeps the frames too: the `no data after 1 s` case, if it shows itself; not provoked.
 - **Closing the app during a chain**: the holder comes out as before and nothing is put together (by design: the join
   takes longer than the closing waits). Done when: the holder is out, no process is left after a minute, and the

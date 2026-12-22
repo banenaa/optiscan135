@@ -33,6 +33,7 @@ from optiscan.usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo
 from optiscan import editor8200i  # noqa: E402
 from optiscan.picture import defects, fill, infrared, wide  # noqa: E402  (numpy, like the rest of the station)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
+from ahead import Ahead  # noqa: E402
 from framesjob import PLAN_SCALE, FramesJob, FramesView, put_together  # noqa: E402
 from joins import CUT_FILE, EXPOSURES, carry_settings, frames_text, join_hand, whole_frames  # noqa: E402
 from livepicture import FINE, FINE_WIDTH, STRIP_WIDTH, LivePicture, fine_step, strip_step  # noqa: E402
@@ -1512,7 +1513,9 @@ class Station(LivePicture):
         self._stage("calibrating", "Calibrating before the first frame")
         done = f"Frames {'previewed' if job.preview else 'scanned'}: {job.out.name}"
         self._progress = view.progress if job.speed == 1 else None
-        result = None
+        result, driver = None, self._driver
+        if self._joins_ahead(job):
+            job.ahead = driver.ahead = Ahead(job, self.scans)
         try:
             if job.strip:
                 result = self._call("scan", lambda d: d.strip_frames(job.out, job.passes, average=not job.ultra), done)
@@ -1524,7 +1527,21 @@ class Station(LivePicture):
             return result
         finally:
             self._progress = None
+            if job.ahead:
+                driver.ahead = None
+                if job.ahead.problem:  # the frames it did not make are made now, as without it
+                    with self._lock:
+                        self._log.append(f"{time.strftime('%H:%M:%S')} Frames were not joined during the scan: {job.ahead.problem}")
+                if result is None:
+                    job.ahead.drop()
+                    job.ahead = None
             view.close()
+
+    def _joins_ahead(self, job: FramesJob) -> bool:
+        """Whether the frames of `job` are made while the next ones are read (app/ahead.py): the normal scan at 3600 dpi
+        with colour alone, by a driver that can, once the person switched it on in the settings."""
+        return (job.speed == 1 and not job.ultra and not job.preview and not any(p.get("infrared") for p in job.passes)
+                and getattr(self._driver, "joins_ahead", False) and jsonfile.read(self.scans / PREFS_FILE).get("joinahead") is True)
 
     def _keep_whole(self, job: FramesJob) -> tuple:
         """A chain cut short (Stop, Eject, a failure) after _problem has dealt with the holder: the frames all of whose

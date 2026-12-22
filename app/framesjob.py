@@ -43,6 +43,7 @@ class FramesJob:
     passes: list = field(default_factory=list)
     base: Path | None = None  # the scan the frames are laid over: the frames left out stay as they are there
     kept: np.ndarray | None = None  # its lines
+    ahead: object = None  # app/ahead.py: makes the frames while the next ones are scanned
 
     def __post_init__(self) -> None:
         # ultra: both rows kept, 7200 along
@@ -221,6 +222,8 @@ class FramesView:
     def progress(self, got_bytes: int) -> None:
         """Sensor speed 1 has no on_data while it runs (the rows are joined afterwards): where the scan is comes from the
         count of sensor bytes the driver reports."""
+        if self.job.ahead:
+            self.job.ahead.whole(got_bytes, self.starts)
         s, lines_in = self.station, got_bytes // self.line_bytes
         number = next((i for i, end in enumerate(self.ends) if lines_in < end), len(self.passes) - 1)
         if number != self.shown:
@@ -305,9 +308,11 @@ def put_together(job: FramesJob, scans: Path) -> dict:
     # starts where the pass before stopped, a forward one at 7200 after a crossing that may have run backward
     # (a run from home left open has crossings too)
     seen, placed = preview_lines(scans, job.plan_name) if (job.strip or job.opens) and not job.preview else None, False
-    fills = own_fills(out, job.passes, chosen, width, job.preview, job.ultra, job.across, seen)  # before the join removes the passes
+    ahead = job.ahead.take() if job.ahead else {}  # the frames made while the scan went on, {place: what is said of each}
+    fills = own_fills(out, job.passes, chosen, width, job.preview, job.ultra, job.across, seen, set(ahead))  # before the join removes the passes
+    fills.update({n: said["fill"] for n, said in ahead.items() if said["fill"]})
     infrared_parts(out, job.passes, width)  # before the join too: to the join they are crossings
-    joined = join_passes(out, job.passes, len(chosen), job.dpi, width)
+    joined = join_passes(out, job.passes, len(chosen), job.dpi, width, {n: said["said"] for n, said in ahead.items()})
     infrared_late = infrared_along(out, len(chosen), width)
     infrared_across(out, len(chosen), width, infrared_late)
     if seen is not None:

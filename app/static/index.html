@@ -169,6 +169,7 @@
     <label class="field" title="The exposure a pass starts with, in units of the vendor's exposure (1 to 3). Kept as the default; no pass takes it from here yet">Start exposure <select id="set-exposure"><option>1</option><option>2</option><option>3</option></select></label>
     <h3 title="Parts of the program that are not tested through yet: off until you switch them on">Being tried</h3>
     <label class="field" title="Noise reduction: shows the Grain slider under Detail in Edit, which softens the grain of a frame (edges kept) or sharpens it. Off: the slider is hidden and frames are developed without it">Grain softening (noise reduction) <input type="checkbox" id="set-grain"></label>
+    <label class="field" title="OpticFilm 135, scans of frames at 3600 or 1800: the passes of a frame are put together while the scanner reads the next one, so that less is left to wait for at the end. The file is the same. Not tried on a scanner yet">Join frames during the scan <input type="checkbox" id="set-joinahead"></label>
     <h3 title="Where the passes are written and the list of scans comes from">Scans folder</h3>
     <div id="set-folder" class="note folder" title="The folder of the scans"></div>
     <div class="row"><button id="set-folder-choose" title="Choose another folder for the scans">Choose…</button><button id="set-folder-default" title="Go back to the folder the program starts with, Documents/OptiScan">Default</button><button id="set-folder-show" title="Show the folder in the Finder">Show</button></div>

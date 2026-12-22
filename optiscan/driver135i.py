@@ -91,6 +91,7 @@ class AsWide(framescan.FramePasses):
 class Driver135i(Driver):
     log_dir: Path | None = None  # the application sets it; a trial's archive is what lies here
     _log = None                  # the log of the run of passes under way (kept while a strip is open)
+    joins_ahead = False          # its lines are made whole another way (_develop_frames)
     _widened = True              # what its passes leave on the disk before they are made frame-N.raw (AsWide)
 
     def _adopt(self) -> None:

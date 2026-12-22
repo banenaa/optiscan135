@@ -15,6 +15,7 @@ answer and quits: the check of a build on a machine with no screen.
 from __future__ import annotations
 
 import json
+import multiprocessing
 import os
 import sys
 import threading
@@ -369,4 +370,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()  # a process of app/ahead.py starts this same program: it does its work here and never gets to main
     sys.exit(main())

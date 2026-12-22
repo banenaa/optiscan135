@@ -250,6 +250,7 @@ export function openSettings() {
   $("set-look").value = document.documentElement.dataset.look;
   $("set-autoturn").checked = pref("autoturn", true) !== false;
   $("set-grain").checked = pref("grain", false) === true;
+  $("set-joinahead").checked = pref("joinahead", false) === true;
   $("set-updates").checked = pref("updates", true) !== false;
   drawInfrared();
   if (update) drawUpdate(); else $("set-version").textContent = "";
@@ -300,6 +301,7 @@ function applyTrials() {
 }
 applyTrials();
 $("set-grain").onchange = () => { setPref("grain", $("set-grain").checked); applyTrials(); };
+$("set-joinahead").onchange = () => setPref("joinahead", $("set-joinahead").checked);  // read by app/scanner.py before a scan
 // Two clicks: the first only asks.
 $("set-reset").onclick = async () => {
   if ($("set-reset").textContent !== "Click again to reset") { $("set-reset").textContent = "Click again to reset"; return; }
