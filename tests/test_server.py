@@ -12,9 +12,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
+import openscan  # noqa: E402
+import scanner  # noqa: E402
 import server  # noqa: E402
-server.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
-server.BACKGROUND = False  # and without work done ahead in a thread
+openscan.AUTO_TURN = False  # the tests open scans without asking the turn model about every frame
+openscan.BACKGROUND = False  # and without work done ahead in a thread
 
 
 class FakeScan:
@@ -31,8 +33,8 @@ class FakeScan:
 class HttpTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.old = (server.SCANS, server.Handler.scan)
-        server.SCANS = Path(self.tmp.name)
+        self.old = (scanner.SCANS, server.Handler.scan)
+        scanner.SCANS = Path(self.tmp.name)
         server.Handler.scan = None
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.httpd.server_address[1]
@@ -41,7 +43,7 @@ class HttpTest(unittest.TestCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
-        server.SCANS, server.Handler.scan = self.old
+        scanner.SCANS, server.Handler.scan = self.old
         self.tmp.cleanup()
 
     def ask(self, method, path, body=None, headers=None):
@@ -171,7 +173,7 @@ class StripNumbers(unittest.TestCase):
         (self.frames / "scan.json").write_text(json.dumps({"of": "preview"}))
 
     def opened(self, folder):
-        s = server.Scan(folder, False)
+        s = openscan.Scan(folder, False)
         s.load()
         self.assertIsNone(s.error)
         return s

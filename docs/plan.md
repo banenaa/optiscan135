@@ -158,7 +158,7 @@ is seen goes to `journal/<date>/`, facts about the scanner to `docs/protocol.md`
 One strip of six frames is enough for all of it; a second film (another stock, some frames dense, some thin) for the
 last two.
 
-- **A chain cut short keeps its whole frames** (`Driver._note_whole`, `scanner.whole_frames`). Six frames at exposure
+- **A chain cut short keeps its whole frames** (`Driver._note_whole`, `joins.whole_frames`). Six frames at exposure
   2, Stop while frame 3 is read. Done when: the message names frames 1 and 2 as kept and 3 to 6 as not scanned, the
   scan opens with two frames that look as frames of a finished chain do, the holder is where a Stop left it before
   the fix (inside, at home) and the next Scan runs from there. Then the same with:

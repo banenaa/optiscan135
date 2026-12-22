@@ -41,12 +41,12 @@ Written 2026-12-22, tried on the model of the scanner and in the simulation only
 
 The look of a frame (densest place, film base, the balance of the colours, the exposure; `develop.measure`) is
 the film's, not the frame's. A scan made of a preview (scan.json "of") takes them from that preview, measured as
-the preview opens in the editor (its cut, its streaks taken out; `server.strip_numbers`), whatever the scan holds:
+the preview opens in the editor (its cut, its streaks taken out; `openscan.strip_numbers`), whatever the scan holds:
 one frame or all, 300, 3600 or 7200 dpi, one pass or more. Only the black, the white and the pivot of each frame
 are measured on the frame's own picture. A scan with no preview measures its own.
 
 - A pass at 3600 dpi or more is measured on its previews (binned 3: 1200 per inch, 2400 for a wide pass), one at
-  300 dpi at 300 dpi (`server.measure_binning`). The margin left out and the step between samples
+  300 dpi at 300 dpi (`openscan.measure_binning`). The margin left out and the step between samples
   (`negative.inner`) are in proportion to the frame's size: 40 pixels and every fourth at 1200 dpi. Until
   2026-12-13 they were fixed in pixels, and a 300 dpi scan binned to 100 dpi was measured on 64 samples a frame:
   crushed blacks, blown whites, acid reds.

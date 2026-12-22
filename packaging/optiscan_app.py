@@ -73,7 +73,7 @@ def serve() -> tuple[ThreadingHTTPServer, str]:
             if bundled.is_file():  # the copy inside the application first
                 usbio._LIBUSB_CANDIDATES = (str(bundled), *usbio._LIBUSB_CANDIDATES)
     scans = scans_folder()
-    server.SCANS = scanner.SCANS = scans
+    scanner.SCANS = scans
     server.SETTINGS_FILE, server.DEFAULT_SCANS = SETTINGS, DEFAULT_SCANS
     httpd = server.editor(scanner.Station(scans=scans))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()

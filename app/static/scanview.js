@@ -10,7 +10,7 @@
 // the pointer over the large picture shows the place under it at 100 % (closer where the picture is that large
 // already), from the
 // same tiles. Where the server has no such crops everything works on the base picture, soft. A pass under way has
-// them too (a scan at both rows of the sensor from its sensor files, app/scanner.py raw_window): a tile that still
+// them too (a scan at both rows of the sensor from its sensor files, app/livepicture.py raw_window): a tile that still
 // has lines to come (the header X-More) holds the part read so far and is asked for again.
 // Its contacts with the rest of the page: the boxes of the frames in #strip-box (where the frames are, which is
 // chosen; a frame is chosen by clicking its box, as everywhere), the class of #app (which window is shown, black
@@ -68,8 +68,8 @@ let kept = null;
 let jobAt = null, goAt = null;
 let sensor = null, pointer = null, drag = null, navDrag = null, raf = 0, clickZoomed = 0, follow = true;
 
-// Lines of the pass between two rows of the scanner's fine picture (app/scanner.py, fine_step), and of the raw
-// picture of an open scan (app/server.py, table_jpg): the same.
+// Lines of the pass between two rows of the scanner's fine picture (app/livepicture.py, fine_step), and of the raw
+// picture of an open scan (app/openscan.py, table_jpg): the same.
 const fineStep = (dpi) => Math.max(1, Math.floor(Math.max(1, Math.floor((43 * dpi) / 3600)) / 4));
 function findSource() {
   const c = $("live");

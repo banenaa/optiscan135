@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import scanner  # noqa: E402
+import joins  # noqa: E402
+import simulated  # noqa: E402
 from optiscan import driver, driver8200i as d8, editor8200i as e, frames, of8200i as m  # noqa: E402
 from test_driver8200i import ALL, FRAME, FakeScanner  # noqa: E402
 from test_scanner import wait  # noqa: E402
@@ -140,7 +142,7 @@ class Exposure(unittest.TestCase):
     def test_the_passes_joined(self):
         frame = negative(1139, 1660)
         passes = [(x, exposed(frame, x, 60, i)) for i, x in enumerate((1.8, 3.9, 7))]
-        joined, said = scanner.join_hand(passes, 1200)
+        joined, said = joins.join_hand(passes, 1200)
         self.assertEqual(said["joined"], 3)
         off = [np.std(e.at_one(p, 1.8)[100:-100, 100:-100, 2] - exposed(frame, 1)[100:-100, 100:-100, 2].astype(float)) for p in (passes[0][1], joined)]
         self.assertLess(off[1], 0.7 * off[0])  # blue has the light of all three
@@ -229,7 +231,7 @@ class AFilmThroughTheStation(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
         (self.dir / "stored.raw").write_bytes(film(12000, frames.WIDTH).tobytes())
-        self.station = scanner.Station(lambda report: scanner.SimulatedDriver8200i(self.dir / "stored.raw", report, 0.05),
+        self.station = scanner.Station(lambda report: simulated.SimulatedDriver8200i(self.dir / "stored.raw", report, 0.05),
                                        self.dir / "scans")
 
     def scan(self, dpi, exposure=1):
@@ -439,7 +441,7 @@ class AFilmThroughTheStation(unittest.TestCase):
         self.assertFalse((self.dir / "scans").exists() and any((self.dir / "scans").iterdir()))
 
     def test_a_scanner_started_elsewhere_is_not_scanned(self):
-        class Elsewhere(scanner.SimulatedDriver8200i):
+        class Elsewhere(simulated.SimulatedDriver8200i):
             started_here = False
 
             def connect(self):
@@ -467,7 +469,7 @@ class AFilmThroughTheStation(unittest.TestCase):
                 self.assertEqual(driver.scan_app_running(), want)
 
     def test_not_an_8200i(self):
-        station = scanner.Station(lambda report: scanner.SimulatedDriver(self.dir / "stored.raw", report, 0.05, 0.01), self.dir / "s2")
+        station = scanner.Station(lambda report: simulated.SimulatedDriver(self.dir / "stored.raw", report, 0.05, 0.01), self.dir / "s2")
         station.prepare()
         wait(station)
         station.frame({"dpi": 1200})

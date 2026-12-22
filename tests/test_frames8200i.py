@@ -13,11 +13,12 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
 import scanner  # noqa: E402
-import server  # noqa: E402
+import simulated  # noqa: E402
+import openscan  # noqa: E402
 from optiscan import frames  # noqa: E402
 
-server.AUTO_TURN = False
-server.BACKGROUND = False
+openscan.AUTO_TURN = False
+openscan.BACKGROUND = False
 DPI = 1200
 FRAME_OPTS = {"dpi": DPI, "exposure": 1, "mirror": False}
 
@@ -37,7 +38,7 @@ class Frames8200i(unittest.TestCase):
         data = np.random.default_rng(1).integers(2000, 60000, (600, frames.WIDTH, 3), dtype="<u2")
         (self.dir / "stored.raw").write_bytes(data.tobytes())
         self.scans = self.dir / "scans"
-        self.station = scanner.Station(lambda report: scanner.SimulatedDriver8200i(self.dir / "stored.raw", report, 0.05), self.scans)
+        self.station = scanner.Station(lambda report: simulated.SimulatedDriver8200i(self.dir / "stored.raw", report, 0.05), self.scans)
         for button in (self.station.connect, self.station.start):
             button()
             wait(self.station)
@@ -69,11 +70,11 @@ class Frames8200i(unittest.TestCase):
 
     def test_the_table_pictures_follow_the_length_of_the_pass(self):
         out = self.frame()
-        s = server.Scan(out.resolve(), False)
+        s = openscan.Scan(out.resolve(), False)
         s.load()
         one = (s.table_jpg(raw=True), s.table_jpg())
         self.frame()
-        s = server.Scan(out.resolve(), False)
+        s = openscan.Scan(out.resolve(), False)
         s.load()
         two = (s.table_jpg(raw=True), s.table_jpg())
         self.assertNotEqual(one[0], two[0])
@@ -85,7 +86,7 @@ class Frames8200i(unittest.TestCase):
         scan = json.loads((out / "scan.json").read_text())
         scan.pop("model")
         (out / "scan.json").write_text(json.dumps(scan))
-        s = server.Scan(out.resolve(), False)
+        s = openscan.Scan(out.resolve(), False)
         s.load()
         s.table_jpg(raw=True)
         self.assertTrue((s.cache / "table2-raw-p.jpg").exists())
@@ -162,14 +163,14 @@ class Frames8200i(unittest.TestCase):
         self.frame(2)
         cut = self.doc(out, "cut.json")
         listed = self.doc(out, "scan.json")["frames"]
-        self.assertEqual(server.film_numbers(cut["windows"], listed), [1, 3, 4])
-        s = server.Scan(out.resolve(), False)
+        self.assertEqual(openscan.film_numbers(cut["windows"], listed), [1, 3, 4])
+        s = openscan.Scan(out.resolve(), False)
         s.load()
         self.assertEqual(s.labels, [1, 3, 4])
 
     def test_the_numbers_of_an_older_film_without_windows_still_read(self):
         listed = [{"number": n} for n in (1, 2, 3)]
-        self.assertEqual(server.film_numbers([[0, 10, 0, 5], [20, 30, 0, 5], [40, 50, 0, 5]], listed), [1, 2, 3])
+        self.assertEqual(openscan.film_numbers([[0, 10, 0, 5], [20, 30, 0, 5], [40, 50, 0, 5]], listed), [1, 2, 3])
 
     def test_the_activity_clock_runs_through_the_percents_of_a_frame(self):
         st = self.station

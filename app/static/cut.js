@@ -200,13 +200,15 @@ let pending = false, sending = false, auto = null;
 const POLL = 150;  // ms between two looks at the scan being cut (the answer is small)
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const scanNow = async () => { try { return await (await fetch("/api/scan")).json(); } catch (e) { return {}; } };
-// Until the scan is ready (true), or a newer change waits to be sent (false). `each(scan)`: at every look.
+// Until the scan is ready (true), a newer change waits to be sent (false), or the scan could not be opened ({failed:
+// why}: it will not get ready any more). `each(scan)`: at every look.
 const untilReady = async (each) => {
   for (;;) {
     const scan = await scanNow();
     each?.(scan);
     if (scan.ready === true) return true;
     if (pending) return false;
+    if (scan.error) return { failed: scan.error };
     await wait(POLL);
   }
 };
@@ -275,6 +277,7 @@ async function send() {
       }
     });
     if (!whole || pending) return;  // changed again meanwhile: that change is sent now (finally)
+    if (whole.failed) { $("cut-note").textContent = `The scan could not be opened again: ${whole.failed}`; return; }
     if (!same) { location.reload(); return; }
     $("cut-note").textContent = summary;
   } finally {

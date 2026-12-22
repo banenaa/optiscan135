@@ -347,7 +347,7 @@ class InfraredInTheEditorsScan(unittest.TestCase):
     def test_the_run_of_that_plan_and_the_file(self):
         import numpy as np
         sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
-        import scanner
+        import joins
         from optiscan.picture import infrared
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, TRIAL):
@@ -364,19 +364,19 @@ class InfraredInTheEditorsScan(unittest.TestCase):
             n = next(i for i, p in enumerate(plan, 1) if p.get("infrared"))
             self.assertEqual((out / f"frame-{n}.raw").stat().st_size, plan[n - 1]["lines"] * session.LINE_BYTES)
 
-            scanner.infrared_parts(out, plan, 5184)
-            part = out / (scanner.INFRARED_PART % 1)
+            joins.infrared_parts(out, plan, 5184)
+            part = out / (joins.INFRARED_PART % 1)
             lines = plan[n - 1]["lines"] * 3
             self.assertEqual(part.stat().st_size, lines * 5184 * 2)      # on the lines of the colour part
             np.full((lines, 5184), 7, "<u2").tofile(part)                 # the model's passes are empty: lines to tell by
-            self.assertTrue(scanner.join_infrared(out, None, [19000], {1: 0}))
+            self.assertTrue(joins.join_infrared(out, None, [19000], {1: 0}))
             self.assertFalse(part.exists())
             whole = session.pass_lines(3600)
             stored = infrared.stored(out, 5184, whole)
             self.assertEqual(stored.shape, (whole, 5184))
             self.assertEqual((int(stored[18999].max()), int(stored[19000 + lines].max())), (0, 0))
             self.assertTrue((stored[19000:19000 + lines] == 7).all())
-            self.assertFalse(scanner.join_infrared(out, None, [19000], {}))  # no part left: nothing is written
+            self.assertFalse(joins.join_infrared(out, None, [19000], {}))  # no part left: nothing is written
 
     def test_lines_of_a_pass_put_on_the_picture(self):
         import numpy as np
@@ -457,18 +457,18 @@ class InfraredInTheEditorsScan(unittest.TestCase):
     def test_the_editor_moves_the_part_and_keeps_what_it_found(self):
         import numpy as np
         sys.path.insert(0, str(Path(__file__).parent.parent / "app"))
-        import scanner
+        import joins
 
         x = np.arange(5184, dtype=np.float64)
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
-            for name, left, right, film, depth in ((scanner.INFRARED_PART % 1, 980.0, 4394.0, 52000, 1), ("part-1.raw", 979.4, 4395.6, 20000, 3)):
+            for name, left, right, film, depth in ((joins.INFRARED_PART % 1, 980.0, 4394.0, 52000, 1), ("part-1.raw", 979.4, 4395.6, 20000, 3)):
                 line = film * np.clip((x - left) / 2 + 0.5, 0, 1) * np.clip((right - x) / 2 + 0.5, 0, 1) + 300
                 np.repeat(np.repeat(line[None], 1200, 0)[:, :, None], depth, 2).astype("<u2").tofile(out / name)
-            seen = scanner.infrared_across(out, 1, 5184, {1: 0})
+            seen = joins.infrared_across(out, 1, 5184, {1: 0})
             self.assertAlmostEqual(seen[1]["shifts"][1][1], 1.6, delta=0.1)
             self.assertEqual(json.loads((out / "infrared.json").read_text())["frames"]["1"]["late"], 0)
-            again = scanner.infrared_across(out, 1, 5184, {1: 0})[1]["shifts"]   # the part was rewritten: it lies on the colour now
+            again = joins.infrared_across(out, 1, 5184, {1: 0})[1]["shifts"]   # the part was rewritten: it lies on the colour now
             self.assertLess(abs(again[1][1]), 0.1)
 
 

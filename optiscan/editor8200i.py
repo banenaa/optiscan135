@@ -239,7 +239,7 @@ def stands(preview: np.ndarray, frame: np.ndarray, dpi: int) -> bool:
 
 def fill_of(passes: list, exposures: list) -> dict:
     """How full the scale was, each colour in the longest of the frame's passes in which it did not run full; in the form
-    of picture/fill.py with "each" (app/scanner.py own_fills)."""
+    of picture/fill.py with "each" (app/joins.py own_fills)."""
     from .picture import fill
 
     best = [None, None, None]

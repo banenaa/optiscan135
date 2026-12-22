@@ -3938,7 +3938,7 @@ infrared": lamp off, reg 0x32 bit 5 set) and our own passes. Tested on the model
   in the infrared and in the red of the colour (the place half way between holder and film, to a part of a pixel)
   and takes the middle block; `infrared.moved_across` moves every pixel by the straight line through the two
   edges' shifts. The editor does it per frame before `infrared.raw` is written and keeps what it found in
-  `infrared.json` (`scanner.infrared_across`); no edges in the stretch, nothing moved. On the Toggle frame every
+  `infrared.json` (`joins.infrared_across`); no edges in the stretch, nothing moved. On the Toggle frame every
   block agrees: the colour's edge 0.5 pixels before the infrared's at pixel 980 and 1.4 after it at 4394 (red;
   green and blue the same to 0.3), so the infrared picture is 0.06 % the smaller across, which is what the vendor's
   resizing by the flash's factors is for; after the move the edges lie within 0.03. The earlier reading of a step
