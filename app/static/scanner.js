@@ -110,13 +110,17 @@ const STOPPABLE = ["load", "prepare", "scan", "calibrate"];
 let starter = null;
 const stopper = () => (snap?.busy === "scan" ? starter || (snap.pass?.dpi === 300 || !plan ? "sc-preview" : "sc-frames-go") : null);
 const stopNow = (eject = false) => press("cancel", { eject });  // the pass stops and the holder comes home and stays inside; with `eject` it then comes out
+// Words and hints are written only when they change: the scanner is asked twice a second, and a hint written anew takes
+// the place of the one on the screen (tips.js keeps the page's own in data-tip and drops the title).
+const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+const say = (el, text) => { if ((el.getAttribute("title") ?? el.dataset.tip ?? "") !== text) { el.title = text; if (!text) delete el.dataset.tip; } };
 function paintButtons() {
   const stop = stopper(), pre = $("sc-preview"), go = $("sc-frames-go");
   for (const [b, word] of [[pre, plan ? "Preview again" : "Preview"], [go, "Scan"]]) {
     const on = stop === b.id, text = on ? "Stop" : word;
-    b.dataset.title ??= b.title;
-    if (b.textContent !== text) b.textContent = text;
-    b.title = on ? "Stop the pass: the holder comes home and stays inside (a pass running backward to the home sensor stops where it is; the message then says how to get the holder out). Eject stops the scan and brings the holder out" : b.dataset.title;
+    b.dataset.title ??= b.title || b.dataset.tip || "";
+    put(b, text);
+    say(b, on ? "Stop the pass: the holder comes home and stays inside (a pass running backward to the home sensor stops where it is; the message then says how to get the holder out). Eject stops the scan and brings the holder out" : b.dataset.title);
   }
 }
 const mirror = () => $("sc-side").value === "up";
@@ -224,13 +228,14 @@ const wanted = () => frameRows().map((r) => ({
 }));
 // One orange button, the next thing to do: Connect till the scanner is ready with a holder in, then Preview till the
 // frames are found, then Scan
+const holderIn = () => !!snap?.connected && snap.holder === true;  // a pass can be asked for
 function nextStep() {
-  const ready = !!snap?.connected && snap?.holder === true;
+  const ready = holderIn(), running = snap?.busy === "scan";  // while a pass runs there is no next step: the button is its Stop
   if (snap?.by_hand) {  // an 8200i: Connect, then Scan frame for every frame the holder is pushed to
-    for (const id of ["sc-connect", "sc-preview", "sc-frames-go", "sc-hand-scan"]) $(id).classList.toggle("primary", id === (ready ? "sc-hand-scan" : "sc-connect"));
+    for (const id of ["sc-connect", "sc-preview", "sc-frames-go", "sc-hand-scan"]) $(id).classList.toggle("primary", !running && id === (ready ? "sc-hand-scan" : "sc-connect"));
   }
   const next = !ready ? "sc-connect" : !plan ? "sc-preview" : "sc-frames-go";
-  if (!snap?.by_hand) for (const id of ["sc-connect", "sc-preview", "sc-frames-go"]) $(id).classList.toggle("primary", id === next);
+  if (!snap?.by_hand) for (const id of ["sc-connect", "sc-preview", "sc-frames-go"]) $(id).classList.toggle("primary", !running && id === next);
   const connect = $("sc-connect"), word = ready ? "Connected" : "Connect";
   connect.classList.toggle("ready", ready);
   if (connect.textContent !== word) {
@@ -248,8 +253,8 @@ function framesNote() {
     const w = picks[i], row = frameRows()[i];
     const e = Math.round(10 * +row.querySelector(".exp").value) / 10, fits = e >= 1 && e <= 8;
     const all = (ultra() ? 2 : 1) * (fits ? [e, ...(w.colours ? f.sweep.slice(1).filter((x) => x >= 1.3 * e) : [])].reduce((s, x) => s + f.seconds * x + 10, 0) : 0);  // ultra: twice the lines
-    row.querySelector(".time").textContent = fits ? `${Math.floor(all / 60)}:${String(Math.round(all % 60)).padStart(2, "0")}` : "–";
-    row.querySelector(".one").disabled = !fits || !!snap?.busy;
+    put(row.querySelector(".time"), fits ? `${Math.floor(all / 60)}:${String(Math.round(all % 60)).padStart(2, "0")}` : "–");
+    row.querySelector(".one").disabled = !fits || !!snap?.busy || !holderIn();
     row.classList.toggle("out", !w.exposure);
     if (!w.exposure) return;
     if (!fits) { bad = true; return; }
@@ -260,21 +265,21 @@ function framesNote() {
   plan.frames.forEach((f, i) => {  // rows chosen for Scan that were scanned already in this strip: the pass replaces them
     const mark = have.has(f.number) && picks[i].exposure >= 1;
     frameRows()[i].classList.toggle("scanned", have.has(f.number));
-    frameRows()[i].querySelector(".pick").title = have.has(f.number) ? `Show frame ${f.number}. Scanned in this strip: a new scan replaces it` : `Show frame ${f.number}`;
+    say(frameRows()[i].querySelector(".pick"), have.has(f.number) ? `Show frame ${f.number}. Scanned in this strip: a new scan replaces it` : `Show frame ${f.number}`);
     if (mark) again.push(f.number);
   });
   const warn = $("sc-replace");
-  warn.hidden = !again.length;
-  warn.textContent = !again.length ? "" : again.length > 1 ? `Frames ${again.join(", ")} are scanned: they will be replaced` : `Frame ${again[0]} is scanned: it will be replaced`;
-  warn.title = "Frames of this strip that were scanned before and are chosen again: the new scan replaces only these, the other frames stay";
+  warn.hidden = bad || !again.length;
+  put(warn, warn.hidden ? "" : `~${Math.ceil(seconds / 60)} min · replaces ${again.length > 1 ? `${again.length} scanned frames` : `frame ${again[0]}`}`);
+  say(warn, `Frames ${again.join(", ")} of this strip were scanned before and are chosen again: the new scan replaces only these, the other frames stay`);
   // the holder and the frames the preview found (app/scanner.py, plan "holder"), short: "Strip holder · 4 of 6 frames, ~30 min"
   const found = plan.holder, name = !found ? "" : found.fallback ? "Holder unknown" : found.label.split(" · ")[0];
   const unit = found?.fallback ? "window" : "frame", total = plan.frames.length;
-  $("sc-frames-note").textContent = bad ? "Exposure: 1 to 8"
+  put($("sc-frames-note"), bad ? "Exposure: 1 to 8"
     : !found ? (n ? `${n} frame${n > 1 ? "s" : ""}, ~${Math.ceil(seconds / 60)} min` : "None chosen")
-    : `${name} · ` + (n ? `${n} of ${total} ${unit}${total > 1 ? "s" : ""}, ~${Math.ceil(seconds / 60)} min` : `none of ${total} chosen`);
-  $("sc-frames-note").title = found ? [found.label, ...(found.notes || [])].join(". ") + ". The holder can be named beside Frames" : "";
-  $("sc-frames-go").disabled = stopper() === "sc-frames-go" ? false : bad || !n || !!snap?.busy;
+    : `${name} · ` + (n ? `${n} of ${total} ${unit}${total > 1 ? "s" : ""}, ~${Math.ceil(seconds / 60)} min` : `none of ${total} chosen`));
+  say($("sc-frames-note"), found ? [found.label, ...(found.notes || [])].join(". ") + ". The holder can be named beside Frames" : "");
+  $("sc-frames-go").disabled = stopper() === "sc-frames-go" ? false : bad || !n || !!snap?.busy || !holderIn();
 }
 // What the person chose for the frames of a preview stays through the reloads of the page (a scan reloads it).
 // A new preview of the same film (as many frames) keeps the ticks and OptiScan, and an exposure set by hand; an
@@ -342,9 +347,11 @@ async function loadPlan(same = false) {
   job.done = new Set();  // a new plan: the marks of the job before do not belong to it
   markFrames(null);
   const head = $("sc-frames").querySelector("h3"), at = `${plan.name.slice(9, 11)}:${plan.name.slice(11, 13)}`;
-  head.textContent = plan.kept ? `Frames ${at}` : "Frames";  // short: the buttons beside it take most of the panel's width
+  head.textContent = "Frames";  // the time of the preview is in the hint: the holder and the buttons beside it take the panel's width
   head.title = `${head.dataset.tip || head.title || ""}`.replace(/ The preview of .*$/, "") + (plan.kept ? ` The preview of ${at}.` : "");
   framesNote();
+  markShown();
+  for (const id of ["sc-frames-best", "sc-frames-colours"]) $(id).disabled = !!snap?.busy;  // emptyTable() put them off
   paintButtons();
 }
 emptyTable();
@@ -378,16 +385,19 @@ function scanFrames(only, preview) {
     picks[i] = { ...picks[i], exposure: Math.round(10 * +frameRows()[i].querySelector(".exp").value) / 10 };
     if (!(picks[i].exposure >= 1 && picks[i].exposure <= 8)) return;
   }
+  if (preview && picks.some((w) => w.exposure && !(w.exposure >= 1 && w.exposure <= 8))) return;
   starter = preview ? "sc-preview" : "sc-frames-go";
   resetLive();
-  if (preview && picks.some((w) => w.exposure && !(w.exposure >= 1 && w.exposure <= 8))) return;
   press("frames", { name: plan.name, frames: picks, mirror: mirror(), ...(preview ? { preview: true } : { ultra: ultra(), half: half() }) });
 }
 $("sc-frames-go").onclick = (e) => { if (e.detail > 1) return; if (stopper() === "sc-frames-go") stopNow(); else scanFrames(); };
-window.addEventListener("optiscan:frame", (e) => { 
+// The row of the frame shown; marked again when the table is made anew (loadPlan).
+let frameNow = null;
+function markShown() {
   const same = document.querySelectorAll("#strip-box .win").length === frameRows().length;  // a scan of some frames only numbers them anew
-  for (const r of frameRows()) r.classList.toggle("shown", same && +r.dataset.n === e.detail?.frame);
-});
+  for (const r of frameRows()) r.classList.toggle("shown", same && +r.dataset.n === frameNow);
+}
+window.addEventListener("optiscan:frame", (e) => { if (e.detail?.saved) return; frameNow = e.detail?.frame; markShown(); });
 $("sc-eject").onclick = () => (STOPPABLE.includes(snap?.busy) ? stopNow(snap.busy === "scan") : press("eject"));  // during a scan: stop it, the holder then comes out (once the job is done if no pass reads)
 
 // The person's choices are the defaults from then on: kept with the other choices, put back on load.
@@ -421,8 +431,8 @@ for (const name of Object.keys(BUTTON_DEFAULTS)) {
 $("sc-side").onchange = async () => {
   redrawLive();
   if (!opened || snap?.busy || (openScan && openScan.hand !== byHand())) return;  // the scan on screen is another scanner's
-  await post("/api/open", { ...opened, mirror: mirror() });
-  location.reload();
+  await openOnServer({ ...opened, mirror: mirror() });
+  await openInPlace().catch(() => location.reload());
 };
 
 // One choice of resolution: Ultra 7200 (both rows of the sensor kept, 7200 along), 3600 (both rows averaged, the
@@ -452,13 +462,12 @@ function apply(s) {
   status.dataset.shown = shown;
   if (redraw) status.replaceChildren();
   // two answers, yes or no, then at most one short line: what is going on, or what went wrong
-  const yn = (v) => (v === true ? ["Yes", "yes"] : v === false ? ["No", "no"] : ["?", ""]);
-  for (const [label, v] of [["Connected", !!s.connected], ["Holder in", s.connected ? s.holder : s.holder === false ? false : null]]) {
-    const row = document.createElement("div"), [text, cls] = yn(v);
-    row.className = `yn ${cls}`;
-    row.textContent = label;
-    row.title = `${label}: ${text}`;
-    if (redraw) status.append(row);
+  for (const [yes, no, v] of redraw ? [["Connected", "Not connected", !!s.connected], ["Holder in", "No holder", s.connected ? s.holder : s.holder === false ? false : null]] : []) {
+    if (v === null || v === undefined) continue;  // not known: nothing is said
+    const row = document.createElement("div");
+    row.className = `yn ${v ? "yes" : "no"}`;
+    row.textContent = row.title = v ? yes : no;
+    status.append(row);
   }
   if (redraw && model) {  // which scanner answers: the name the scanner gave on the USB (the 135i is only read)
     const m = document.createElement("div");
@@ -480,7 +489,8 @@ function apply(s) {
   msg.hidden = !$("sc-activity").hidden || old;
   framesNote();
   if (plan) for (const s of document.querySelectorAll("#sc-frame-list input, #sc-frames-best, #sc-frames-colours")) s.disabled = !!busy || s.dataset.none === "1";
-  for (const id of ["connect", "preview"]) $(`sc-${id}`).disabled = !!busy && stopper() !== `sc-${id}`;
+  $("sc-connect").disabled = !!busy;
+  $("sc-preview").disabled = busy ? stopper() !== "sc-preview" : !holderIn();
   // Eject during a pass stops it and brings the holder out (the Stop of Preview and Scan keeps it inside); a load or
   // a calibration it only stops, and says so
   const stop = STOPPABLE.includes(busy), eject = $("sc-eject"), word = stop && busy !== "scan" ? "Stop" : "Eject";
@@ -520,15 +530,25 @@ function apply(s) {
   if (opening) {
     seenLast = s.last_scan;
     seenFrames = s.last_frames;
-    pullRows().then(() => post("/api/open", { name: s.last_scan.split("/").pop() })).then(openInPlace).catch(() => location.reload());
+    pullRows().then(() => openOnServer({ name: s.last_scan.split("/").pop() })).then(openInPlace).catch(() => location.reload());
   }
 }
 
+// Another scan, or this one turned over, on the server: the corrections made so far are kept first, and from then on the
+// other windows take none for the frames they still show ("optiscan:opening", main.js).
+async function openOnServer(what) {
+  await window.optiscanSave?.();
+  window.dispatchEvent(new Event("optiscan:opening"));
+  return post("/api/open", what);
+}
+
 // The scan just made, into the page without loading it anew: the rows of the pass stay on the screen until the
-// server has developed the frames and the picture of the pass has come, then the picture takes their place. Only
-// the Scan window is brought up to date so; the other windows load anew when they are next shown (tabs.js).
+// server has developed the frames and the picture of the pass has come, then the picture takes their place. The other
+// windows take the new scan at "optiscan:opened" or when they are next shown; only the two that show the old scan's own
+// things over it, Cut (its boxes) and Dust, are loaded anew when the scan ends while they are up.
 async function openInPlace() {
-  if (!$("app").classList.contains("tab-scan")) { location.reload(); return; }
+  const app = $("app");
+  if (app.style.display === "none" || app.classList.contains("tab-cut")) { location.reload(); return; }
   inPlace = true;
   loadPlan();  // the frame table needs the open scan, not a ready one: it is there while the frames are developed
   try {
@@ -543,7 +563,6 @@ async function openInPlace() {
     window.dispatchEvent(new Event("optiscan:opened"));
     const until = performance.now() + 6000;  // the picture of the new scan has come (or never will): then the rows go
     while (performance.now() < until && (img.getAttribute("src") === before || !img.complete || !img.naturalWidth)) await new Promise((r) => setTimeout(r, 40));
-    window.optiscanStale = "scan";
     loadPlan(true);  // the frame table and the list of scans, as a page loaded anew has them
     loadList().catch(() => {});
   } finally {

@@ -51,6 +51,12 @@ BODY_LIMIT = 1 << 20  # largest JSON body a request may carry
 MARKS_LIMIT = 32 << 20  # and the one with the dust marks of a frame (PUT /api/dust/marks/N): every point of every stroke
 
 
+def kept(query: dict) -> dict:
+    """The headers of a small picture. The page puts into its address, as `v`, what the picture was made from: one with it
+    never changes and the browser keeps it, one without is asked for anew."""
+    return {"Cache-Control": "max-age=3600"} if "v" in query else {}
+
+
 def qint(query: dict, key: str, default: int | None, lo: int, hi: int) -> int:
     """An integer query value, clamped to lo..hi; a ValueError that names the key when it is not a number."""
     if key not in query and default is not None:
@@ -234,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"error": "no scan"}, 503)
         if parts[1:] == ["scan"] and method == "GET":
             return self.json(scan.info())
+        if method == "PUT" and query.get("scan", scan.dir.name) != scan.dir.name:  # a correction made on the scan that was open before
+            return self.json({"error": f"another scan is open: {scan.dir.name}"}, 409)
         # a frame that can be shown (Scan.info) answers what the Edit window asks of it while the others are made
         frame = len(parts) == 4 and parts[1] == "frame" and parts[2].isdigit() and int(parts[2]) in scan.density
         # a cut changed again while the last one is still made: taken at once, the newer opening takes the other's place
@@ -245,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts[1:] == ["upright"] and method == "POST":
             return self.json(scan.turn_upright(undo=self.body().get("undo") is True))
         if parts[1:] == ["strip.jpg"]:
-            return self.send(scan.table_jpg(query.get("look") == "raw") if query.get("size") == "table" else scan.strip_jpg, "image/jpeg")
+            return self.send(scan.table_jpg(query.get("look") == "raw") if query.get("size") == "table" else scan.strip_jpg, "image/jpeg", headers=kept(query))
         if frame:
             return self.frame_route(method, scan, int(parts[2]), parts[3], query)
         if parts[1:] == ["export"] and method == "GET":  # how far the running export is
@@ -275,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
         if what == "noise":
             return self.json(scan.noise(n))
         if what == "thumb.jpg":
-            return self.send(scan.thumb(n, qint(query, "size", 240, 60, 4096)), "image/jpeg")
+            return self.send(scan.thumb(n, qint(query, "size", 240, 60, 4096)), "image/jpeg", headers=kept(query))
         if what == "settings":
             if method == "PUT":  # ?was=: the turn the page had (put_frame_settings)
                 return self.json(scan.put_frame_settings(n, self.body(), int(query["was"]) if query.get("was", "").isdigit() else None))

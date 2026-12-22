@@ -66,6 +66,7 @@ let kept = null;
 // jobAt: a scan of frames, where along the pass its first frame starts (a share of the pass, from the first row the
 // scanner reads); goAt: that place, to bring into view once the scan opens.
 let jobAt = null, goAt = null;
+let settle = false;  // another scan is shown: a view left where it has no frame goes to the nearest one
 let sensor = null, pointer = null, drag = null, navDrag = null, raf = 0, clickZoomed = 0, follow = true;
 
 // Lines of the pass between two rows of the scanner's fine picture (app/livepicture.py, fine_step), and of the raw
@@ -94,9 +95,13 @@ function findSource() {
     src = next;
     if (src && src.key === kept?.key) ({ mode, cx, cy } = kept);
     else if (src && was?.view && sameStrip(was, src)) ({ mode, cx, cy } = was.view);
-    else if (!(src && was && !was.view && sameStrip(was, src))) { mode = "width"; cx = 0.5; cy = 0; }
+    else if (!(src && was && !was.view && sameStrip(was, src))) {
+      mode = "width"; cx = 0.5; cy = 0;
+      if (src && !src.live) goAt = 0;  // a scan just opened starts at its first frame, not at the empty end of the holder
+    }
     // else another picture of the same lines (the pass just read opened as a scan, a preview frame by frame over the
     // preview before): the view stays at the size and place it had
+    settle = !!src && !src.live && src.key !== kept?.key;
     follow = true;
     if (src) { src.fails = 0; src.ok = false; src.until = 0; }
   } else if (src) Object.assign(src, next);
@@ -107,6 +112,11 @@ function findSource() {
   if (src) { document.documentElement.style.setProperty("--sv-pass", `${src.W} / ${src.H}`); describe(); }
   else { $("sv-name").textContent = ""; patch.hidden = true; loupe.hidden = true; }
   measure();
+  if (chosenAway && frames.length) {
+    const n = chosenAway;
+    chosenAway = 0;
+    if (n !== frameNow) { frameNow = n; goFrame(n); }
+  }
   note();
   draw();
   rest(60);
@@ -154,6 +164,10 @@ function measure() {
   rect = { left: r.left, top: r.top, width: Math.max(1, r.width), height: Math.max(1, r.height) };
   const bw = box.clientWidth, bh = box.clientHeight;
   frames = src && !src.live && bw && bh ? wins().filter((w) => w.offsetWidth).map((w) => ({ n: +w.dataset.n, on: w.classList.contains("on"), x: w.offsetLeft / bw, y: w.offsetTop / bh, w: w.offsetWidth / bw, h: w.offsetHeight / bh })) : [];
+  if (settle && frames.length) {
+    settle = false;
+    if (goAt === null && !frames.some((q) => cy >= q.y && cy <= q.y + q.h)) goAt = cy;
+  }
   if (goAt !== null && frames.length) {
     const f = frames.find((q) => goAt >= q.y - 0.01 && goAt <= q.y + q.h) || frames.find((q) => q.y >= goAt) || frames[frames.length - 1];
     goAt = null;
@@ -601,13 +615,19 @@ new MutationObserver((list) => {  // the boxes of the frames come when the scan 
 // A frame chosen by the hand (a click or a key, just now) takes the view to it; one the page chooses by itself (frame 1
 // when a scan opens, a frame saved) does not: the view stays where it was put.
 let handAt = -Infinity;
+let chosenAway = 0;  // a frame chosen in another window: the view goes to it when this one is shown again
 for (const kind of ["pointerdown", "keydown"]) window.addEventListener(kind, () => { handAt = performance.now(); }, true);
 window.addEventListener("optiscan:frame", (e) => {
+  if (e.detail?.saved) return;
   const byHand = performance.now() - handAt < 1000;
   setTimeout(() => {
-    if (!shown()) return;
-    measure();
     const n = e.detail?.frame;
+    if (!shown()) {
+      if (n && (byHand || chosenAway)) chosenAway = n;  // also one the page chose after it: another scan was opened, or this one cut anew
+      else if (n) frameNow = n;
+      return;
+    }
+    measure();
     if (n && n !== frameNow) { frameNow = n; if (byHand) goFrame(n); }
     draw();
   }, 30);

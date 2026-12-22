@@ -112,13 +112,40 @@ and their mean probability is at least `SURE`.
 - Tried on the stored scans, 2026-12-12: 24 frames (the same six pictures in four scans, two of them turned a
   quarter left, two a quarter right), all upright, every answer near 0.92. One film is not enough to set `SURE`.
 
+## Cut: the page stays as it is
+
+- Another frame, or the same one turned: the large picture of before stays until the first picture of the new one is
+  loaded (960 pixels, about 100 ms the first time; the frames on either side are loaded ahead and are there at the
+  click), then the sharp part, then the whole preview. Until 2026-12-22 there was an empty black view in between.
+- A frame added, taken away, split or merged is taken in place: the page is not loaded anew, the chosen frame, the tab
+  and the zoom stay. A frame dragged with the mouse becomes the chosen one.
+- Auto crop, Find again and Trim the edges ask first when they would drop frames set by hand. A scan made frame by frame
+  writes its own `cut.json`; that one is not taken for the person's (`Scan.cut_info`, `custom`).
+- The numbers on the boxes are those on the film, as everywhere else on the page.
+
+## Edit: the correction cells
+
+- Three layouts (view bar, key T goes through them; `ring.js` `geometry`): **Large** (the default since 2026-12-22): the
+  picture as it is now, large in the middle, a correction in each small picture beside it, on the side of its colour;
+  **Tiles**: all of one size; **Ring**: one picture cut into wedges. Nothing is drawn beyond the cells: until 2026-12-22
+  the board of tiles was laid again in grey at its sides so that a sliding tile left no empty place, and it looked crooked.
+- A click on a small picture brings it into the middle in 0.32 s, over the picture that was there; another frame, layout,
+  step, zoom or view comes in over the old picture in 0.16 s. Nothing moves with "Reduce motion" of the system.
+- The small picture of the whole frame at the upper right is there only when a part of the frame is shown.
+- While another window is shown Edit draws nothing and asks for no picture: choosing a frame in Cut cost 24 MB of density
+  and the drawing of them before 2026-12-22.
+- Moving and zooming the view does not end the one step back of Reset frame and Copy to all frames.
+- The keys of the cells, the zoom and the steps work in Edit only; in another window they changed it unseen.
+- The shader is checked against `optiscan/picture/chain.py` in all three layouts (`/?check`, or `await selfCheck()`).
+
 ## Export
 
 - A strip of the frames on the left, the frame clicked large on the right. A click only shows a frame; its box
   says whether it is exported. Arrow keys go through the frames, Space ticks the one shown.
 - The large picture comes in steps: the small picture of the strip at once, a render of 720 pixels, one as large
   as its place on the screen; a click loads the frame at full size and shows it pixel for pixel (without the
-  detail settings, as every preview). `GET /api/export/preview?size=` (0: full size).
+  detail settings, as every preview). `GET /api/export/preview?size=` (0: full size). The same frame in the same format
+  made again (the window shown again) does not go soft first; a tick changes the line under the picture only.
 - The panel is three steps: the frames, the formats (each with its folder and options), Export.
 - **OptiSave** (TIFF): a frame is written no larger than its detail needs. `Scan.optisave` takes the frame's
   measured sharpness (`optiscan/picture/sharpness.py`, the sharper of the two axes), keeps 15 % above it, never
@@ -133,6 +160,19 @@ and their mean probability is at least `SURE`.
   converter, and the editor cannot open one yet.
 - The Dust window stands before Export again, for trials of the repair.
 
+## Dust: the window
+
+- `dust.html` is a page of its own in a frame of the editor. Since 2026-12-22 it stays loaded: shown again it has the
+  frame, the marks and the view as they were (`dustShown`, asked by `tabs.js`); it opens a frame anew only when another
+  one is chosen or this one is developed otherwise since, and loads anew only for another scan. Before, every visit
+  fetched the developed frame again (12 MB, 2 s).
+- A repair goes on while another window is shown, and its bar is found again.
+
+## What the browser keeps
+
+The addresses of the small pictures (`thumb.jpg`, `strip.jpg`) carry `v`, which changes with what the picture is made
+from; with it the server lets the browser keep them for an hour (`server.kept`), without it they are asked for anew.
+
 ## The look and the settings
 
 - Every colour of the page is a variable of `app/static/look.css`. Two looks: `mac` (the one a page has when nothing
@@ -141,4 +181,8 @@ and their mean probability is at least `SURE`.
   middle grey without a tint in both. The choice is "Look" in the settings window and two items of the Mac app's
   Settings menu; it is kept in editor.json (`look`) and the server writes it into `<html data-look>` of the page.
 - A line over the top bar (`#busy`) says when the page or a scan is loading. After a change of the cut the other
-  windows read the frames again in place; the page still loads anew when another scan is opened from the list.
+  windows read the frames again in place; so they do when a scan ends or the side of the film is changed, unless Cut or
+  Dust is on the screen. The page still loads anew when another scan is opened from the list.
+- While the server opens the other scan the page still shows the frames of the old one, dimmed, and takes no correction
+  (`apart` in main.js, from "optiscan:opening" until the first new frame): it would be written to the new scan's frame of
+  the same number. A save names the scan it was made on (`?scan=`), and the server refuses one of another scan (409).

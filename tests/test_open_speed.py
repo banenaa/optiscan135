@@ -450,7 +450,7 @@ class Page(unittest.TestCase):
         self.assertNotIn("setTimeout(r, 700)", main)
         self.assertIn("Promise.all([2, 3].map(level))", main)
         self.assertIn("Promise.all([0, 1].map(level))", main)
-        self.assertIn("?was=", main)
+        self.assertIn("&was=", main)
         self.assertLess(main.index("await entry.whole;"), main.index("for (const m of [n + 1, n - 1])"))  # the neighbours after the whole frame
         scanner_js = (ROOT / "app" / "static" / "scanner.js").read_text()
         self.assertNotIn("setTimeout(r, 400)", scanner_js)

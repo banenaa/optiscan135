@@ -343,7 +343,8 @@ def main() -> int:
         return code
     width, height = window_size()
     x, y = window_place()
-    window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, x=x, y=y, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api())
+    window = webview.create_window(f"NordicLab {NAME}", url, width=width, height=height, x=x, y=y, min_size=MIN_SIZE, confirm_close=False, menu=menu(), js_api=Api(),
+                                   background_color="#282828")  # --bg of app/static/look.css: no white window before the page is drawn
     window.events.closing += on_closing
     window.events.loaded += no_toolbar_items  # the window's own menu bar is set once it is shown: tidied after that
     desktop.CHOOSER = lambda prompt: choose_in(window, prompt)

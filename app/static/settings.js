@@ -114,7 +114,7 @@ function assign(a, combo) {
   drawKeys();
 }
 
-dialog.addEventListener("keydown", (e) => {
+window.addEventListener("keydown", (e) => {  // the window's, not the dialog's: the button pressed is gone from the list, and the keyboard with it
   if (!recording) return;
   e.preventDefault();
   e.stopPropagation();
@@ -206,8 +206,10 @@ function drawUpdate() {
   if (u && u.newer) bar.textContent = `Version ${u.latest} is out`;
   if (!u) line.textContent = "";
   else if (u.newer) line.textContent = `Version ${u.current}. Version ${u.latest} is out: brew upgrade --cask optiscan-135, or the page of the release.`;
-  else if (u.error) line.textContent = `Version ${u.current}. The newest version could not be asked for (${u.error}).`;
+  else if (/^no release/.test(u.error)) line.textContent = `Version ${u.current}. No release is published yet.`;
+  else if (u.error) line.textContent = `Version ${u.current}. GitHub did not answer.`;
   else line.textContent = `Version ${u.current}, the newest.`;
+  line.title = u?.error ? `What came back: ${u.error}` : "The version of this program and, once looked for, the newest one on GitHub";
 }
 async function checkUpdate(force) {
   try { update = await fetch(`/api/update${force ? "?force=1" : ""}`).then((r) => r.json()); } catch { return; }
@@ -256,6 +258,7 @@ export function openSettings() {
   if (update) drawUpdate(); else $("set-version").textContent = "";
   $("set-reset").textContent = "Reset all settings";
   dialog.showModal();
+  dialog.focus();  // the window itself, not its first tab: a ring there looks like a second chosen one
   drawFolder();
   loadFolder();
 }

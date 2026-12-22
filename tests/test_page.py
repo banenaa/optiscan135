@@ -4,7 +4,10 @@ The tests are a description of the layout the author asked for: a later change t
 one of them.  index.html is parsed into a small tree.
 """
 import ast
+import json
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from html.parser import HTMLParser
@@ -511,11 +514,107 @@ class EditAndExportControlsTests(unittest.TestCase):
         self.assertTrue("put(k, look(sectorSettings(cur(), sec, state.step, state.range)))" in js, "the tiles of draw()")
         self.assertFalse("look(sectorSettings(s," in js, "a tile from settings that went through look() already")
 
+    def test_the_cells_of_edit_have_three_layouts_and_large_comes_first(self):
+        """Large (the picture in the middle, the corrections small beside it), Tiles, Ring: buttons of the view bar in the
+        order key T goes through them; without a stored choice the first."""
+        found = re.search(r'id="layout">(.*?)</span>', read("index.html"), re.S).group(1)
+        self.assertEqual(re.findall(r'data-v="(\w+)"', found), ["large", "tiles", "ring"])
+        self.assertIn('const LAYOUTS = ["large", "tiles", "ring"];', SCRIPTS["main.js"])
+        self.assertIn('pref("layout") : "large"', SCRIPTS["main.js"])
+        for name in re.findall(r'data-icon="(\w+)"', found):
+            self.assertRegex(SCRIPTS["icons.js"], rf"\b{name}: `<")
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_no_cell_lies_over_another_or_outside(self):
+        """ring.js geometry(), the two layouts of tiles: wide, tall, square and long frames, six and eight sectors, a small
+        and a large window. The cells do not overlap, stay in the free area, a point in the middle of each is found in it,
+        and in "large" the middle one is the largest."""
+        code = SCRIPTS["ring.js"] + """
+const out = [];
+for (const [W, H] of [[680, 520], [1040, 790], [1900, 1300]]) for (const [dw, dh] of [[3, 2], [2, 3], [1, 1], [3, 1], [1, 3]])
+  for (const n of [6, 8]) for (const layout of ["large", "tiles"]) for (const view of ["whole", "zoom"]) {
+    const g = geometry(W, H, dw * 900, dh * 900, true, n, [0.5, 0.5, 0.4], view, layout), name = [W, H, dw, dh, n, layout, view].join(" ");
+    const box = [[0, 0, g.tw, g.th], ...g.off.map((o) => [o[0], o[1], g.sw, g.sh])];
+    box.forEach((a, i) => {
+      if (Math.abs(a[0]) + a[2] / 2 > g.ahw + 1 || Math.abs(a[1]) + a[3] / 2 > g.ahh + 1) out.push(`${name}: cell ${i} is outside`);
+      if (cellAt(g, g.sc[0] + a[0], g.sc[1] + a[1]) !== i - 1) out.push(`${name}: cell ${i} is not found at its middle`);
+      for (const b of box.slice(i + 1)) if (Math.abs(a[0] - b[0]) < (a[2] + b[2]) / 2 && Math.abs(a[1] - b[1]) < (a[3] + b[3]) / 2) out.push(`${name}: cell ${i} lies over another`);
+    });
+    if (layout === "large" && g.tw < 2 * g.sw) out.push(`${name}: the middle is not large`);
+  }
+console.log(JSON.stringify(out));
+"""
+        done = subprocess.run(["node", "--input-type=module", "-"], input=code, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stderr, "")
+        self.assertEqual(json.loads(done.stdout), [])
+
+    def test_edit_does_no_work_while_another_window_is_shown(self):
+        """No drawing and no density of a frame (24 MB each) while the canvas has no size; the window shown again asks
+        for the frame chosen meanwhile."""
+        js = SCRIPTS["main.js"]
+        self.assertIn("const hidden = () => !canvas.clientWidth;", js)
+        self.assertIn("if (!entry || !entry.tex || hidden()) return;", js)
+        self.assertIn("if (state.scan?.ready && !textures.get(state.frame)?.tex) bring(state.frame)", js)
+
+    def test_a_view_moved_is_not_a_correction(self):
+        """Moving and zooming keep the step back (Undo reset) and do not have the small pictures made again."""
+        js = SCRIPTS["main.js"]
+        self.assertIn("if (kept) { undo = kept; updateUi(); }", js)
+        self.assertIn("looks = todo.filter((n) => !onlyPlace.delete(n))", js)
+        body = js[js.index("function buildCanvasInput()"):]
+        self.assertEqual(body[:body.index("\n}\n")].count("moved();"), 2)  # a drag and the wheel
+        self.assertIn("h.moved();", SCRIPTS["detail.js"])
+
+    def test_the_keys_of_edit_do_nothing_in_another_window(self):
+        js = SCRIPTS["main.js"]
+        keys = js[js.index("function buildKeys()"):]
+        keys = keys[:keys.index("\n}\n")]
+        self.assertIn("const here = (f) => () => { if (!hidden()) f(); };", keys)
+        for name in ("plain", "fit", "cells", "layout", "mode"):
+            line = next(v for v in keys.splitlines() if f'action("{name}"' in v)
+            self.assertIn("here(", line, name)
+        for name in ("frame-next", "rotate-left"):  # these are for Cut too
+            line = next(v for v in keys.splitlines() if f'action("{name}"' in v)
+            self.assertNotIn("here(", line, name)
+
+    def test_the_cut_view_keeps_the_old_picture_until_the_new_one_is_there(self):
+        js = SCRIPTS["cutview.js"]
+        self.assertIn("await first.decode()", js)
+        self.assertIn('window.addEventListener("optiscan:frame"', js)
+        self.assertNotIn("turnTimer", js)
+
+    def test_no_correction_is_taken_while_another_scan_is_opened(self):
+        """The page shows the old frames until the new scan's first are here: a correction made then was written to the
+        new scan's frame of the same number (2026-12-22)."""
+        js, scan = SCRIPTS["main.js"], SCRIPTS["scanner.js"]
+        self.assertIn("function changed(flush = false) {\n  if (between) return;", js)
+        self.assertIn("if (state.scan) apart(true);", js)
+        self.assertIn('addEventListener("optiscan:opening"', js)
+        self.assertIn("settings?scan=${encodeURIComponent(open.name)}", js)  # and the server refuses it (test_cut.py)
+        body = scan[scan.index("async function openOnServer("):]
+        self.assertLess(body.index("optiscanSave"), body.index("optiscan:opening"))
+        self.assertLess(body.index("optiscan:opening"), body.index('post("/api/open"'))
+
+    def test_the_dust_window_stays_loaded(self):
+        tabs = SCRIPTS["tabs.js"]
+        self.assertIn("dustShown?.(", tabs)
+        self.assertNotIn('removeAttribute("src")', tabs)
+        page = (STATIC / "dust.html").read_text()
+        self.assertIn("window.dustShown = async n =>", page)
+        self.assertIn("if (!b.width) return;", page)  # nothing is measured while the window is hidden
+        self.assertIn("if (b.children[1].textContent != says)", page)  # frames cut anew: the cards say their new numbers
+
+    def test_the_pass_strip_is_put_away_in_edit_only(self):
+        css = (STATIC / "style.css").read_text()
+        self.assertIn("#app.tab-edit:has(#strip.off)", css)
+        self.assertNotIn("#app:has(#strip.off)", css)
+
     def test_the_page_says_when_it_is_loading(self):
         """A line over the top bar from the first paint, and a cut change is read in place instead of a page reload."""
         self.assertEqual(need(self, "busy").text.strip(), "Loading…")
         self.assertIn('busy("Loading the scan…")', SCRIPTS["main.js"])
-        self.assertIn('window.optiscanStale === "scan" && tab !== now', SCRIPTS["tabs.js"])
+        self.assertIn('window.optiscanStale === true && tab !== now', SCRIPTS["tabs.js"])
+        self.assertNotIn("location.reload", SCRIPTS["tabs.js"] + SCRIPTS["cut.js"])
 
 
     def test_the_look_is_chosen_in_the_settings(self):

@@ -68,6 +68,12 @@ function show() {
     set.onclick = () => document.querySelector(`#strip-box .win[data-n="${n}"]`)?.click();  // chooses the frame for the whole page
     box.append(set);
   }
+  for (let i = 1; none && i <= 6; i++) {  // nothing measured yet: the places of six frames, faint
+    const set = document.createElement("div");
+    set.className = "q-set empty";
+    set.innerHTML = `<span class="q-set-n">${i}</span><div class="q-set-bars">${'<div class="q-bar mini"></div>'.repeat(3)}</div><span class="q-num">–</span>`;
+    box.append(set);
+  }
 }
 
 // ---------- the opened scan ----------
@@ -146,4 +152,4 @@ async function measureNoise() {
     } catch (e) { return; }
   }
 }
-window.addEventListener("optiscan:frame", (e) => { if (e.detail?.frame) { frameNow = e.detail.frame; show(); sharpness(e.detail.frame); } });
+window.addEventListener("optiscan:frame", (e) => { if (e.detail?.frame && !e.detail.saved) { frameNow = e.detail.frame; show(); sharpness(e.detail.frame); } });

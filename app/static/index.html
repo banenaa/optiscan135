@@ -2,6 +2,7 @@
 <html lang="en" data-look="mac">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="dark">
 <title>NordicLab OptiScan 135: film editor</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -33,10 +34,10 @@
       <div id="q-sets" title="Every frame of the scan on the scale of the sensor: red, green and blue, from the densest to the thinnest film of the frame. Click a set to choose its frame; hold the pointer over it for its figures"></div>
     </section>
     <section id="sc-frames">
-      <div class="step-head"><h3 class="step" title="The frames the preview found. Each is scanned at 3600 dpi with the exposure set here; frames next to each other go in one run forward, each pass starting where the one before stopped">Frames</h3><select id="sc-holder" class="small" title="The holder in the scanner. Auto: told by the preview (the holes of its tab, the length of what shows through it); the six windows of the strip holder are kept where they are seen. Strip: always the six windows of the strip holder. Panorama or Slides: the frames as the picture shows them, of any length. A change finds the frames of the preview anew at once, and cuts the open scan anew unless its frames were set by hand in Cut"><option value="auto">Auto</option><option value="strip">Strip</option><option value="panorama">Panorama</option><option value="slides">Slides</option></select><span class="seg small"><button id="sc-frames-best" title="Put back the exposure the preview advises for every frame: the longest its film takes without cutting any colour off">Optimal</button><button id="sc-frames-colours" title="OptiScan for every frame, or for none">OptiScan all</button></span></div>
+      <div class="step-head"><h3 class="step" title="The frames the preview found. Each is scanned at 3600 dpi with the exposure set here; frames next to each other go in one run forward, each pass starting where the one before stopped">Frames</h3><select id="sc-holder" class="small" title="The holder in the scanner. Auto: told by the preview (the holes of its tab, the length of what shows through it); the six windows of the strip holder are kept where they are seen. Strip: always the six windows of the strip holder. Panorama or Slides: the frames as the picture shows them, of any length. A change finds the frames of the preview anew at once, and cuts the open scan anew unless its frames were set by hand in Cut"><option value="auto">Auto</option><option value="strip">Strip</option><option value="panorama">Pano</option><option value="slides">Slides</option></select><span class="seg small"><button id="sc-frames-best" title="Put back the exposure the preview advises for every frame: the longest its film takes without cutting any colour off">Optimal</button><button id="sc-frames-colours" title="OptiScan for every frame, or for none">OptiScan all</button></span></div>
       <div id="sc-frame-list"></div>
       <div id="sc-frames-note" class="note" data-fit="elide"></div>
-      <div id="sc-replace" class="note warn" hidden></div>
+      <div id="sc-replace" class="note warn" data-fit="elide" hidden></div>
       <div class="row"><button id="sc-frames-go" class="big" title="Scan the chosen frames, each with its exposure, from where the holder stands: one calibration, quick crossings at 300 dpi over what is not scanned, the exposures of frames next to each other back and forth over them. They are added to the last scan of frames of this film; the frames scanned before stay. The holder then waits where it stopped for the next Scan (home after 10 minutes, on Eject or on closing)">Scan</button></div>
     </section>
     <section id="sc-hand">
@@ -64,12 +65,12 @@
       <div id="cut-count" class="note"></div>
       <div class="row"><button id="cut-auto" title="Auto crop: find the windows of the holder again and bring each in to its picture. The sliver of clear film that shows when the film lies a little off, and the shadow of the holder's edge, are left out">Auto crop</button><button id="cut-reset" title="Forget the boxes you set and let the program find the frames again">Find again</button></div>
       <label class="field" title="Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did">Trim the edges <select id="cut-trim" title="Trim: how much more Auto crop takes off every side of a frame, in per cent of its length and height, for a clean edge whatever the film did"><option value="0">No trim</option><option value="1">1 %</option><option value="2">2 %</option><option value="3">3 %</option><option value="5">5 %</option></select></label>
-      <div id="cut-note" class="note"></div>
       <h3 title="The frame whose box is yellow: click a box in the pass or a picture below to choose another">Chosen frame</h3>
       <div id="cut-chosen" class="note"></div>
       <div class="row" id="turns"><button id="turn-left" title="Turn the chosen frame a quarter left">⟲ Turn left</button><button id="turn-right" title="Turn the chosen frame a quarter right">Turn right ⟳</button></div>
-      <div class="row"><button id="cut-remove" title="Take the chosen frame out of the cut (the Delete key does the same). Auto crop or Find again bring it back">Remove this frame</button></div>
       <div class="row"><button id="cut-split" title="Cut the chosen frame in two at its middle along the film; move the edges after. For half frames, or two pictures the program took for one">Split</button><button id="cut-merge" title="Join the chosen frame and the next one along the film into one frame: a panorama that spans a bar of the holder">Merge with next</button></div>
+      <div class="row"><button id="cut-remove" title="Take the chosen frame out of the cut (the Delete key does the same). Auto crop or Find again bring it back">Remove this frame</button></div>
+      <div id="cut-note" class="note"></div>
       <h3 title="What the mouse does on the pass in the middle">On the pass</h3>
       <dl id="cut-help"><dt>Click a box</dt><dd>choose the frame; the right side shows it large</dd><dt>Drag inside a box</dt><dd>move it</dd><dt>Drag an edge or a corner</dt><dd>make the frame larger or smaller</dd><dt>Drag over empty film</dt><dd>a new frame</dd><dt>× or Delete</dt><dd>remove the chosen frame</dd><dt>Split, Merge</dt><dd>cut the chosen frame in two, or join it with the next</dd></dl>
     </section>
@@ -134,7 +135,7 @@
       <div class="tool" title="The part of the tones the steps change"><span class="tool-name">Tones</span><span class="seg" id="range"><button data-v="all" data-act="range-all" title="Steps change the whole picture">All</button><button data-v="shadows" data-act="range-shadows" title="Steps change the shadows only">Shadows</button><button data-v="mids" data-act="range-mids" title="Steps change the middle tones only">Mids</button><button data-v="highs" data-act="range-highs" title="Steps change the highlights only">Highs</button></span><button id="reset-ranges" class="small" data-icon="reset" title="Zero the corrections of the three ranges">Reset ranges</button></div>
     </div>
     <div id="viewbar">
-      <span class="seg" id="layout"><button data-v="tiles" data-icon="tiles" data-act="layout" title="Tiles: equal squares of the same place, the picture as it is in the middle, a correction in each square round it">Tiles</button><button data-v="ring" data-icon="ring" data-act="layout" title="Ring: one picture, as it is in the circle, the corrections in the wedges round it">Ring</button></span>
+      <span class="seg" id="layout"><button data-v="large" data-icon="large" data-act="layout" title="Large: the picture as it is, large in the middle, a correction in each small one beside it">Large</button><button data-v="tiles" data-icon="tiles" data-act="layout" title="Tiles: the picture as it is in the middle, a correction in each of the same size round it">Tiles</button><button data-v="ring" data-icon="ring" data-act="layout" title="Ring: one picture, as it is in the circle, the corrections in the wedges round it">Ring</button></span>
       <button id="cells" class="tog" data-act="cells" title="Cells: the corrections round the picture, on or off. Off: the picture alone">Cells</button>
       <button id="preview" class="tog" data-act="proof" title="sRGB proof: show the picture as the sRGB file will look, colours outside sRGB brought in. Off: the colours as this screen can show them">sRGB</button>
       <span class="seg" id="zoom"><button data-z="fit" data-icon="fit" data-act="fit" title="The whole frame (or a double click)">Fit</button></span>
@@ -148,7 +149,7 @@
   </main>
   <div id="filmstrip" data-fit="scroll-x"></div>
 </div>
-<dialog id="settings">
+<dialog id="settings" tabindex="-1">
   <header><b>Settings</b><span class="seg" id="set-tabs"><button data-v="keys" title="Which key does what">Keys</button><button data-v="panels" title="What the window shows">Panels</button><button data-v="general" title="The step at start, the buttons of the scanner, reset">General</button></span><button id="set-close" data-icon="close" title="Close">Close</button></header>
   <div id="set-keys" class="set-page" data-fit="scroll-y">
     <div id="set-keys-note" class="note"></div>
@@ -166,7 +167,8 @@
     <label class="field" id="set-infrared-row" hidden title="OpticFilm 135i: an infrared picture is taken with every scan, and the Dust window marks what it shows as dust when a frame is first opened there. Off: no infrared picture is taken, and none is used for marks">Infrared capture <input type="checkbox" id="set-infrared"></label>
     <label class="field" id="set-infrared-mode-row" hidden title="How the infrared picture is taken. One pass: infrared and colour lines alternate, as in the vendor's program; it takes about twice as long as a plain pass. Separate pass: one more pass over every frame by the infrared light alone, at its own resolution and the shortest exposure, whatever the exposure of the colour; not tried on a scanner yet">Infrared is taken in <select id="set-infrared-mode"><option value="toggle">One pass (lines alternate)</option><option value="separate">Separate pass</option></select></label>
     <label class="field" id="set-infrared-dpi-row" hidden title="Lines per inch along the film of the separate infrared pass. 3600 finds the finest dust and takes about 22 s a frame; 1800 takes half of that and misses the smallest faint specks. Across, the line is always whole">Infrared resolution <select id="set-infrared-dpi"><option value="3600">3600 (finest dust)</option><option value="1800">1800 (faster, larger dust)</option></select></label>
-    <label class="field" title="The exposure a pass starts with, in units of the vendor's exposure (1 to 3). Kept as the default; no pass takes it from here yet">Start exposure <select id="set-exposure"><option>1</option><option>2</option><option>3</option></select></label>
+    <!-- put away on 2026-12-22: no pass takes its exposure from here, the preview sets it per frame; settings.js still keeps it -->
+    <label class="field off" title="The exposure a pass starts with, in units of the vendor's exposure (1 to 3). Kept as the default; no pass takes it from here yet">Start exposure <select id="set-exposure"><option>1</option><option>2</option><option>3</option></select></label>
     <h3 title="Parts of the program that are not tested through yet: off until you switch them on">Being tried</h3>
     <label class="field" title="Noise reduction: shows the Grain slider under Detail in Edit, which softens the grain of a frame (edges kept) or sharpens it. Off: the slider is hidden and frames are developed without it">Grain softening (noise reduction) <input type="checkbox" id="set-grain"></label>
     <label class="field" title="OpticFilm 135, scans of frames at 3600 or 1800: the passes of a frame are put together while the scanner reads the next one, so that less is left to wait for at the end. The file is the same. Not tried on a scanner yet">Join frames during the scan <input type="checkbox" id="set-joinahead"></label>

@@ -109,6 +109,17 @@ class Cutting(unittest.TestCase):
         self.assertEqual(openscan.Scan(self.folder, False).tag(), "p")
         self.assertFalse((self.folder / "cut.json").exists())
 
+    def test_the_cut_a_scan_of_frames_wrote_itself_is_not_the_persons(self):
+        """A scan made frame by frame writes cut.json too, the windows its scan.json lists: the page does not ask about
+        frames set by hand before it cuts such a scan again."""
+        a, b = (list(w) for w in self.found[:2])
+        (self.folder / "scan.json").write_text(json.dumps({"dpi": 300, "frames": [{"number": 1, "window": a}, {"number": 2, "window": b}]}))
+        s = self.scan()
+        s.put_cut([a, b])
+        self.assertFalse(openscan.Scan(self.folder, False).cut_info()["custom"])
+        s.put_cut([a, [b[0] + 10, b[1], b[2], b[3]]])
+        self.assertTrue(openscan.Scan(self.folder, False).cut_info()["custom"])
+
     def test_the_cut_is_used_instead_of_the_found_windows(self):
         s = self.scan()
         a = self.found[0]
@@ -232,6 +243,10 @@ class Served(unittest.TestCase):
         self.assertGreaterEqual(len(info["frames"]), 2)
         code, _ = self.j("/api/frame/1/settings", {"brightness": 7}, method="PUT")
         self.assertEqual(code, 200)
+        self.assertEqual(json.loads((self.folder / "edit.json").read_text())["frames"]["1"]["brightness"], 7)
+        # a correction of a frame of the scan that was open before (the page had not heard yet) is not written to this one's
+        self.assertEqual(self.j("/api/frame/1/settings?scan=20261201-000000", {"brightness": 30}, method="PUT")[0], 409)
+        self.assertEqual(self.j("/api/frame/1/settings?scan=my%20scan", {"brightness": 7}, method="PUT")[0], 200)
         self.assertEqual(json.loads((self.folder / "edit.json").read_text())["frames"]["1"]["brightness"], 7)
         self.assertTrue((self.folder / "app-cache").is_dir())
         code, d = self.j("/api/export", {"format": "tiff", "frames": [1]})
@@ -462,6 +477,7 @@ class Served(unittest.TestCase):
         self.assertEqual((c["custom"], c["windows"]), (True, [[a[0] + 20, a[1] - 20, a[2], a[3]]]))
         code, body = self.call("/api/frame/1/thumb.jpg")
         self.assertEqual(code, 200)
+        self.assertEqual((server.kept({}), server.kept({"v": "1"})), ({}, {"Cache-Control": "max-age=3600"}))  # kept only by an address that says what it is of
         self.assertEqual(self.j("/api/cut", method="DELETE")[0], 200)
         info = self.ready()
         self.assertEqual((len(info["frames"]), info["custom_cut"]), (len(self.found), False))

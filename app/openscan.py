@@ -453,10 +453,13 @@ class Scan(Exports):
         return (self.dir / "pass.raw").stat().st_size // (self.width * 6)
 
     def cut_info(self) -> dict:
-        """The windows in force, whether they are the person's, and what the page needs to draw and move them in the strip:
-        the lines a frame may lie in, kl lines and kp pixels of the pass per pixel of the strip."""
+        """The windows in force, whether they are the person's (a scan made frame by frame writes its own cut.json, the
+        windows scan.json lists), and what the page needs to draw and move them in the strip: the lines a frame may lie
+        in, kl lines and kp pixels of the pass per pixel of the strip."""
         kp = self.strip_pixels()
-        return {"windows": [list(w) for w in self.windows], "custom": self.cut is not None, "lines": frames.last_line(self.pass_lines(), self.dpi), "pixels": self.width,
+        made = [f.get("window") for f in self._listed() if isinstance(f, dict)]
+        return {"windows": [list(w) for w in self.windows], "custom": self.cut is not None and [list(w) for w in self.cut] != made,
+                "lines": frames.last_line(self.pass_lines(), self.dpi), "pixels": self.width,
                 "dpi": self.dpi, "kl": max(1, STRIP_PIXELS * self.dpi // frames.DPI), "kp": kp, "strip_width": len(range(0, self.width, kp)),
                 "mirror": self.mirror, "max_frames": MAX_FRAMES, "found": self.found}
 
@@ -694,8 +697,9 @@ class Scan(Exports):
             with self.lock:
                 self.turning, self.touched = False, None
         try:
-            if not self.dropped:
-                self.table_jpg()
+            for raw in (False, True):  # the Cut table's, which is asked for next, then the Scan window's
+                if not self.dropped:
+                    self.table_jpg(raw=raw)
         except Exception:  # the window that asks for it makes it then, and shows what went wrong
             pass
 
