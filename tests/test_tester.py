@@ -760,7 +760,7 @@ class TestEveryTrial(TesterCase):
 
     def test_the_page_has_what_it_draws(self):
         run = self.begin_with(0x1436)
-        page = (ROOT / "tools/tester/static/tester.js").read_text()
+        page = (ROOT / "tools/tester/static/tester.js").read_text(encoding="utf-8")
         snapshot = run.snapshot()
         for key in ("due", "asks", "scans", "stoppable", "command_names", "stages"):
             self.assertIn(key, snapshot)
