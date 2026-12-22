@@ -124,7 +124,7 @@ the start. VueScan may refuse to run as a copy too, or ask for its licence again
 
 ## Versions
 
-- **Not released yet.** The first trials of an 8300i: the state, the start, 1200 dpi, a scan ended early, twice the light and
+- **0.10.0** (2026-12-22). The first trials of an 8300i: the state, the start, 1200 dpi, a scan ended early, twice the light and
   1200 dpi right after it, infrared at 1200 dpi, 3600 dpi. The 8200i: the start of a scanner that is started already,
   1800 dpi, twice the light, the carriage brought home after a scan that was given up before its pass, infrared at
   1200 dpi. The 135i: switched on with the holder in the slot, two scans and two previews with the holder left inside, a
