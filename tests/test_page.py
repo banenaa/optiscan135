@@ -550,6 +550,25 @@ class EditAndExportControlsTests(unittest.TestCase):
             self.assertRegex(SCRIPTS["icons.js"], rf"\b{name}: `<")
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_closing_promises_no_way_out_of_a_holder_moved_by_hand(self):
+        """The question at closing (issue 25): only a scanner that moves the holder brings it out."""
+        js = SCRIPTS["export.js"]
+        body = js[js.index("const STOPS = "):js.index("const scannerNow")]
+        code = """
+const nodes = {}, $ = (id) => nodes[id] ??= {};
+""" + body + """
+const said = (s) => { tellClosing(s); return nodes["closing-ask-text"].textContent; };
+console.log(JSON.stringify([true, false].map((by_hand) => ["scan", "prepare", "frames"].map((busy) => said({ by_hand, busy })))));
+"""
+        done = subprocess.run(["node", "--input-type=module", "-"], input=code, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.stderr, "")
+        hand, driven = json.loads(done.stdout)
+        self.assertEqual(hand, ["The scanner is working. Closing stops it: the frames read to the end are kept.",
+                                "The scanner is working. Closing stops it.",
+                                "The scanner is working. OptiScan closes when this is done."])
+        self.assertTrue(all("holder" in text for text in driven), driven)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
     def test_no_cell_lies_over_another_or_outside(self):
         """ring.js geometry(), the two layouts of tiles: wide, tall, square and long frames, six and eight sectors, a small
         and a large window. The cells do not overlap, stay in the free area, a point in the middle of each is found in it,

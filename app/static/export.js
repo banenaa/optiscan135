@@ -453,11 +453,12 @@ const STOPS = ["load", "prepare", "scan", "calibrate"];  // the jobs a Stop ends
 let finishing = false, watch = 0;
 function tellClosing(s) {
   const now = s.activity?.text ? `: ${s.activity.text}` : "";
+  const out = !s.by_hand;  // the holder of an 8200i or an 8300i is moved by hand
   const stops = STOPS.includes(s.busy) && s.activity?.stage !== "joining";
   $("closing-ask-text").textContent = finishing ? `Closing${now}. The window closes by itself.`
     : !s.busy ? "The scanner has finished."
-    : stops ? `The scanner is working${now}. Closing stops it${s.busy === "scan" ? ": the frames read to the end are kept" : ""}, and the holder comes out.`
-    : `The scanner is working${now}. OptiScan closes when this is done and the holder is out.`;
+    : stops ? `The scanner is working${now}. Closing stops it${s.busy === "scan" ? ": the frames read to the end are kept" : ""}${out ? ", and the holder comes out" : ""}.`
+    : `The scanner is working${now}. OptiScan closes when this is done${out ? " and the holder is out" : ""}.`;
   $("closing-go").textContent = !s.busy ? "Close" : stops ? "Stop and close" : "Close when done";
 }
 const scannerNow = async () => (await fetch("/api/scanner")).json();
