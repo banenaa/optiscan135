@@ -449,6 +449,14 @@ class TestOurDriverOnA135i(TesterCase):
         for command in ("start", "quit", "eject", "out", "start8200", "restart8200", "home8200", "start8300"):
             self.assertFalse(command.startswith(drive.STOPPABLE))
 
+    def test_a_stop_pressed_by_the_person_counts_where_a_stop_is_wanted(self):
+        """schabert68 pressed Stop before the tester did, and the step was never whole (2026-12-22)."""
+        wish = "ended at the person's wish"
+        for command in ("scan:cancel", "strip:cancel", "scan8200:cancel", "scan8300:cancel"):
+            self.assertEqual(drive._ended(wish, "scan stopped", command)["result"], "done")
+            self.assertEqual(drive._ended(drive.FULL, "scan stopped", command, no_room=True)["result"], "ended")
+        self.assertEqual(drive._ended(wish, "scan stopped", "scan:3600")["result"], "ended")
+
     def test_the_rounds_over_a_strip(self):
         for step, command, small in (("strip", "strip:preview", ["small-preview.raw"]), ("frames", "strip:frames", ["small-frame-1.raw", "small-preview.raw"]),
                                      ("six", "strip:six", ["small-frame-1.raw", "small-preview.raw"]), ("sweeps", "strip:sweeps", ["small-frame-1.raw", "small-preview.raw"])):

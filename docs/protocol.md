@@ -4082,6 +4082,35 @@ nobody has measured on a 135i: the exposures are planned with the 135's number, 
 
 #### Pins that differ from one 135i to another (2026-12-21)
 
+#### The second run of our driver on that 135i (2026-12-22, Scanner Tester 0.10.0) **[hw]**
+
+schabert68 (issue 3) ran every round, 95 commands; each that was sent came to its end, and two were refused before a write because the
+scanner stood elsewhere. For the first time on a real 135i:
+
+- **Without the switch**: a second whole scan with the holder inside (`again`), also after a stopped scan, twice; a second preview;
+  the next strip straight after an eject (`reload`); `out` with the holder in the slot at switching on, and with it left deep inside
+  after a load, where one move was enough.
+- **30 loads of 30** took the holder at the first try (4 of 18 failed the day before). The second try of a load was not needed, so that
+  repair has still not been seen at work. A start with a holder in the slot moves it out in 1.598 s, a quit in 0.88 s.
+- **Six frames in a row**, back from the far end: 166.7 s, 35298 lines. All six whole, 0 to 24 lines from where the preview has
+  them. **Two frames** and **one three times** (exposure 1 back, 2 forth, 4 back): whole too. A frame after a crossing at 300 dpi lies
+  96 to 108 lines earlier than its motor place: the shift `framescan.ahead_of` plans with.
+- **7200**: 72441 lines of 72441 in 565.7 s. Even and odd columns see a place 4 lines apart in all three colours (correlation 0.28 to 0.61
+  against 0.14 to 0.22 unshifted), as on the 135; the colour rows lie 24 lines apart; even and odd columns differ by 0.2 to 0.6 % in level.
+- **Repeated scans** at 1200 lie within 0 to 3 lines of 3600 on each other and differ by up to 1.4 % in level; two previews by 9 lines.
+- **Exposure**: the level of a frame is the same at 1, 2 and 4 (the shading table brings every pass to one level); the lightest half per
+  cent of the frame reads 28055, 28511, 29281 in red, so red does not run full at 4 on that film. The local noise in the
+  flattest places, film grain included, in percent of the level (every twelfth pixel, one frame):
+
+  | Level | red 1 / 2 / 4 | green | blue |
+  |---|---|---|---|
+  | 2000 to 4000 | 5.4 / 3.9 / 3.1 | 5.9 / 4.4 / 3.6 | 5.9 / 4.5 / 3.7 |
+  | 8000 to 16000 | 3.9 / 3.1 / 2.7 | 4.5 / 3.8 / 3.7 | 3.7 / 3.0 / 2.6 |
+
+  So exposure 2 takes most of what there is to take in the light parts, 4 still helps in the dense ones.
+
+Not seen yet: a load that is asked for again after the rollers missed, the app itself on a 135i, and any of this on a second unit.
+
 A third owner's 135i (Apple silicon Mac, QuickScan Plus 2.8.8.1, Scanner Tester 0.5.0; `recordings/135i-jlwilliamsomaha`,
 the analysis in `journal/2026-12-21/135i-jlwilliamsomaha.md`) reads two registers otherwise than the first owner's:
 

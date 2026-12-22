@@ -53,22 +53,22 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     Left: the repair from those marks judged on the frame.
   - **Where each step stands** (2026-12-22). A step is sent only by a build made with its name in `OPTISCAN_TRIAL` (`TRIAL` of
     the builds): `models.PROVEN` is empty for every model but the 135. "First", "second", "third" are the owners schabert68,
-    alfonscarpio and jlwilliamsomaha. The number in the last column is the order for an owner. Trials 1, 3, 6 and 7 are in
-    Scanner Tester 0.9.0 (out since 2026-12-21; no owner's answer is here yet), the others in the next one (written, not
-    released, run only on made-up scanners).
+    alfonscarpio and jlwilliamsomaha. The number in the last column is the order for an owner. All of them went
+    through on the first owner's on 2026-12-22 (Scanner Tester 0.10.0; `docs/protocol.md`, "The second run of our driver on that
+    135i"). Left: a missed load asked for again, the app itself, a second unit.
 
     | Step of a 135i | `OPTISCAN_TRIAL` | Written from | Ran on a real 135i | To try next, and what it tells |
     |---|---|---|---|---|
-    | Start, load, quit, eject | `start`, `load`, `quit`, `eject` | recordings of all three | the first's, 2026-12-19 to 21; 4 loads of 18 missed by the rollers | 1. Three rounds without the switch, the holder taken out and put back: does a load missed by the rollers go through when it is asked for again |
-    | The holder inside at switching on | `out` | VueScan on the second's, and our own reads | the first's, once; the check at its end is corrected since | 2. Switched on with the holder in the slot; later with it deep inside |
+    | Start, load, quit, eject | `start`, `load`, `quit`, `eject` | recordings of all three | the first's, 2026-12-19 to 21; 4 loads of 18 missed by the rollers, then 30 of 30 on 2026-12-22 | 1. Three rounds without the switch, the holder taken out and put back: does a load missed by the rollers go through when it is asked for again |
+    | The holder inside at switching on | `out` | VueScan on the second's, and our own reads | the first's, in the slot and deep inside, 2026-12-22 | 2. Switched on with the holder in the slot; later with it deep inside |
     | Scan at 1200 and 3600, a stop | `scan` | recordings of all three | the first's: whole scans, a stop at line 3728 | 3. Scan, eject and a new start, twice; two stops: the states after them |
-    | Another scan with the holder inside | `again` besides | recordings of all three; after a stop VueScan only | no | 4. 1200 twice, 1200 after a stop, two previews: Preview pressed again in the app hangs on it |
-    | The next strip straight after an eject | `reload` besides | four recordings of the second's | no | 5. Scan, eject, the next strip, scan: saves the owner a Connect a strip |
-    | Preview to the far end, frames on the way back | `preview`, `frames` | the 135's own passes; on no recording | the first's: a preview, two frames, crossings, a stop | 6. Two frames again: are they whole, now that the plan goes by `framescan.ahead_of`; then six in a row |
-    | A frame at several exposures | the same | the same | exposures 1 and 2 only | 7. A frame at 1, 2 and 4: noise against exposure and where red runs full, which nobody has measured (T7) |
+    | Another scan with the holder inside | `again` besides | recordings of all three; after a stop VueScan only | the first's: after a scan, after a stop, a second preview, 2026-12-22 | 4. 1200 twice, 1200 after a stop, two previews: Preview pressed again in the app hangs on it |
+    | The next strip straight after an eject | `reload` besides | four recordings of the second's | the first's, once, 2026-12-22 | 5. Scan, eject, the next strip, scan: saves the owner a Connect a strip |
+    | Preview to the far end, frames on the way back | `preview`, `frames` | the 135's own passes; on no recording | the first's: a preview, two frames, crossings, a stop; six in a row, all whole, 2026-12-22 | 6. Two frames again: are they whole, now that the plan goes by `framescan.ahead_of`; then six in a row |
+    | A frame at several exposures | the same | the same | 1, 2 and 4, 2026-12-22 (noise: `docs/protocol.md`) | 7. A frame at 1, 2 and 4: noise against exposure and where red runs full, which nobody has measured (T7) |
     | Scan with infrared (Toggle) | `infrared` | recordings of the first's and the third's | the first's, 72398 lines | with the next row on one frame: which of the two the 135i gets (below) |
     | Infrared pass of its own | `preview`, `frames` | the Mac driver read; on no recording | the first's, one frame at 1800 | places found against Toggle's on the same frame, at 1800 and 3600 (T8) |
-    | Scan at 7200 | `ultra` besides | the third's and the second's | no | 8. Last: ten minutes, 4.6 GB; the piece of 1024 x 1024 shows how the two rows lie beside each other |
+    | Scan at 7200 | `ultra` besides | the third's and the second's | the first's, 72441 lines, 2026-12-22 | 8. Last: ten minutes, 4.6 GB; the piece of 1024 x 1024 shows how the two rows lie beside each other |
     | Scan at 600, 1800, 2400 | `scan` | the third's, the second's; 1800 the first's too | no | In no trial: the command line only |
 
   - **Not written for a 135i**, and why: the load with the lamp on (the ordinary load serves from the same state); a pass again

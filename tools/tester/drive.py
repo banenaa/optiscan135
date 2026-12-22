@@ -284,9 +284,11 @@ def _low(folder: Path) -> bool:
         return False
 
 
-def _ended(early: str, after, **more) -> dict:
-    """The result of a command that came to its end. `early`: why a scan has not all its lines."""
-    return {"result": "ended" if early and early not in (ON_PURPOSE, HALTED) else "done", "text": early, "after": after, **more}
+def _ended(early: str, after, command: str = "", **more) -> dict:
+    """The result of a command that came to its end. `early`: why a scan has not all its lines. A `command` that is there to be
+    stopped is done when the person stops it too, before the tester does: an owner did, and three steps counted as skipped."""
+    meant = early in (ON_PURPOSE, HALTED) or command.endswith(":cancel") and not more.get("no_room")
+    return {"result": "ended" if early and not meant else "done", "text": early, "after": after, **more}
 
 
 class Real:
@@ -405,7 +407,7 @@ class Real:
             refused = "before any write" in str(e)
             return {"result": "refused" if refused else "stopped", "text": str(e), "after": e.report.get("stage_after"), "said": said}
         early = r.get("cancelled", "")
-        return _ended(FULL if full and early else early, r.get("stage_after"), said=said, **({"no_room": True} if full and early else {}),
+        return _ended(FULL if full and early else early, r.get("stage_after"), command, said=said, **({"no_room": True} if full and early else {}),
                       **{k: r[k] for k in ("lines", "of_lines", "pass_seconds", "return_seconds", "move_seconds") if k in r})
 
     def _strip(self, io, command: str, out: Path, progress, cancelled) -> dict:
@@ -420,7 +422,7 @@ class Real:
         early = r["cancelled"]
         full = early == ON_PURPOSE and command != "strip:cancel" or "disk is full" in early  # nobody asked for it: the driver ends a pass so on a full disk
         lines = {"lines": r["preview_lines"] + r.get("frame_lines", 0), "of_lines": r["preview_lines"] + r.get("of_frame_lines", 0)} if "preview_lines" in r else {}
-        return _ended(FULL if full else early, r["stage_after"], **({"no_room": True} if full else {}), **lines)
+        return _ended(FULL if full else early, r["stage_after"], command, **({"no_room": True} if full else {}), **lines)
 
     def _by_hand(self, io, command: str, out: Path, progress, cancelled) -> dict:
         """A start or a scan of an 8200i or an 8300i (optiscan/driver8200i.py)."""
@@ -442,7 +444,7 @@ class Real:
                 return _ended(HALTED, e.report["stage_after"])
             return {"result": "stopped" if e.report["wrote"] else "refused", "text": str(e), "after": e.report["stage_after"]}
         full = r.get("disk_full", False)
-        return _ended(FULL if full else r.get("cancelled", ""), r["stage_after"], **({"no_room": True} if full else {}),
+        return _ended(FULL if full else r.get("cancelled", ""), r["stage_after"], command, **({"no_room": True} if full else {}),
                       **({k: r[k] for k in ("lines", "of_lines")} if r.get("of_lines") else {}))
 
 
