@@ -51,8 +51,9 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     `infrared.raw`, the marks of the Dust window from it, the settings Infrared capture and its mode, the model in
     the Scanner panel; the stand-in scan `local/scans/135i-ir-20261217` (one Toggle frame, another owner's unit).
     Left: the repair from those marks judged on the frame.
-  - **Where each step stands** (2026-12-22). A step is sent only by a build made with its name in `OPTISCAN_TRIAL` (`TRIAL` of
-    the builds): `models.PROVEN` is empty for every model but the 135. "First", "second", "third" are the owners schabert68,
+  - **Where each step stands** (2026-12-22). The steps that ran are in `models.PROVEN` since 2026-12-22 (the
+    author's decision: released as experimental from 0.2.0 on, one owner's word a model is enough). Any other is sent only by a build
+    made with its name in `OPTISCAN_TRIAL` (`TRIAL` of the builds): `calibrate`, `8200i-fine`, all of the 8300i. "First", "second", "third" are the owners schabert68,
     alfonscarpio and jlwilliamsomaha. The number in the last column is the order for an owner. All of them went
     through on the first owner's on 2026-12-22 (Scanner Tester 0.10.0; `docs/protocol.md`, "The second run of our driver on that
     135i"). Left: a missed load asked for again, the app itself, a second unit.

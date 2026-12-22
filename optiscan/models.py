@@ -110,7 +110,7 @@ NOT_WRITABLE = (
 # A model that is not writable as a whole is written to step by step (docs/plan.md, item 3): a step is one
 # sequence of this package, and it enters PROVEN for the model once an owner's archive shows it ran on a scanner
 # of that model. Until then a step is sent only by a build made for that trial, which names it in the
-# environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build. Nothing is proven on a 135i yet.
+# environment (OPTISCAN_TRIAL=start,load): one new kind of risk a build.
 # "preview" and "frames" are not the vendor's: the 135's passes of a strip (optiscan/framescan.py) on that model
 # "out": a holder left inside, an inch out (start.BringOut135i); "infrared": the vendor's scan with infrared lines in turn (optiscan/toggle.py)
 # "again": passes from the state a pass leaves, without a new load; "reload": the load after an eject, without the
@@ -121,7 +121,13 @@ NOT_WRITABLE = (
 STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "out", "preview", "frames", "again", "reload", "ultra",
          "8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home", "8200i-fine",
          "8300i-start", "8300i-scan", "8300i-infrared")
-PROVEN: dict = {0x1436: frozenset()}
+# What each of these ran on: docs/plan.md, item 3 and 5.3. Released as experimental at the author's word (2026-12-22), from
+# one owner's 135i and two 8200i's (an Ai and an SE). Not among them, and still for a trial build only: "calibrate" of the
+# 135i, "8200i-fine" and everything of the 8300i, which nothing of ours was ever sent to.
+PROVEN: dict = {
+    0x1436: frozenset({"start", "load", "scan", "infrared", "eject", "quit", "out", "preview", "frames", "again", "reload", "ultra"}),
+    0x1825: frozenset({"8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home"}),
+}
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"
 STEP_REFUSED = (
     "this is an %s: `%s` has not run on one yet (docs/plan.md, item 3). It is sent only by a build made for "

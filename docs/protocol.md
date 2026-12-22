@@ -3839,8 +3839,8 @@ a 135i on USB `python -m optiscan` routes every command but `status` there:
   scan" and "scan stopped", `reload` for a load from ejected, `ultra` above 3600.
 - **The gate** (`models.step_allowed`, `usbio.UsbIo.step`): a model that is not writable as a whole takes a
   step when it is in `models.PROVEN` for the model (after an owner's archive shows it ran) or the build names
-  it in the environment (`OPTISCAN_TRIAL=start,load`: a trial build, one new kind of risk a build). `PROVEN` of
-  the 135i is empty. The transport refuses every write to a 135i outside a named and allowed step.
+  it in the environment (`OPTISCAN_TRIAL=start,load`: a trial build, one new kind of risk a build). `PROVEN` holds
+  what ran on an owner's 135i and 8200i since 2026-12-22. The transport refuses every write to a 135i outside a named and allowed step.
 - **The log of a run** (`optiscan/runlog.py`): every transfer of a step, the reads of the state before and after
   it included, goes to `usb-<time>-<step>.log` in the run's directory in the format of the usbtrace recordings
   (table uploads in `.log.bulk`, image reads by length, interrupt bytes, NOTE lines for the step, the stage and

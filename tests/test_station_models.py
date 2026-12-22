@@ -23,6 +23,7 @@ import scanner  # noqa: E402
 import simulated  # noqa: E402
 from optiscan import driver, driver8200i, editor8200i as e, frames, models, session  # noqa: E402
 from test_scanner import wait  # noqa: E402
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 BY_HAND = {"8200i": simulated.SimulatedDriver8200i, "8300i": simulated.SimulatedDriver8300i}
 
@@ -151,6 +152,7 @@ class WhichScanner(Models):
         self.assertEqual(said[2], f"stopped: Stopped: no data after 1 s. {scanner.WAY_OUT}")
         self.assertEqual(said[3], "reg 0x101 last reads: d9 f8")
 
+    @locked
     def test_a_step_that_may_not_be_sent_is_named_where_others_may(self):
         station = self.station("8200i")
         station.connect()

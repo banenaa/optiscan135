@@ -56,7 +56,8 @@ scanner reads the next one (`app/ahead.py`), and what is left at the end of a sc
 ## Scan: a scanner fed by hand (OpticFilm 8200i, 8300i)
 
 Written 2026-12-20 to 22, on the simulated scanner and owners' recorded passes; run by an owner on an 8200i Ai on
-2026-12-22 (`trial-3`), not on an 8300i. Only a trial build sends anything to these scanners ([linux-windows.md](linux-windows.md),
+2026-12-22 (`trial-3`), not on an 8300i. From 0.2.0 on the usual build scans with an 8200i, as an experiment; only a trial build
+sends anything to an 8300i ([linux-windows.md](linux-windows.md),
 `packaging/macos/build.sh`; the steps: [plan.md](plan.md), 5.3).
 
 - **Connect** (`Driver8200i.prepare`): a scanner just switched on is started; an 8200i that another program or an earlier run

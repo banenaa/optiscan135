@@ -21,6 +21,7 @@ from tools.tester import run as run_module
 from tools.tester.mac import Mac, Pretend, Problem, Unread, devices_of
 from tools.tester.run import Run, measure
 from owners import owner
+from locked import locked  # noqa: E402  (tests/locked.py)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -861,6 +862,7 @@ class TestOnOurOwnDrivers(TesterCase):
                 self.assertEqual(set(opened), {*of135i.steps_needed(c.step, c.at or None, c.dpi), *c.more}, name)
             self.assertEqual({"again", "reload", "ultra"} & set(opened), {"again:1200": {"again"}, "again:preview": {"again"}, "reload": {"reload"}, "scan:7200": {"ultra"}}.get(name, set()))
 
+    @locked
     def test_a_command_whose_step_is_not_opened_sends_nothing(self):
         stands = {}
         for name, c in drive.COMMANDS.items():

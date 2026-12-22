@@ -182,8 +182,11 @@ function handChoice() {
   const dpi = +$("sc-hand-dpi").value, typed = $("sc-hand-exp").value.trim(), most = snap?.offers?.longest?.[dpi] ?? 8;
   return { dpi, most, exposure: typed === "" ? null : Math.min(most, Math.max(1, Math.round(10 * +typed) / 10)), colours: dpi <= 3600 && $("sc-hand-colours").checked };
 }
+const LOUD = 3;  // an 8200i: its carriage then goes in single steps that are heard (issue 15: 3.7 and 6.8 on an owner's)
 const AROUND = 9;  // seconds of what comes before and after the lines of a pass (the owners' logs, issues 15 and 16)
 let offered = "";
+// Said once the scanner is ready: only the 135 is the author's own, the others ran on a scanner or two of their owners
+const experimental = (s, line) => (!s.error && !s.busy && s.key && s.key !== "135" && line.startsWith("Ready") ? ` Experimental on this model (${s.key}): stay beside the scanner.` : "");
 // The choices of the Frame section as the scanner connected has them; what no recording of it has is said in the hint
 function applyOffers(offers) {
   const key = JSON.stringify(offers);
@@ -213,6 +216,7 @@ function handNote() {
     const seconds = passes.reduce((s, x) => s + offers.seconds[dpi] * x + AROUND, 0) + (infrared && !snap.infrared_ready ? offers.infrared_seconds + AROUND : 0);
     text = `${passes.length > 1 ? `Passes at ${passes.join(", ")}` : `Exposure ${e}`}: about ${seconds < 90 ? `${Math.round(seconds / 5) * 5} s` : `${(seconds / 60).toFixed(1)} min`}${!infrared ? "" : snap?.infrared_ready ? ", infrared is there from the preview" : " with infrared"}.`;
     if (a && e > a.advised) text += ` Above ${a.advised} the thinnest places are cut off.`;
+    if (snap.key === "8200i" && Math.max(...passes) > LOUD) text += ` The motor is loud above exposure ${LOUD}.`;
   }
   if ($("sc-hand-note").textContent !== text) $("sc-hand-note").textContent = text;
 }
@@ -524,7 +528,7 @@ function apply(s) {
   const line = s.error ? s.error.text : s.message || "", msg = $("sc-msg"), notes = (s.notes || []).join(" ");
   if (msgLine !== line) { msgLine = line; msgSince = Date.now(); }
   const old = !s.error && !busy && Date.now() - msgSince > MSG_SECONDS * 1000;
-  const says = old && notes ? notes : line;  // what the person should know of the last scan (no infrared, another exposure) stays till the next
+  const says = old && notes ? notes : line + experimental(s, line);  // what the person should know of the last scan (no infrared, another exposure) stays till the next
   if (msg.textContent !== says) msg.textContent = msg.title = says;
   msg.className = `text ${s.error ? "err" : "note"}`;
   const p = s.pass;
