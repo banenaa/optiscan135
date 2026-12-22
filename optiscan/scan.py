@@ -73,7 +73,18 @@ OPEN_LIGHT = (_UNCUT, _UNCUT)      # for a pass over an empty holder: open light
 # bring open light to 0x14000 / 0x10000 = 1.25 of full scale and the table,
 # whose white lines are all 65535, multiplies by PIXELGAIN / 0x10000 once more;
 # these levels are that product, so the pictures come out as bright.
-FLAT = (_UNCUT, tuple(g * 0x14000 // 0x10000 for g in shading.PIXELGAIN))
+# A 135i's own table level is already what the picture is brought to: its vendor's gain codes leave the white lines
+# below full scale, and nothing is cut off.
+_FULL_SCALE = 0x10000
+
+
+def flat(model=models.OF135) -> tuple:
+    """The levels for film on `model` (FLAT: the 135's)."""
+    p = model.profile
+    return _UNCUT, tuple(g * max(line, _FULL_SCALE) // _FULL_SCALE for g, line in zip(p.pixel_gain, p.line_gain))
+
+
+FLAT = flat()
 TICK_NS = 400                # motor counter tick once a scan is set up
 
 
@@ -169,12 +180,6 @@ def scan_table(step_select: int, exposure: int = 1, dpi: int = 3600, shape=None)
     return motor_tables.curve_table(tick, fast=False, curve=curve, step_select=step_select, slowest_period=period)
 
 
-def flat(model=models.OF135) -> tuple:
-    """FLAT for `model`. A 135i's own table level is already what the picture is brought to: its vendor's gain
-    codes leave the white lines below full scale (calibrate.LINEGAIN_135I)."""
-    return FLAT if model is models.OF135 else (_UNCUT, shading.PIXELGAIN_135I)
-
-
 def ramp_lag(dpi: int, exposure: int = 1) -> float:
     """Lines by which the picture of a half-step pass comes late because the
     holder is still coming up to speed: the lines taken during the ramp less
@@ -266,7 +271,7 @@ class Scan(FrontEnd):
             self.shape = session.shape(self.model, 3600 if self.own else dpi)
             self.pass_line_bytes = self.shape.line_bytes
         self.step_select = step_select
-        self.pixel_gain = shading.PIXELGAIN_135I if self.model is models.OF135I else shading.PIXELGAIN
+        self.pixel_gain = self.profile.pixel_gain
         if not exposure_allowed(exposure):
             raise ValueError(f"exposure must be between 1 and {max(EXPOSURES)}")
         if exposure > 1 and levels is None:
@@ -437,7 +442,7 @@ class Scan(FrontEnd):
             self.upload(address, slow)
         self.sleep(0.014)
         self.text(self.lamp_line, *registers)
-        if self.model is models.OF135I:  # the vendor's program reads the line period back before it starts a 135i
+        if self.profile.period_read_back:  # by the vendor's program, before it starts a 135i
             for reg, value in zip((0x7D, 0x7E, 0x7F), exposure_ticks(self.exposure).to_bytes(3, "big")):
                 self.expect(reg, value)
         t0 = self.start_scan("pass", self.pass_mode, motor_power=True)
@@ -547,7 +552,7 @@ class Scan(FrontEnd):
         """Waits for the chip to bring the holder home. `cut`: the pass was ended early, and the status may read
         STATUS_BACK_CUT, or STATUS_BACK_AT_ONCE when it was ended before the holder had moved off the sensor."""
         back = STATUS_BACK_ANY_CUT if cut else (STATUS_BACK,)
-        if self.model is models.OF135I:
+        if not self.profile.waits_for_holder:
             return self._return_135i(back, cut)
         self.where = "holder coming back"
         t0 = self.data_end  # the chip turns the holder round when the last line is taken

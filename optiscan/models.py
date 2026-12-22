@@ -36,19 +36,34 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from . import motor_tables
+from . import motor_tables, shading
 from .tables import AFE_REGS, BASE_REGS, EXT_REGS
 
 VENDOR_ID = 0x07B3
 
 
 class Profile(NamedTuple):
-    """What the vendor's sequences send differently to each model."""
+    """What is different for each model in the sequences: the values it is sent and the steps the vendor's program
+    makes with it. The modules ask the profile and not which model it is; what a scan is sent besides (line, tables,
+    clock) is session.Shape. The defaults are the 135's."""
     base_regs: tuple    # the start-up table, in the order it is written
     ext_regs: tuple     # registers above 0xff, written after it
     afe_regs: tuple     # the front end at start-up
     reg13: int          # written to reg 0x13 when a buffer access ends (the config's SDRAMRefreshTime)
     start_table: tuple  # step periods of a fast move with the start-up clock
+    # the levels of the vendor's file, of full scale 0x10000, per channel
+    line_gain: tuple = (0x14000, 0x14000, 0x14000)  # LINEGAIN: what the gain codes bring the white line to
+    pixel_gain: tuple = shading.PIXELGAIN           # PIXELGAIN: what the shading table brings it to
+    # what this package does with the model
+    vendor_only: bool = False         # its calibration is the vendor's only: nothing else is in an owner's recordings
+    pass_dpis: tuple = (300, 3600, 7200)  # of the passes of a scan frame by frame (7200: both rows of the sensor, widescan.py)
+    preview_exposure: float = 1       # the shortest of a preview pass (framescan.py, PREVIEW_LATE and after)
+    # steps of the vendor's program
+    setup_reads: tuple = (1, 0.022, 2)  # before a scan is set up: reads of the status, the pause, reads after it
+    stopped_at_once: bool = False     # a block of lines may be over at the first look, and then has no pause after it
+    period_read_back: bool = False    # the line period is read back before the pass starts
+    pins_vary: bool = False           # reg 0x31 may read with the bits that differ from unit to unit
+    waits_for_holder: bool = True     # the end of a pass is sent when the holder is back; False: while it is on its way
 
 
 class Model(NamedTuple):
@@ -204,5 +219,17 @@ PROFILES = {
         tuple((reg, {**OF135I_START, 0x37: OF135I_REG37}.get(reg, value)) for reg, value in BASE_REGS),
         EXT_REGS, AFE_REGS, 0x0D,
         motor_tables.curve_table(500, fast=True, curve=OF135I_CURVE, back_ratio=OF135I_BACK_RATIO),
+        line_gain=(0xD600, 0xD600, 0xD600),  # below full scale
+        pixel_gain=shading.PIXELGAIN_135I,
+        vendor_only=True,
+        pass_dpis=(300, 3600),  # one row of the sensor only
+        # Its line period is 3.72 ms where the 135's is 5.6: at exposure 1 a preview of 300 dpi would want the holder
+        # faster than its curve goes, and 1.5 makes every step period what the 135's is at exposure 1.
+        preview_exposure=1.5,
+        setup_reads=(2, 0.009, 3),  # both recordings of a scan
+        stopped_at_once=True,
+        period_read_back=True,
+        pins_vary=True,
+        waits_for_holder=False,
     ),
 }

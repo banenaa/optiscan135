@@ -54,7 +54,7 @@ from . import init as init_seq
 from pathlib import Path
 
 from . import backtest, calibrate, frames, framescan, frametest, load, meter, models, moves, movetest, preview, quit, scan, session, speedtest, start, steptest, sweep, tiff, widescan
-from .driver import STATUS_REGS, Driver, Refused, ScanOptions, Stopped, collect, vendor_app_running
+from .driver import STATUS_REGS, Driver, Refused, ScanOptions, Stopped, calibration_files, collect, vendor_app_running
 from .sequence import Aborted
 from .tables import BASE_REGS, EXT_REGS
 from .usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo, why_not_writable
@@ -403,6 +403,42 @@ def _channel_means(level) -> list:
     return [round(sum(level[c::3]) / len(level[c::3]), 1) for c in range(3)]
 
 
+def _run_to_files(io: UsbIo, out: Path, make, paths: list, sizes: list) -> tuple:
+    """A run of passes for the commands: `make(sink)` gives the run, pass number i goes into paths[i] (`sizes`: the
+    bytes it will have, for the share said on the way), the still lines of the calibration into `out`. Returns (run,
+    result); the result is None when the run stopped, and the run too when its arguments were refused (nothing was sent
+    then, and nothing is left behind)."""
+    files, got, r = [], [0] * len(paths), None
+
+    def sink(number: int, data: bytes) -> None:
+        files[number].write(data)
+        before, got[number] = got[number], got[number] + len(data)
+        if got[number] * 10 // sizes[number] != before * 10 // sizes[number]:
+            print(f"frame {number + 1}: {got[number] * 100 // sizes[number]} %", flush=True)
+
+    try:
+        run = make(sink)
+    except ValueError as e:
+        print(f"nothing sent: {e}", file=sys.stderr)
+        return None, None
+    out.mkdir(parents=True, exist_ok=True)
+    files = [open(path, "wb") for path in paths]
+    try:
+        r = run.run()
+    except Aborted as e:
+        print(f"stopped: {e}", file=sys.stderr)
+        print(_status_trail(run.status), file=sys.stderr)
+    finally:
+        for f in files:
+            f.close()
+    for name, data in calibration_files(run).items():
+        (out / name).write_bytes(data)
+    print("after:  " + _hx({reg: io.read_reg(reg, start.BREQUEST) for reg in (*calibrate.AFTER_LOAD_REGS, 0x03, 0x101)}))
+    if r is None:
+        print("switch the scanner off and on before the next try; if the holder is not at the slot afterwards, start brings it out", file=sys.stderr)
+    return run, r
+
+
 def run_scan_frames(io: UsbIo, out: Path, passes: list, after_pass: bool = False, make=framescan.FramePasses,
                     mirror: bool = False, sensor_speed: int = 2, average: bool = False) -> int:
     """The scan frame by frame (optiscan/framescan.py): frame-N.raw for every
@@ -424,41 +460,13 @@ def run_scan_frames(io: UsbIo, out: Path, passes: list, after_pass: bool = False
         print(f"nothing sent: {reason}", file=sys.stderr)
         return 7
     io.join()
-    files = []  # opened once the run is made: a run its arguments refuse leaves nothing behind
-    got = [0] * len(passes)
-    r = None
-
-    def sink(number: int, data: bytes) -> None:
-        files[number].write(data)
-        total = passes[number]["lines"] * line_bytes
-        before, got[number] = got[number], got[number] + len(data)
-        if got[number] * 10 // total != before * 10 // total:
-            print(f"frame {number + 1}: {got[number] * 100 // total} %", flush=True)
-
     if make is framescan.FramePasses:
         kind = widescan.WideFramePasses if wide_run else framescan.FramePasses
         make = lambda io, sink, **more: kind(io, sink, passes, **more)
-    try:
-        run = make(io, sink, lamp_on=reg03 == 0x30, after_pass=after_pass)
-    except ValueError as e:
-        print(f"nothing sent: {e}", file=sys.stderr)
-        return 7
-    out.mkdir(parents=True, exist_ok=True)
-    files = [open(out / (raw_name % n), "wb") for n in range(1, len(passes) + 1)]
-    try:
-        r = run.run()
-    except Aborted as e:
-        print(f"stopped: {e}", file=sys.stderr)
-        print(_status_trail(run.status), file=sys.stderr)
-    finally:
-        for f in files:
-            f.close()
-    for name, data in {**run.lines, **run.blocks}.items():
-        (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
-    print("after:  " + _hx({reg: io.read_reg(reg, rq) for reg in (*calibrate.AFTER_LOAD_REGS, 0x03, 0x101)}))
+    run, r = _run_to_files(io, out, lambda sink: make(io, sink, lamp_on=reg03 == 0x30, after_pass=after_pass),
+                           [out / (raw_name % n) for n in range(1, len(passes) + 1)], [p["lines"] * line_bytes for p in passes])
     if r is None:
-        print("switch the scanner off and on before the next try; if the holder is not at the slot afterwards, start brings it out", file=sys.stderr)
-        return 5
+        return 7 if run is None else 5
     print("gain codes %s, offsets %s for the dark lines and %s for the passes" % (r["gains"], r["dark_offsets"], r["scan_offsets"]))
     if wide_run:
         _still_report(r)
@@ -517,38 +525,11 @@ def run_speedtest(io: UsbIo, out: Path, first_line: int, lines: int) -> int:
     except ValueError as e:
         print(f"nothing sent: {e}", file=sys.stderr)
         return 7
-    files = []  # opened once the run is made
-    got = [0] * len(plan)
-    r = None
-
-    def sink(number: int, data: bytes) -> None:
-        files[number].write(data)
-        total = plan[number]["lines"] * speedtest.line_bytes(plan[number]["sensor_speed"])
-        before, got[number] = got[number], got[number] + len(data)
-        if got[number] * 10 // total != before * 10 // total:
-            print(f"frame {number + 1}: {got[number] * 100 // total} %", flush=True)
-
-    try:
-        run = speedtest.SpeedTest(io, sink, first_line, lines, lamp_on=reg03 == 0x30)
-    except ValueError as e:
-        print(f"nothing sent: {e}", file=sys.stderr)
-        return 7
-    out.mkdir(parents=True, exist_ok=True)
-    files = [open(out / f"frame-{n}.raw", "wb") for n in range(1, len(plan) + 1)]
-    try:
-        r = run.run()
-    except Aborted as e:
-        print(f"stopped: {e}", file=sys.stderr)
-        print(_status_trail(run.status), file=sys.stderr)
-    finally:
-        for f in files:
-            f.close()
-    for name, data in {**run.lines, **run.blocks}.items():
-        (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
-    print("after:  " + _hx({reg: io.read_reg(reg, rq) for reg in (*calibrate.AFTER_LOAD_REGS, 0x03, 0x101)}))
+    run, r = _run_to_files(io, out, lambda sink: speedtest.SpeedTest(io, sink, first_line, lines, lamp_on=reg03 == 0x30),
+                           [out / f"frame-{n}.raw" for n in range(1, len(plan) + 1)],
+                           [p["lines"] * speedtest.line_bytes(p["sensor_speed"]) for p in plan])
     if r is None:
-        print("switch the scanner off and on before the next try; if the holder is not at the slot afterwards, start brings it out", file=sys.stderr)
-        return 5
+        return 7 if run is None else 5
     print("gain codes %s, offsets %s for the passes" % (r["gains"], r["pass_offsets"]))
     (out / "passes.json").write_text(json.dumps({
         "passes": plan, "done": r["passes"], "gains": list(r["gains"]), "white": list(r["white"]),
@@ -970,7 +951,7 @@ def main(argv: list[str] | None = None) -> int:
         moves.percent = moves.VENDOR_PERCENT
 
 
-def _main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="optiscan")
     parser.add_argument("--version", action="version", version="optiscan " + __version__)
     parser.add_argument(
@@ -1090,9 +1071,11 @@ def _main(argv: list[str] | None = None) -> int:
     fr.add_argument("--strip", action="store_true", help="write the whole pass as one picture, strip.tif, instead of cutting the frames (tools/cut.py cuts it)")
     fr.add_argument("--offset", type=int, default=0, help="where the pass begins in the file, in bytes")
     fr.add_argument("--dpi", type=int, choices=session.PASS_DPIS, help="resolution of the pass along the holder (default: told from the number of lines)")
-    args = parser.parse_args(argv)
-    moves.select = moves.HALF if args.half_step_moves else moves.DEFAULT
-    moves.percent = moves.VENDOR_PERCENT if args.half_step_moves or args.vendor_speed_moves else moves.FAST_PERCENT
+    return parser
+
+
+def _check(args, parser) -> None:
+    """What the options of a command say together: an error of the parser's for those that do not go with each other."""
     if args.cmd == "backtest" and args.pause and args.sweeps is None:
         parser.error("--pause goes with --sweeps")
     if args.cmd == "scan":
@@ -1138,19 +1121,27 @@ def _main(argv: list[str] | None = None) -> int:
             parser.error("--exposure: a number from 1 to %d" % max(scan.EXPOSURES))
         if args.dpi > 3600 and args.half_steps:
             parser.error("--dpi 7200 is not made in half steps")
-
-
     if args.cmd == "session":
         args.sensor_speed = None
     if args.cmd in ("scan", "session"):
         choose_speed(args, parser)
-
-    mirror = getattr(args, "mirror", False)
-    strip = getattr(args, "strip", False)
-    if strip and getattr(args, "plan", None):
+    if getattr(args, "strip", False) and getattr(args, "plan", None):
         parser.error("--strip is for a whole pass, not for a scan frame by frame (--plan)")
+
+
+def _folder(args, what: str = "", base: str = "local/scans") -> Path:
+    """Where a command writes: --out, or a folder by the clock."""
+    return args.out or Path(base) / (time.strftime("%Y%m%d-%H%M%S") + what)
+
+
+def _main(argv: list[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    moves.select = moves.HALF if args.half_step_moves else moves.DEFAULT
+    moves.percent = moves.VENDOR_PERCENT if args.half_step_moves or args.vendor_speed_moves else moves.FAST_PERCENT
+    _check(args, parser)
     if args.cmd == "frames":
-        return run_frames(args.raw, args.out or args.raw.parent, args.offset, args.dpi, mirror, strip)
+        return run_frames(args.raw, args.out or args.raw.parent, args.offset, args.dpi, args.mirror, args.strip)
     if args.cmd == "meter":
         return run_meter(args.raw, args.out)
 
@@ -1163,104 +1154,8 @@ def _main(argv: list[str] | None = None) -> int:
         print(e, file=sys.stderr)
         return 2
     try:
-        model = getattr(io, "model", models.OF135)
-        if args.cmd != "status" and model is models.OF135I:
-            from . import of135i  # its own steps, each behind models.step_allowed
-
-            return of135i.command(io, args)
-        if args.cmd != "status" and not model.writable:
-            print(models.NOT_WRITABLE % model.name, file=sys.stderr)
-            return 5
-        if args.half_step_moves and args.cmd not in COLD_COMMANDS:
-            reason = half_step_moves_problem(io.read_reg(0xA0, start.BREQUEST))
-            if reason:
-                print(f"nothing sent: {reason}", file=sys.stderr)
-                return 7
-        if args.cmd in ("start", "eject"):
-            return run_start(io)
-        if args.cmd == "load":
-            return run_load(io, args.wait)
-        if args.cmd == "calibrate":
-            stamp = time.strftime("%Y%m%d-%H%M%S")
-            name = f"calibrate-{stamp}" + ("-speed1" if args.sensor_speed == 1 else "") + ("-tg" if args.channel_exposure else "")
-            if args.no_holder:
-                name += "-noholder"
-            return run_calibrate(io, Path("local/captures") / name, args.sensor_speed, args.channel_exposure, args.no_holder)
-        if args.cmd == "scan":
-            out = args.out or Path("local/scans") / time.strftime("%Y%m%d-%H%M%S")
-            select = scan.HALF if args.half_steps or args.dpi < 3600 else scan.DEFAULT_STEPS
-            levels = scan.OPEN_LIGHT if args.open_light else None if args.vendor_levels else scan.FLAT
-            if args.per_channel or args.ultra:
-                wanted = [int(e) for e in args.channel_exposures.split(",")] if args.channel_exposures else None
-                try:
-                    passes = plan_sweeps(args.plan, wanted, args.frames, args.ultra, args.repeat)
-                except ValueError as e:
-                    print(f"nothing sent: {e}", file=sys.stderr)
-                    return 7
-                return run_scan_per_channel(io, out, passes, args.after_pass, args.keep, mirror, args.sensor_speed, args.average)
-            if args.plan:
-                wanted = list(args.exposures) if args.exposures else None
-                try:
-                    passes = plan_passes(args.plan, wanted)
-                except ValueError as e:
-                    print(f"nothing sent: {e}", file=sys.stderr)
-                    return 7
-                more = {"sensor_speed": 1, "average": args.average} if args.sensor_speed == 1 else {}
-                return (run_scan_frames if args.keep else run_scan_frames_and_eject)(io, out, passes, args.after_pass, mirror=mirror, **more)
-            more = {key: True for key, on in (("after_pass", args.after_pass), ("mirror", mirror), ("strip", strip)) if on}
-            if args.sensor_speed != 2:
-                more["sensor_speed"] = args.sensor_speed
-                more["average"] = args.average
-            return (run_scan if args.keep else run_scan_and_eject)(io, out, select, levels, args.exposure, args.dpi, **more)
-        if args.cmd == "sweep":
-            out = args.out or Path("local/captures") / ("sweep-" + time.strftime("%Y%m%d-%H%M%S"))
-            return run_sweep(io, out, args.gains or sweep.GAINS, args.periods, args.no_holder)
-        if args.cmd == "frametest":
-            out = args.out or Path("local/scans") / (time.strftime("%Y%m%d-%H%M%S") + "-frametest")
-            code = run_frametest(io, out, args.exposures, args.first_line, args.lines, args.gains, args.after_pass)
-            return code if code or args.keep else run_quit(io)
-        if args.cmd == "speedtest":
-            out = args.out or Path("local/scans") / (time.strftime("%Y%m%d-%H%M%S") + "-speedtest")
-            code = run_speedtest(io, out, args.first_line, args.lines)
-            return code if code or args.keep else run_quit(io)
-        if args.cmd == "backtest":
-            out = args.out or Path("local/scans") / (time.strftime("%Y%m%d-%H%M%S") + "-backtest")
-            code = run_backtest(io, out, args.first_line, args.lines, args.exposure, args.after_pass,
-                               *(() if args.sweeps is None else (args.sweeps,)),
-                               **({"pause": args.pause} if args.pause else {}))
-            return code if code or args.keep else run_quit(io)
-        if args.cmd == "oneway":
-            out = args.out or Path("local/scans") / (time.strftime("%Y%m%d-%H%M%S") + "-oneway")
-            return run_oneway(io, out, args.frames, args.single, args.after_pass, args.keep, args.preview_only)
-        if args.cmd == "prescan":
-            out = args.out or Path("local/scans") / (time.strftime("%Y%m%d-%H%M%S") + "-prescan")
-            return run_prescan(io, out, args.after_pass)
-        if args.cmd == "session":
-            out = args.out or Path("local/scans") / time.strftime("%Y%m%d-%H%M%S")
-            return run_session(io, out, args.wait,
-                               step_select=scan.HALF if args.half_steps or args.dpi < 3600 else scan.DEFAULT_STEPS,
-                               levels=None if args.vendor_levels else scan.FLAT, exposure=args.exposure, dpi=args.dpi, mirror=mirror,
-                               sensor_speed=args.sensor_speed, average=args.average)
-        if args.cmd == "quit":
-            return run_quit(io)
-        if args.cmd == "movetest":
-            return run_movetest(io, args.speed)
-        if args.cmd == "steptest":
-            select = {"half": steptest.HALF, "quarter": steptest.QUARTER, "eighth": steptest.EIGHTH}[args.steps]
-            return run_steptest(io, select)
-        if args.cmd == "init":
-            reason = why_not_writable(io.read_gpio(), io.read_reg(0x01), io.read_reg(0x101))
-            if reason:
-                print(f"nothing sent: {reason}", file=sys.stderr)
-                return 7
-            r = run_init(io)
-            print(f"before: {_hx(r['before'])}")
-            print(f"written and read back: {r['written']} registers, {len(r['differ'])} read back differently")
-            for reg, want, got in r["differ"]:
-                print(f"  reg {reg:03x}: wrote {want:02x}, reads {got:02x}")
-            print("reg 0x101 over 2 s: " + " ".join(f"{v:02x}" for v in r["reg101_during_2s"]))
-            print(f"after:  {_hx(r['after'])}")
-            return 0
+        if args.cmd != "status":
+            return _command(io, args)
         report = collect(io, args.brequest)
     except ProtocolError as e:
         print(f"protocol error: {e}", file=sys.stderr)
@@ -1270,8 +1165,123 @@ def _main(argv: list[str] | None = None) -> int:
         return 4
     finally:
         io.close()
+    return _say_status(io, report, args.json)
 
-    if args.json:
+
+def _command(io: UsbIo, args) -> int:
+    """A command that sends something, on the scanner opened."""
+    model = getattr(io, "model", models.OF135)
+    if model is models.OF135I:
+        from . import of135i  # its own steps, each behind models.step_allowed
+
+        return of135i.command(io, args)
+    if not model.writable:
+        print(models.NOT_WRITABLE % model.name, file=sys.stderr)
+        return 5
+    if args.half_step_moves and args.cmd not in COLD_COMMANDS:
+        reason = half_step_moves_problem(io.read_reg(0xA0, start.BREQUEST))
+        if reason:
+            print(f"nothing sent: {reason}", file=sys.stderr)
+            return 7
+    if args.cmd in ("start", "eject"):
+        return run_start(io)
+    if args.cmd == "load":
+        return run_load(io, args.wait)
+    if args.cmd == "calibrate":
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        name = f"calibrate-{stamp}" + ("-speed1" if args.sensor_speed == 1 else "") + ("-tg" if args.channel_exposure else "")
+        if args.no_holder:
+            name += "-noholder"
+        return run_calibrate(io, Path("local/captures") / name, args.sensor_speed, args.channel_exposure, args.no_holder)
+    if args.cmd == "scan":
+        return _scan_command(io, args)
+    if args.cmd == "sweep":
+        out = args.out or Path("local/captures") / ("sweep-" + time.strftime("%Y%m%d-%H%M%S"))
+        return run_sweep(io, out, args.gains or sweep.GAINS, args.periods, args.no_holder)
+    if args.cmd == "frametest":
+        out = _folder(args, "-frametest")
+        code = run_frametest(io, out, args.exposures, args.first_line, args.lines, args.gains, args.after_pass)
+        return code if code or args.keep else run_quit(io)
+    if args.cmd == "speedtest":
+        out = _folder(args, "-speedtest")
+        code = run_speedtest(io, out, args.first_line, args.lines)
+        return code if code or args.keep else run_quit(io)
+    if args.cmd == "backtest":
+        out = _folder(args, "-backtest")
+        code = run_backtest(io, out, args.first_line, args.lines, args.exposure, args.after_pass,
+                           *(() if args.sweeps is None else (args.sweeps,)),
+                           **({"pause": args.pause} if args.pause else {}))
+        return code if code or args.keep else run_quit(io)
+    if args.cmd == "oneway":
+        out = _folder(args, "-oneway")
+        return run_oneway(io, out, args.frames, args.single, args.after_pass, args.keep, args.preview_only)
+    if args.cmd == "prescan":
+        out = _folder(args, "-prescan")
+        return run_prescan(io, out, args.after_pass)
+    if args.cmd == "session":
+        out = _folder(args)
+        return run_session(io, out, args.wait,
+                           step_select=scan.HALF if args.half_steps or args.dpi < 3600 else scan.DEFAULT_STEPS,
+                           levels=None if args.vendor_levels else scan.FLAT, exposure=args.exposure, dpi=args.dpi, mirror=args.mirror,
+                           sensor_speed=args.sensor_speed, average=args.average)
+    if args.cmd == "quit":
+        return run_quit(io)
+    if args.cmd == "movetest":
+        return run_movetest(io, args.speed)
+    if args.cmd == "steptest":
+        select = {"half": steptest.HALF, "quarter": steptest.QUARTER, "eighth": steptest.EIGHTH}[args.steps]
+        return run_steptest(io, select)
+    if args.cmd == "init":
+        return _init_command(io)
+    print(f"nothing sent: `{args.cmd}` is a command for an OpticFilm 135i, and this is an {model.name}", file=sys.stderr)
+    return 5
+
+
+def _scan_command(io: UsbIo, args) -> int:
+    out = _folder(args)
+    select = scan.HALF if args.half_steps or args.dpi < 3600 else scan.DEFAULT_STEPS
+    levels = scan.OPEN_LIGHT if args.open_light else None if args.vendor_levels else scan.FLAT
+    if args.per_channel or args.ultra:
+        wanted = [int(e) for e in args.channel_exposures.split(",")] if args.channel_exposures else None
+        try:
+            passes = plan_sweeps(args.plan, wanted, args.frames, args.ultra, args.repeat)
+        except ValueError as e:
+            print(f"nothing sent: {e}", file=sys.stderr)
+            return 7
+        return run_scan_per_channel(io, out, passes, args.after_pass, args.keep, args.mirror, args.sensor_speed, args.average)
+    if args.plan:
+        wanted = list(args.exposures) if args.exposures else None
+        try:
+            passes = plan_passes(args.plan, wanted)
+        except ValueError as e:
+            print(f"nothing sent: {e}", file=sys.stderr)
+            return 7
+        more = {"sensor_speed": 1, "average": args.average} if args.sensor_speed == 1 else {}
+        return (run_scan_frames if args.keep else run_scan_frames_and_eject)(io, out, passes, args.after_pass, mirror=args.mirror, **more)
+    more = {key: True for key, on in (("after_pass", args.after_pass), ("mirror", args.mirror), ("strip", args.strip)) if on}
+    if args.sensor_speed != 2:
+        more["sensor_speed"] = args.sensor_speed
+        more["average"] = args.average
+    return (run_scan if args.keep else run_scan_and_eject)(io, out, select, levels, args.exposure, args.dpi, **more)
+
+
+def _init_command(io: UsbIo) -> int:
+    reason = why_not_writable(io.read_gpio(), io.read_reg(0x01), io.read_reg(0x101))
+    if reason:
+        print(f"nothing sent: {reason}", file=sys.stderr)
+        return 7
+    r = run_init(io)
+    print(f"before: {_hx(r['before'])}")
+    print(f"written and read back: {r['written']} registers, {len(r['differ'])} read back differently")
+    for reg, want, got in r["differ"]:
+        print(f"  reg {reg:03x}: wrote {want:02x}, reads {got:02x}")
+    print("reg 0x101 over 2 s: " + " ".join(f"{v:02x}" for v in r["reg101_during_2s"]))
+    print(f"after:  {_hx(r['after'])}")
+    return 0
+
+
+def _say_status(io: UsbIo, report: dict, as_json: bool) -> int:
+    if as_json:
         print(json.dumps(report, indent=2))
         return 0
     print(f"{report['usb']['model']}  {report['usb']['id']}  firmware {report['usb']['bcdDevice']}")

@@ -26,14 +26,13 @@ from __future__ import annotations
 
 import contextlib
 import json
-import sys
 import tempfile
 import time
 from pathlib import Path
 
 from . import atomic, framescan, load as load_seq, models, of135i, runlog, session
-from .driver import Driver, Refused, Stopped, developing, whole_pass
-from .sequence import LAMP, LOADER, MOTORENB, Aborted
+from .driver import Driver, Refused, Stopped, table_level
+from .sequence import LAMP, Aborted
 
 PIXELS = session.LINE_PIXELS  # of a stored line
 STAGES = {"cold": "cold", "warm": "cold", "warm, holder": "cold", "started": "started", "started, holder in": "started",
@@ -265,66 +264,22 @@ class Driver135i(Driver):
         """As Driver.strip_preview. The pass is made at framescan.preview_exposure, the shortest at which a 135i's
         holder keeps up with a line of 300 dpi: the 135's step periods."""
         with self._stepping("preview"):
-            self._enter(True)
-            try:
-                out, exposure = Path(out), framescan.preview_exposure(self._model())
-                if self.strip_open:
-                    run, _ = self._strip
-                    if not self.strip_far:
-                        raise Refused("the holder stands at line %d, not at the far end: strip_home first" % self.strip_position)
-                    status = self.io.read_reg(0x101, of135i.BREQUEST)
-                    if status & (LOADER | MOTORENB):
-                        raise Refused("reg 0x101 reads %02x: the holder is not where the preview left it" % status)
-                    preview = {**framescan.strip_preview_back(), "exposure": exposure}
-                    try:
-                        run._checked([preview], run.passes[-1])
-                    except ValueError as e:
-                        raise Refused(str(e)) from e
-                    out.mkdir(parents=True, exist_ok=True)
-                    r, lines = self._strip_part(out, run, lambda: run.more([preview]), [out / "sensor.raw"], preview["lines"],
-                                                len(run.passes), on_data)
-                    self._strip = None  # the chip brought the holder home
-                else:
-                    reason, reg03 = self._loaded_problem(after_pass)
-                    if reason:
-                        raise Refused(reason)
-                    preview = framescan.strip_preview(exposure)
-                    try:
-                        run = self._passes(self.io, None, [preview], sleep=self._sleep, clock=self._clock, lamp_on=reg03 == 0x30,
-                                           dpi=3600, open_end=True)
-                    except ValueError as e:
-                        raise Refused(str(e)) from e
-                    self.io.join()
-                    out.mkdir(parents=True, exist_ok=True)
-                    self._strip = None
-                    r, lines = self._strip_part(out, run, run.run, [out / "sensor.raw"], preview["lines"], 0, on_data)
-                    self._strip = (run, out)
-                back = bool(preview.get("reverse"))
-                self._emit("scan", "develop")
-                with developing():
-                    raw = narrowed(out / "sensor.raw", out / "pass.raw", {"dpi": preview["dpi"], **({"reverse": True} if back else {}),
-                                                                          "table_level": list(run.flat[1])})  # for the exposures of the frames (meter.frame_plan)
-                    (out / "sensor.raw").unlink()
-                    if back:
-                        whole_pass(raw, preview)
-                self._emit("scan", "done")
-                return {**r, "raw": raw, "lines": lines, "of_lines": preview["lines"], "away": not back,
-                        "position": framescan.far_end() if not back else 0, "after": of135i.read_state(self.io)}
-            finally:
-                self._lock.release()
+            return super().strip_preview(out, after_pass, on_data)
 
-    def _note_whole(self, out: Path, run, passes: list, captured: list, line_bytes: int, about: dict) -> None:
-        """As Driver._note_whole; the passes read whole are made frame-N.raw here (develop_whole finds them made)."""
-        try:
-            whole = [n for n, (p, path) in enumerate(zip(passes, captured), 1) if path.stat().st_size == p["lines"] * line_bytes]
-            for name, data in {**run.lines, **run.blocks}.items():
-                (out / (name.replace(",", "").replace(" ", "-") + ".bin")).write_bytes(data)
-            self._develop_frames(out, run, [passes[n - 1] for n in whole], [captured[n - 1] for n in whole],
-                                 [out / f"frame-{n}.raw" for n in whole], True)
-            (out / "passes.json").write_text(json.dumps({**about, "passes": passes, "whole": whole, "stopped": True,
-                                                         "table_level": list(run.flat[1])}, indent=1) + "\n")
-        except Exception as e:
-            print("the passes read whole are not kept: %r" % e, file=sys.stderr)  # stopped before the calibration was over, or the disk is gone: nothing is kept; the log says why
+    def _preview_pass(self, back: bool) -> dict:
+        exposure = framescan.preview_exposure(self._model())
+        return {**framescan.strip_preview_back(), "exposure": exposure} if back else framescan.strip_preview(exposure)
+
+    def _develop_preview(self, out: Path, run, preview: dict) -> Path:
+        return narrowed(out / "sensor.raw", out / "pass.raw", {"dpi": preview["dpi"], **({"reverse": True} if preview.get("reverse") else {}),
+                                                               "table_level": table_level(run)})  # for the exposures of the frames (meter.frame_plan)
+
+    def _after_preview(self) -> dict:
+        return of135i.read_state(self.io)
+
+    def _note_rows(self, out: Path, run, passes: list, captured: list, whole: list) -> None:
+        """The passes read whole are made frame-N.raw here (develop_whole finds them made)."""
+        self._develop_frames(out, run, [passes[n - 1] for n in whole], [captured[n - 1] for n in whole], [out / f"frame-{n}.raw" for n in whole], True)
 
     def _develop_frames(self, out: Path, run, passes: list, captured: list, paths: list, average: bool) -> None:
         self._emit("scan", "develop")

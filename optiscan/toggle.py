@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import time
 
-from . import afe, models, session, shading
+from . import afe, session, shading
 from .calibrate import PAUSE_SETTLE, pixels
 from .scan import LINEDARK, Scan, samples
 from .sequence import REG_STATUS, STATUS_IDLE, Aborted
@@ -42,7 +42,7 @@ class ToggleScan(Scan):
 
     def __init__(self, io, sink, sleep=time.sleep, clock=time.monotonic, lamp_on: bool = False):
         super().__init__(io, sink, sleep, clock, lamp_on)
-        if self.model is not models.OF135I:
+        if self.model.product_id not in session.SHAPES_TOGGLE:
             raise ValueError(f"the {self.model.name} has no infrared light")
         self.shape = session.shape(self.model, toggle=True)
         self.pass_lines, self.pass_line_bytes = self.shape.lines, self.shape.line_bytes

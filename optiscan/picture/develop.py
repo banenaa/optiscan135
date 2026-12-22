@@ -9,12 +9,13 @@ what was seen is what is written, only larger."""
 from __future__ import annotations
 
 import hashlib
+import io
 import sys
 from pathlib import Path
 
 import numpy as np
 
-from optiscan import frames, tiff
+from optiscan import atomic, frames, tiff
 
 from . import chain, colour, detail, negative
 from .threads import in_order
@@ -458,10 +459,20 @@ def to_8bit(words: np.ndarray) -> np.ndarray:
     return np.round(words.astype(np.float32) * (255.0 / 65535.0)).astype(np.uint8)
 
 
-def save_jpeg(rgb8: np.ndarray, path, quality: int) -> int:
-    """A JPEG with 4:4:4 chroma and the sRGB profile; returns the size in bytes."""
+def page_picture(rgb8, kind: str = "JPEG", **how) -> bytes:
+    """An 8-bit picture (an array, or a picture of Pillow) as the bytes the editor's page shows; `how`: what Pillow
+    takes ("quality", "subsampling", "compress_level"). Without a profile: the page takes it as sRGB."""
     from PIL import Image
-    Image.fromarray(rgb8).save(path, "JPEG", quality=quality, subsampling=0, optimize=True, icc_profile=srgb_profile())
+    out = io.BytesIO()
+    (Image.fromarray(rgb8) if isinstance(rgb8, np.ndarray) else rgb8).save(out, kind, **how)
+    return out.getvalue()
+
+
+def save_jpeg(rgb8: np.ndarray, path, quality: int) -> int:
+    """A JPEG with 4:4:4 chroma and the sRGB profile, there whole or not at all; returns the size in bytes."""
+    from PIL import Image
+    with atomic.writing(path) as f:
+        Image.fromarray(rgb8).save(f, "JPEG", quality=quality, subsampling=0, optimize=True, icc_profile=srgb_profile())
     return Path(path).stat().st_size
 
 

@@ -35,8 +35,8 @@ SCAN_STOP_SECONDS = 5.0   # and for the end of it
 PAUSE_LAMP = 0.052        # after the lamp and standby writes
 PAUSE_SETTLE = 0.012      # before the status read that follows a scan or a block
 
-LINEGAIN = (0x14000, 0x14000, 0x14000)  # config, Positive and Negative alike
-LINEGAIN_135I = (0xD600, 0xD600, 0xD600)  # the 135i's file (driver 2.8.8.2): below full scale
+LINEGAIN = models.OF135.profile.line_gain  # config, Positive and Negative alike
+LINEGAIN_135I = models.OF135I.profile.line_gain  # the 135i's file (driver 2.8.8.2): below full scale
 
 # Exposure per colour (CAsic::AdjustTG, the branch for TGMODE other than 0; the
 # vendor leaves it off for this model: MULTITG 0). TGMODE is bits 6 and 7 of
@@ -206,7 +206,7 @@ class FrontEnd(Sequence):
         super().__init__(io, sleep, clock)
         self.shape = session.shape(self.model)
         # A 135i is sent the vendor's scan and nothing else: only that is in an owner's recordings.
-        self.vendor_only = self.model is not models.OF135
+        self.vendor_only = self.profile.vendor_only
         if self.vendor_only and (after_pass or sensor_speed != 2 or channel_exposure):
             raise ValueError(f"the {self.model.name} is sent the vendor's calibration only")
         self.after_pass = after_pass
@@ -218,7 +218,7 @@ class FrontEnd(Sequence):
         self.lit = STATUS_IDLE | LAMP
         self.reg02: int | None = None  # what this run last wrote to reg 0x02
         self.lines: dict[str, bytes] = {}
-        self.line_gain = LINEGAIN_135I if self.model is models.OF135I else LINEGAIN  # white level the gain codes aim at
+        self.line_gain = self.profile.line_gain  # white level the gain codes aim at
         self.fixed_gains = None    # a trial: gain codes used whatever the white line reads
 
     # transfers
@@ -285,7 +285,7 @@ class FrontEnd(Sequence):
         """After the scan bit is cleared: wait for the scan to stop, one more read and a pause. A 135i whose first
         read of reg 0x100 already shows it stopped gets neither (the owner's first recording of a scan, every
         shot of it; in the second every shot counts on for 25 ms and gets both, as the 135 does)."""
-        if self.model is models.OF135I and not self.read(0x100) & 0x03:
+        if self.profile.stopped_at_once and not self.read(0x100) & 0x03:
             return
         self.wait_scan_stop(name)
         self.read(0x100)
@@ -331,23 +331,18 @@ class FrontEnd(Sequence):
         if self.no_holder:
             self.where = "in place of the load"
             self.write(*LOAD_LIGHTS)
-        if self.model is models.OF135I:  # five reads in both recordings of a scan, the pause after the second
+        before, pause, after = self.profile.setup_reads
+        for _ in range(before):
             self.expect(REG_STATUS, self.idle)
-            self.expect(REG_STATUS, self.idle)
-            self.sleep(0.009)
-        else:
-            self.expect(REG_STATUS, self.idle)
-            self.sleep(0.022)
-        self.expect(REG_STATUS, self.idle)
-        self.expect(REG_STATUS, self.idle)
-        if self.model is models.OF135I:
+        self.sleep(pause)
+        for _ in range(after):
             self.expect(REG_STATUS, self.idle)
         self.buffer_state()
         self.where = "scan set-up"
         self.send(session._end_access(0x0D))
         self.expect(REG_STATUS, self.idle)
         self.text("003=30", "003=30")
-        self.write((0x31, self.expect(0x31, *(unit_variants(0x31, REG31) if self.model is models.OF135I else (REG31,))) | 0x80))
+        self.write((0x31, self.expect(0x31, *(unit_variants(0x31, REG31) if self.profile.pins_vary else (REG31,))) | 0x80))
         self.sleep(PAUSE_LAMP)
         self.send(session._end_access(self.shape.access))
         table, reg32 = self.shape.mode_table, int(self.shape.reg32[1][-2:], 16)
