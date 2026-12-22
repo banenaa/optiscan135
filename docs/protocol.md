@@ -4084,13 +4084,13 @@ nobody has measured on a 135i: the exposures are planned with the 135's number, 
 
 #### The second run of our driver on that 135i (2026-12-22, Scanner Tester 0.10.0) **[hw]**
 
-schabert68 (issue 3) ran every round, 95 commands; each that was sent came to its end, and two were refused before a write because the
+schabert68 (issue 3) ran every round, 117 commands; each that was sent came to its end, and two were refused before a write because the
 scanner stood elsewhere. For the first time on a real 135i:
 
 - **Without the switch**: a second whole scan with the holder inside (`again`), also after a stopped scan, twice; a second preview;
   the next strip straight after an eject (`reload`); `out` with the holder in the slot at switching on, and with it left deep inside
   after a load, where one move was enough.
-- **30 loads of 30** took the holder at the first try (4 of 18 failed the day before). The second try of a load was not needed, so that
+- **29 loads of 29** took the holder at the first try (4 of 18 failed the day before). The second try of a load was not needed, so that
   repair has still not been seen at work. A start with a holder in the slot moves it out in 1.598 s, a quit in 0.88 s.
 - **Six frames in a row**, back from the far end: 166.7 s, 35298 lines. All six whole, 0 to 24 lines from where the preview has
   them. **Two frames** and **one three times** (exposure 1 back, 2 forth, 4 back): whole too. A frame after a crossing at 300 dpi lies

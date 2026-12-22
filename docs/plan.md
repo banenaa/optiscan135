@@ -59,7 +59,7 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
 
     | Step of a 135i | `OPTISCAN_TRIAL` | Written from | Ran on a real 135i | To try next, and what it tells |
     |---|---|---|---|---|
-    | Start, load, quit, eject | `start`, `load`, `quit`, `eject` | recordings of all three | the first's, 2026-12-19 to 21; 4 loads of 18 missed by the rollers, then 30 of 30 on 2026-12-22 | 1. Three rounds without the switch, the holder taken out and put back: does a load missed by the rollers go through when it is asked for again |
+    | Start, load, quit, eject | `start`, `load`, `quit`, `eject` | recordings of all three | the first's, 2026-12-19 to 21; 4 loads of 18 missed by the rollers, then 29 of 29 on 2026-12-22 | 1. Three rounds without the switch, the holder taken out and put back: does a load missed by the rollers go through when it is asked for again |
     | The holder inside at switching on | `out` | VueScan on the second's, and our own reads | the first's, in the slot and deep inside, 2026-12-22 | 2. Switched on with the holder in the slot; later with it deep inside |
     | Scan at 1200 and 3600, a stop | `scan` | recordings of all three | the first's: whole scans, a stop at line 3728 | 3. Scan, eject and a new start, twice; two stops: the states after them |
     | Another scan with the holder inside | `again` besides | recordings of all three; after a stop VueScan only | the first's: after a scan, after a stop, a second preview, 2026-12-22 | 4. 1200 twice, 1200 after a stop, two previews: Preview pressed again in the app hangs on it |
