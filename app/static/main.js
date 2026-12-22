@@ -320,9 +320,21 @@ async function show(n) {
   window.dispatchEvent(new CustomEvent("optiscan:frame", { detail: { frame: n } }));
   await bring(n);
 }
+// A film fed by hand: a new frame that shows more of the film's base changes how the ones before it look. Said once, in
+// Edit, for the opening of the scan it happened in (Scan.info "base").
+const BASE_TOLD = "optiscan-base-told", baseKey = () => `${state.scan?.name} ${state.scan?.base?.frames?.length}`;
+function baseNote() {
+  // the automatic turn keeps the settings of a frame too: only one the person corrected is named
+  const own = (s) => s && JSON.stringify(clean(s)) !== JSON.stringify(clean({ patch: s.patch, rotation: s.rotation }));
+  const base = state.scan?.base, mine = (base?.edited || []).filter((n) => own(state.settings[n])).map((n) => label(n));
+  const says = base?.note && sessionStorage.getItem(BASE_TOLD) !== baseKey() ? base.note : "";
+  $("base-note").textContent = says && mine.length ? `${says} Look again at your corrections of frame${mine.length > 1 ? "s" : ""} ${mine.join(", ")}.` : says;
+  $("base-note").hidden = !says;
+}
 // The picture of frame n onto the canvas: when the frame is chosen, and when the Edit window is shown again.
 async function bring(n) {
   if (hidden()) { $("message").textContent = ""; return; }
+  if (!$("base-note").hidden) sessionStorage.setItem(BASE_TOLD, baseKey());
   $("message").textContent = "";
   const late = textures.get(n)?.tex ? 0 : setTimeout(() => { if (state.frame === n) $("message").textContent = "Loading frame…"; }, 300);  // said only when it takes long
   let entry;
@@ -775,8 +787,9 @@ function buildStrips(from = 0) {
   }
   for (const f of state.scan.frames.slice(from)) {
     const card = document.createElement("div");
-    card.className = "card"; card.dataset.n = f.number; card.title = `Frame ${f.label ?? f.number}`;
-    card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${version}"><span>${f.label ?? f.number}</span>`;
+    const bare = state.scan.no_infrared?.includes(f.label ?? f.number);  // a frame fed by hand whose infrared pass was not made
+    card.className = "card"; card.dataset.n = f.number; card.title = `Frame ${f.label ?? f.number}${bare ? ". No infrared picture of it: its dust is marked by hand" : ""}`;
+    card.innerHTML = `<img alt="" src="/api/frame/${f.number}/thumb.jpg?v=${version}"><span>${f.label ?? f.number}</span>${bare ? "<i>no infrared</i>" : ""}`;
     card.onclick = () => show(f.number);
     $("filmstrip").append(card);
   }
@@ -833,6 +846,7 @@ async function openScan(want = 1) {  // want: the frame to show first
     }
     for (const f of news) { state.settings[f.number] = settings[f.number]; known[f.number] = settings[f.number].rotation; }
     state.scan = scan.ready ? scan : { ...scan, ready: true, partial: true };  // ready: the page draws the frames it has
+    baseNote();
     buildStrips(had);
     had = scan.frames.length;
     if (!first && had && (had >= want || scan.ready)) { $("message").textContent = ""; first = show(Math.min(want, had)); }

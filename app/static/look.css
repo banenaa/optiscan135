@@ -48,11 +48,11 @@ html[data-look="contrast"] input[type=range]::-webkit-slider-thumb { border-radi
 button, select, .card, .ex-card, .fcard { transition: background-color .12s, color .12s, border-color .12s, box-shadow .12s; }
 button:active:not(:disabled) { filter: brightness(.86); transition: none; }  /* the press itself at once, the release softly */
 .card:not(.on):hover, .ex-card:not(.shown):hover, .fcard:not(.on):hover { border-color: var(--track); }
-#settings[open], #project-ask[open], #closing-ask[open], #tip { animation: look-come .12s ease-out; }
+#settings[open], #project-ask[open], #closing-ask[open], #report-ask[open], #tip { animation: look-come .12s ease-out; }
 @keyframes look-come { from { opacity: 0; } }
 :focus-visible { outline: 2px solid var(--dim2); outline-offset: 1px; }
 .frame-row .exp:focus-visible { outline-offset: -1px; }  /* the table cuts a ring outside it */
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { transition: none !important; }
-  #settings[open], #project-ask[open], #closing-ask[open], #tip { animation: none; }
+  #settings[open], #project-ask[open], #closing-ask[open], #report-ask[open], #tip { animation: none; }
 }

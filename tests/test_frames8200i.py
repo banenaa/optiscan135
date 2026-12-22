@@ -12,10 +12,11 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "app"))
+import handover  # noqa: E402
 import scanner  # noqa: E402
 import simulated  # noqa: E402
 import openscan  # noqa: E402
-from optiscan import frames  # noqa: E402
+from optiscan import frames, models  # noqa: E402
 
 openscan.AUTO_TURN = False
 openscan.BACKGROUND = False
@@ -29,6 +30,21 @@ def wait(station, timeout=30.0):
         time.sleep(0.01)
     assert not station.snapshot()["busy"], "job did not end"
     return station.snapshot()
+
+
+class ScansMadeByHand(unittest.TestCase):
+    def test_both_models_are_told_by_their_scans(self):
+        """Their film lies the other way than in a 135: each kind is asked for the side chosen last for it alone."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, (model, mirror) in enumerate((("8200i", False), ("8300i", True), (None, False), ("135i", False))):
+                folder = Path(tmp) / f"2026122{i}-000000"
+                folder.mkdir()
+                (folder / "scan.json").write_text(json.dumps({"mirror": mirror, **({"model": model} if model else {})}))
+                self.assertEqual(handover.by_hand(folder), model in models.BY_HAND)
+                if model == "8300i":
+                    self.assertIs(handover.last_side(Path(tmp), hand=True), True)
+            self.assertIs(handover.last_side(Path(tmp), hand=True), True)
+            self.assertIs(handover.last_side(Path(tmp)), False)
 
 
 class Frames8200i(unittest.TestCase):

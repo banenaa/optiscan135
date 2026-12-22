@@ -16,9 +16,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import atomic, frames, framescan, session  # noqa: E402
+from optiscan import atomic, frames, framescan, meter, models, scan, session  # noqa: E402
 from optiscan.driver import develop_whole  # noqa: E402
-from optiscan.picture import fill, infrared  # noqa: E402
+from optiscan.picture import fill, infrared, negative  # noqa: E402
+import jsonfile  # noqa: E402  (app/jsonfile.py)
 
 ROOT = Path(__file__).resolve().parent.parent
 CUT_FILE = "cut.json"  # the frame windows beside pass.raw (app/openscan.py reads it)
@@ -27,6 +28,109 @@ EXPOSURES = (1, 2, 3)
 PREVIEW_JOIN = (24, 64, 24)  # for passes at 300 dpi: tools/backtest.py's SKIP_LINES, BLOCK and BLOCK_REACH (made for 3600: 100, 200, 130)
 PREVIEW_REACH = 32  # lines of the preview either way within which a frame of a strip is looked for in it (384 lines of 3600 dpi: a backward pass from the far end lay 227 lines late against its cut, 2026-12-13)
 PLACE_REACH = 24  # lines either way within which a frame of a preview is looked for in the preview before (PREVIEW_MARGIN is more)
+
+
+def table_level(folder: Path) -> list | None:
+    """The shading table's level the pass in `folder` was made with, as the driver noted it (driver.table_level: passes.json
+    of a run of frames, pass.json of a preview); None where nothing says it."""
+    for name in ("scan.json", "passes.json", "pass.json"):
+        level = jsonfile.read(folder / name).get("table_level")
+        if isinstance(level, list) and len(level) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in level):
+            return level
+    return None
+
+
+def model_of(folder: Path) -> models.Model:
+    """The scanner that made the scan in `folder`: as scan.json names it ("model"), else by the level of the shading
+    table its pass was made with (the 135i has its own, scan.flat), else the 135, whose scans say nothing of it."""
+    named = meter.model_named(jsonfile.read(folder / "scan.json").get("model"))
+    if named is not None:
+        return named
+    level = table_level(folder)
+    return next((m for m in models.MODELS.values() if level == list(scan.flat(m)[1])), models.OF135)
+
+
+def station_model(station) -> models.Model:
+    """The scanner the station is connected to, a simulated one (app/simulated.py) by the model it plays; the 135 where
+    nothing says it."""
+    driver = getattr(station, "_driver", None)
+    model = getattr(getattr(driver, "io", None), "model", None)
+    if model is None and getattr(driver, "by_hand", False):
+        model = models.TRIAL_MODELS.get(driver.of.product_id)
+    elif model is None and hasattr(driver, "_model"):
+        model = driver._model()
+    return model if isinstance(model, models.Model) else models.OF135
+
+
+def scale_for(model, *folders) -> fill.Scale:
+    """What the samples of `model`'s passes are reckoned with (fill.scale_of): the level and the white line from the
+    first of `folders` that has them."""
+    if model.key in models.BY_HAND:
+        return fill.OF135  # not reckoned with it: their samples are plain levels (openscan.Scan._reckoned)
+    white = next((f / meter.WHITE_LINE for f in folders if (f / meter.WHITE_LINE).exists()), None)
+    return fill.scale_of(model, next(filter(None, map(table_level, folders)), None), white, model.profile.across)
+
+
+def made_at(model, dpi: int, exposure):
+    """The exposure a pass planned with `exposure` was made with: a 135i makes no preview pass shorter than 1.5
+    (models.Profile.preview_exposure), and scan.json has the plan's 1."""
+    return max(exposure, model.profile.preview_exposure) if exposure and dpi == framescan.PREVIEW_DPI else exposure
+
+
+# The film's own two ends for the frames of a film that comes frame by frame. A dense frame scanned first has no clear film
+# to go by and is stretched to the whole scale (a mean of 155, 83, 61 where the same frame in its strip comes to 175, 112,
+# 81), and with the ends measured over all the frames there are, every new frame moved the pictures of those before it. So
+# they are kept with the film (scan.json "base") and move only when a frame shows them wrong: by more than BASE_CLEARER or
+# BASE_DENSER, past what the frames of one strip differ by (3 per cent of the base, the scan of 2026-12-09).
+BASE_CLEARER, BASE_DENSER = 1.05, 0.9
+OPEN_LIGHT = 0.95  # of the scale: a negative's base lets through half of the light in red at the most; this is no film
+# How far the densest place of a strip of colour negative lies above its base, as density of red, green, blue: 0.88, 1.00,
+# 1.06 (a 135's strip, 2026-12-09) and 0.85, 1.05, 1.19 (an owner's 135i, 2026-12-21). A film is taken to reach that
+# far until a frame goes further: with the six frames of either strip coming in any order, a frame seen first was 2 of
+# 255 off its place in the strip on the average and 10 at the most, against 24.
+FILM_RANGE = (0.87, 1.0, 1.06)
+
+
+def _sound_base(kept, positive: bool) -> bool:
+    """Whether `kept` is a base film_base left, of a film of this kind (scan.json may be someone else's file)."""
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0  # noqa: E731
+    three = lambda v: isinstance(v, list) and len(v) == 3 and all(map(number, v))  # noqa: E731
+    return (isinstance(kept, dict) and three(kept.get("low")) and three(kept.get("high")) and isinstance(kept.get("frames"), list)
+            and number(kept.get("exposure", 1)) and bool(kept.get("positive")) == positive)
+
+
+def film_base(kept: dict | None, pictures: dict, positive: bool = False) -> dict | None:
+    """The ends of a film after the frames of `pictures` ({number on the film, or the folder's name of a preview:
+    picture}, samples of the film only, either way round): {"low": densest, "high": base, both per channel, "frames":
+    those that were asked, "positive" for a slide, "exposure" of `kept` while the ends stand}. `kept`: what was found
+    before; the frames named in it are not asked again, so a cut moved a little moves nothing. None when no picture
+    shows a base (open light in the window) and none is kept. The exposure is added by who shows the frames
+    (openscan.Scan._hand_numbers)."""
+    kept = kept if _sound_base(kept, positive) else None
+    asked, ends = list(kept["frames"]) if kept else [], {}
+    for name, picture in pictures.items():
+        if name not in asked:
+            low, high = negative.levels([negative.film_only(picture)])
+            if positive:
+                high = np.full(3, float(high.max()))  # develop.measure_slide: one white for the three colours
+            elif (high >= OPEN_LIGHT * 65535).any():
+                continue
+            ends[name] = low, high
+    if not ends:
+        return kept
+    if kept is None:
+        low, high, moved = np.min([e[0] for e in ends.values()], axis=0), np.max([e[1] for e in ends.values()], axis=0), True
+    else:
+        low, high, moved = np.array(kept["low"], float), np.array(kept["high"], float), False
+        for a, b in ends.values():
+            if (b > BASE_CLEARER * high).any():
+                high, moved = np.maximum(high, b), True
+            if (a < BASE_DENSER * low).any():
+                low, moved = np.minimum(low, a), True
+    if moved and not positive:
+        low = np.minimum(low, high * 10.0 ** -np.array(FILM_RANGE))
+    return {**({} if moved else {"exposure": kept["exposure"]} if "exposure" in kept else {}), "low": low.tolist(), "high": high.tolist(),
+            "frames": asked + list(ends), **({"positive": True} if positive else {})}
 
 
 def across_window(window, across: int) -> list:
@@ -51,7 +155,7 @@ def ran_full(measured: dict, c: int, exposure: float) -> bool:
 
 
 def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, ultra: bool, across: int, seen=None,
-              but: set = frozenset()) -> dict:
+              but: set = frozenset(), model: models.Model = models.OF135) -> dict:
     """For every frame of `chosen` (place from 1) scanned by several passes (OptiScan): how full the sensor was,
     each colour measured in its own pass, the longest one in which it did not run full. As optiscan/picture/fill.py
     measures a frame, on the passes themselves (frame-N.raw in `out`, before the join); "each" has the exposure of
@@ -59,8 +163,8 @@ def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, 
     the same bars whatever the further passes gave. A frame that cannot be measured is left out. `seen`: the
     preview the frames of a strip are placed by (preview_place), each pass where its own picture lies in it (a
     pass that turned round lies some 80 lines off one that did not); else each pass at the frame's "first_line".
-    `but`: the frames measured already (app/ahead.py)."""
-    said = {}
+    `but`: the frames measured already (app/ahead.py). `model`: the scanner that made the passes."""
+    said, scale = {}, scale_for(model, out)
     for n, f in enumerate(chosen, 1):
         mine = [(i, p) for i, p in enumerate(passes, 1) if p["frame"] == n and not p.get("crossing")]
         if len(mine) < 2 or n in but:
@@ -78,7 +182,8 @@ def own_fills(out: Path, passes: list, chosen: list, width: int, preview: bool, 
                 inside = [max(0, window[0] - at), min(len(lines), window[1] - at), *window[2:]]
                 if inside[1] - inside[0] < 8:
                     raise ValueError("the window is not in the pass")
-                got.append((p["exposure"], fill.measure_samples(fill.window_samples(lines, inside), p["exposure"], "film", EXPOSURES)))
+                exposure = made_at(model, framescan.PREVIEW_DPI if preview else frames.DPI, p["exposure"])
+                got.append((exposure, fill.measure_samples(fill.window_samples(lines, inside), exposure, "film", EXPOSURES, scale)))
                 del lines
         except (OSError, ValueError):
             continue
@@ -186,7 +291,7 @@ def infrared_parts(out: Path, passes: list, width: int) -> None:
         one.tofile(out / (INFRARED_PART % p["frame"]))
 
 
-def infrared_along(out: Path, count: int, width: int) -> dict:
+def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI) -> dict:
     """{frame: lines by which its infrared part lies after its colour part} for the frames of `out` that have both
     (infrared.along_shift: by the holder's bars; a pass the other way, or at another speed, lies a little off)."""
     late = {}
@@ -196,7 +301,7 @@ def infrared_along(out: Path, count: int, width: int) -> dict:
             part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
-        late[n] = infrared.along_shift(one, part)
+        late[n] = infrared.along_shift(one, part, green=frames.shift(dpi)[1])
     return late
 
 
@@ -224,29 +329,34 @@ def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
     return seen
 
 
-def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int = frames.DPI, width: int = frames.WIDTH) -> bool:
+def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int = frames.DPI, width: int = frames.WIDTH,
+                  lines: list | None = None) -> bool:
     """infrared.raw in `out` beside its pass.raw: the infrared parts of the frames (INFRARED_PART, removed here),
     each on the lines its colour part was laid at (`at`, one per frame in order) less the lines it lies late by
-    (`late`); the rest as `base` has it (the scan the frames were added to) or zeros (holes of the file). Nothing
-    is written, and False returned, when no frame has an infrared part: a scan without infrared has no such file."""
-    parts = [(n, out / (INFRARED_PART % n)) for n in range(1, len(at) + 1) if (out / (INFRARED_PART % n)).exists()]
-    if not parts:
-        return False
+    (`late`); the rest as `base` has it (the scan the frames were added to) or zeros (holes of the file). `lines`: how
+    many lines each colour part has; those a frame has no infrared for are 65535 there, clear film, and not what the
+    frame scanned before it at that place left (the 8200i's frames are kept so: Station._frame). Nothing is written,
+    and False returned, when neither a frame nor `base` has infrared: a scan without infrared has no such file."""
+    parts = {n: out / (INFRARED_PART % n) for n in range(1, len(at) + 1) if (out / (INFRARED_PART % n)).exists()}
     whole, size = session.pass_lines(dpi), width * 2
     before = base / infrared.FILE if base is not None else None
     if before is not None and before.exists() and before.stat().st_size == whole * size:
         copy(before, out / infrared.FILE)
+    elif not parts:
+        return False
     with open(out / infrared.FILE, "r+b" if (out / infrared.FILE).exists() else "wb") as dst:
         dst.truncate(whole * size)
-        for n, path in parts:
-            one = np.fromfile(path, dtype="<u2").reshape(-1, width)
-            first = at[n - 1]
+        for n, first in enumerate(at, 1):
+            one = np.fromfile(parts[n], dtype="<u2").reshape(-1, width) if n in parts else np.zeros((0, width), "<u2")
             rows = np.clip(np.arange(len(one)) + late.get(n, 0), 0, len(one) - 1)  # row i of the frame: infrared line i + late
-            lo, hi = max(0, -first), min(len(one), whole - first)
+            block = np.full((max(len(one), lines[n - 1] if lines else 0), width), 65535, dtype="<u2")
+            block[: len(one)] = one[rows]
+            lo, hi = max(0, -first), min(len(block), whole - first)
             if hi > lo:
                 dst.seek((first + lo) * size)
-                dst.write(one[rows[lo:hi]].tobytes())
-            path.unlink()
+                dst.write(block[lo:hi].tobytes())
+            if n in parts:
+                parts[n].unlink()
     return True
 
 
@@ -404,7 +514,8 @@ def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
     forward and backward, wherever in the chain it lies), as a chain of their own. Returns (passes, chosen) of these
     frames alone, the passes numbered anew with their files (frame-N.raw, developed first where only the sensor's
     lines are there) and passes.json, as if only they had been asked for; the files of the other passes (the frame
-    that was being read, crossings) are removed. None, and nothing touched, when no frame is whole or `out` holds no
+    that was being read, crossings) are removed. An infrared pass read whole stays with its frame; one that is not
+    does not take the frame with it. None, and nothing touched, when no frame is whole or `out` holds no
     record of a run cut short. Nothing is sent to the scanner."""
     try:
         about = json.loads((out / "passes.json").read_text())
@@ -413,23 +524,26 @@ def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
         return None
     if not isinstance(about.get("passes"), list) or len(about["passes"]) != len(passes):
         return None
-    of = {}  # frame -> its passes (from 1)
+    of, light = {}, {}  # frame -> its passes (from 1), and its infrared ones: to the join these are crossings
     for n, p in enumerate(passes, 1):
-        if not p.get("crossing") and p.get("pass_of_frame", 0) >= 0:
+        if p.get("infrared") and n in whole:
+            light.setdefault(p["frame"], []).append(n)
+        elif not p.get("crossing") and p.get("pass_of_frame", 0) >= 0:
             of.setdefault(p["frame"], []).append(n)
     frames_kept = [f for f in range(1, len(chosen) + 1) if of.get(f) and all(n in whole for n in of[f])]
     if not frames_kept:
         return None
     place = {f: i for i, f in enumerate(frames_kept, 1)}
-    keep = [n for f in frames_kept for n in of[f]]
-    keep.sort()
+    colour = {n for f in frames_kept for n in of[f]}
+    keep = sorted(colour | {n for f in frames_kept for n in light.get(f, ())})
     files = lambda n: [out / f"frame-{n}.raw", out / f"frame-{n}.json", out / f"frame-{n}-sensor.raw"]  # noqa: E731
     for n in range(1, len(passes) + 1):
         if n not in keep:
             for path in files(n):
                 path.unlink(missing_ok=True)
     develop_whole(out)  # frame-N.raw of the passes kept (the sensor files of the others are gone)
-    if not all((out / f"frame-{n}.raw").exists() for n in keep):
+    keep = [n for n in keep if (out / f"frame-{n}.raw").exists()]
+    if not colour <= set(keep):
         raise OSError("a pass read whole has no frame file")
     for new, n in enumerate(keep, 1):  # down to the numbers free now, the lowest first
         if new != n:

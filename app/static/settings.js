@@ -220,7 +220,18 @@ $("set-update-check").onclick = () => { $("set-version").textContent = "Asking G
 $("set-updates").onchange = () => setPref("updates", $("set-updates").checked);
 $("set-support").onclick = (e) => { e.preventDefault(); link("support"); };
 $("set-repo").onclick = (e) => { e.preventDefault(); link("repo"); };
+// The person sees what the zip will hold and agrees to it before it is written (GET /api/report, support.contents).
+const report = $("report-ask");
 async function reportProblem() {
+  let held;
+  try { held = await fetch("/api/report").then((r) => r.json()); } catch { alert("The editor did not answer"); return; }
+  if (held.error) { alert(held.error); return; }
+  $("report-ask-text").replaceChildren(...held.text.split("\n").filter(Boolean).map((line) => Object.assign(document.createElement("li"), { textContent: line })));
+  if (!report.open) report.showModal();
+}
+$("report-keep").onclick = () => report.close();
+$("report-go").onclick = () => { report.close(); makeReport(); };
+async function makeReport() {
   let out;
   try { out = await fetch("/api/report", { method: "POST", body: "{}" }).then((r) => r.json()); } catch { alert("The editor did not answer"); return; }
   if (out.error) { alert(out.error); return; }
@@ -262,26 +273,31 @@ export function openSettings() {
   drawFolder();
   loadFolder();
 }
-// Infrared (General): only where there is infrared, an OpticFilm 135i connected or a scan of one open (the server
-// says: /api/infrared). With an OpticFilm 135 the two rows are never shown. Kept as "infrared" (on unless switched
-// off) and "infrared_mode" ("toggle" or "separate"); read by scanner.infrared_choice on the server.
+// Infrared (General): only where there is infrared, a scanner with its light connected or a scan with an infrared picture
+// open. With an OpticFilm 135 the rows are never shown. The server says what is offered, the ways this scanner can take
+// it ("modes": none where there is nothing to choose) and what holds when the person chose nothing (/api/infrared,
+// scanner.infrared_choice). Kept as "infrared" (on unless switched off), "infrared_mode" and "infrared_dpi".
+const WAYS = [...$("set-infrared-mode").options];
+let infrared = { offered: false, modes: [] };
 async function drawInfrared() {
-  const rows = [$("set-infrared-row"), $("set-infrared-mode-row")];
+  try { infrared = { offered: false, modes: [], ...(await (await fetch("/api/infrared")).json()) }; } catch (e) { infrared = { offered: false, modes: [] }; }  // no answer: not shown
   $("set-infrared").checked = pref("infrared", true) !== false;
-  $("set-infrared-mode").value = pref("infrared_mode", "toggle") === "separate" ? "separate" : "toggle";
-  $("set-infrared-dpi").value = String([3600, 1800].includes(pref("infrared_dpi", 3600)) ? pref("infrared_dpi", 3600) : 3600);
-  let offered = false;
-  try { offered = (await (await fetch("/api/infrared")).json()).offered === true; } catch (e) { /* no answer: not shown */ }
-  rows[0].hidden = !offered;
-  rows[1].hidden = !offered || !$("set-infrared").checked;
-  showInfraredDpi(offered);
+  const select = $("set-infrared-mode"), ways = WAYS.filter((o) => infrared.modes.includes(o.value)), kept = infrared.modes.includes(infrared.mode);
+  // a way kept from before that this scanner is not asked for: scans go without infrared till another is chosen here
+  if (!kept) ways.unshift(Object.assign(new Option("Choose…", ""), { disabled: true }));
+  select.replaceChildren(...ways);
+  select.value = kept ? infrared.mode : "";
+  $("set-infrared-dpi").value = String(infrared.dpi);
+  showInfrared();
 }
-// the resolution of the separate pass ("infrared_dpi"): shown with that mode only
-function showInfraredDpi(offered = !$("set-infrared-row").hidden) {
-  $("set-infrared-dpi-row").hidden = !offered || !$("set-infrared").checked || $("set-infrared-mode").value !== "separate";
+function showInfrared() {
+  const on = infrared.offered === true && $("set-infrared").checked, mode = $("set-infrared-mode").value;
+  $("set-infrared-row").hidden = infrared.offered !== true;
+  $("set-infrared-mode-row").hidden = !on || !infrared.modes.length || (infrared.modes.length === 1 && infrared.modes[0] === mode);  // one way, and that is the one: nothing to choose
+  $("set-infrared-dpi-row").hidden = !on || !infrared.modes.includes("separate") || mode !== "separate";  // of the separate pass only
 }
-$("set-infrared").onchange = () => { setPref("infrared", $("set-infrared").checked); $("set-infrared-mode-row").hidden = !$("set-infrared").checked; showInfraredDpi(); };
-$("set-infrared-mode").onchange = () => { setPref("infrared_mode", $("set-infrared-mode").value); showInfraredDpi(); };
+$("set-infrared").onchange = () => { setPref("infrared", $("set-infrared").checked); showInfrared(); };
+$("set-infrared-mode").onchange = () => { setPref("infrared_mode", $("set-infrared-mode").value); showInfrared(); };
 $("set-infrared-dpi").onchange = () => setPref("infrared_dpi", Number($("set-infrared-dpi").value));
 $("set-close").onclick = () => dialog.close();
 $("set-keys-defaults").onclick = () => { recording = null; note = ""; setPref("keys", {}); drawKeys(); };

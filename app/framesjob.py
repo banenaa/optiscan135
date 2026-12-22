@@ -16,13 +16,13 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import frames, framescan, meter, session  # noqa: E402
+from optiscan import frames, framescan, meter, models, session  # noqa: E402
 from optiscan.picture import fill, wide  # noqa: E402
 import jsonfile  # noqa: E402  (app/jsonfile.py)
-from joins import (across_window, cut_windows, infrared_across, infrared_along, infrared_parts, join_frames, join_infrared,  # noqa: E402
-                   join_passes, join_preview, own_fills, preview_place)
-from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, fine_step,  # noqa: E402
-                         strip_step, thin)
+from joins import (INFRARED_PART, across_window, cut_windows, infrared_across, infrared_along, infrared_parts, join_frames, join_infrared,  # noqa: E402
+                   join_passes, join_preview, made_at, model_of, own_fills, preview_place, scale_for, station_model, table_level)
+from livepicture import (ALIGN_REACH, ALIGN_ROWS, FINE, FINE_PIXELS, FINE_WIDTH, STRIP_PIXELS, STRIP_WIDTH, film_columns,  # noqa: E402
+                         fine_step, strip_step, thin)
 
 PLAN_SCALE = frames.DPI // meter.PRESCAN_DPI  # lines of a whole pass at 3600 per line of the preview
 
@@ -44,6 +44,7 @@ class FramesJob:
     base: Path | None = None  # the scan the frames are laid over: the frames left out stay as they are there
     kept: np.ndarray | None = None  # its lines
     ahead: object = None  # app/ahead.py: makes the frames while the next ones are scanned
+    notes: list = field(default_factory=list)  # what the person should know of this scan, a sentence each
 
     def __post_init__(self) -> None:
         # ultra: both rows kept, 7200 along
@@ -127,7 +128,7 @@ class FramesView:
     """The passes of a job in the live picture of `station` while they run, and what the station says it is doing."""
 
     def __init__(self, station, job: FramesJob) -> None:
-        self.station, self.job = station, job
+        self.station, self.job, self.model = station, job, station_model(station)
         self.passes, self.chosen = job.passes, job.chosen
         self.count = {f: sum(1 for p in self.passes if p["frame"] == f and not p.get("crossing")) for f in range(1, len(self.chosen) + 1)}
         self.at, self.shown = -1, -1
@@ -141,23 +142,29 @@ class FramesView:
         """The live picture emptied, or filled with the strip as it was scanned before, for the passes to come."""
         s, job = self.station, self.job
         lead = next(p for p in self.passes if not p.get("crossing"))  # the first pass of a frame (a crossing is not one)
+        # the still lines of the run: in `out` once it is over; before that those of the preview the
+        # strip was opened by (a run from the home sensor has none on the disk while it runs)
+        still = [job.out, *([s.scans / job.plan_name] if job.strip and job.plan_name else [])]
+        scale = scale_for(self.model, *still)
         with s._lock:
             s._line_bytes = self.line_bytes
             s._rows, s._fine, s._pending, s._lines, s._back = [], [], bytearray(), 0, None
             s._only = None
             s._revision, s._changes = 0, {"coarse": [], "fine": []}
             s._pass = {"got": 0, "total": sum(p["lines"] for p in self.passes), "of_rows": -(-job.whole // job.k), "frames_total": len(self.chosen),
-                       "dpi": job.dpi, "exposure": lead["exposure"], "start": time.monotonic(), "frame": self.chosen[lead["frame"] - 1]["number"],
+                       "dpi": job.dpi, "exposure": self.made(lead), "start": time.monotonic(), "frame": self.chosen[lead["frame"] - 1]["number"],
                        "line_pixels": job.width, "raw": True}  # at speed 1 the lines come from the sensor files while it runs (raw_window)
             s._raw = {"kind": "frames", "out": job.out, "passes": self.passes, "whole": job.whole, "width": job.width, "dpi": job.dpi,
                       "mirror": job.mirror, "kept": job.kept, "got": [0] * len(self.passes), "joined": False, "wide": job.speed == 1,
-                      "sensor_bytes": self.line_bytes,
-                      # the still lines of the run: in `out` once it is over; before that those of the preview the
-                      # strip was opened by (a run from the home sensor has none on the disk while it runs)
-                      "levels_in": [job.out, *([s.scans / job.plan_name] if job.strip and job.plan_name else [])], "levels": {}}
-            s._hist, s._hist_basis, s._hist_exposure = fill.Histogram(), "film", lead["exposure"]
+                      "sensor_bytes": self.line_bytes, "model": self.model, "levels_in": still, "levels": {}}
+            s._hist, s._hist_basis, s._hist_exposure = fill.Histogram(scale), "film", self.made(lead)
+            s._columns = film_columns(self.model)
             if job.strip:  # the frames come last first: the rows of the whole strip are there from the start and every pass is drawn over them
                 job.fill_up(s._rows, s._fine)
+
+    def made(self, p: dict):
+        """The exposure pass `p` is made with (joins.made_at)."""
+        return made_at(self.model, p.get("dpi", self.job.dpi), p["exposure"])
 
     def close(self) -> None:
         s = self.station
@@ -194,9 +201,9 @@ class FramesView:
                             "colour": next((c for c in (1, 2, 0) if s._only is None or s._only[0][c]), 1)}
             if p["pass_of_frame"] == 0:
                 job.fill_up(s._rows, s._fine, p["at_line"])
-                s._hist_exposure = p["exposure"]
+                s._hist_exposure = self.made(p)
             if s._pass:
-                s._pass["frame"], s._pass["exposure"] = f["number"], p["exposure"]
+                s._pass["frame"], s._pass["exposure"] = f["number"], self.made(p)
 
     def on_data(self, number: int, data: bytes) -> None:
         """The data of a pass at sensor speed 2, as the driver gives it."""
@@ -230,8 +237,8 @@ class FramesView:
             self.shown = number
             with s._lock:
                 if s._pass:
-                    s._pass["frame"], s._pass["exposure"] = self.chosen[self.passes[number]["frame"] - 1]["number"], self.passes[number]["exposure"]
-                    s._hist_exposure = self.passes[number]["exposure"]
+                    s._pass["frame"], s._pass["exposure"] = self.chosen[self.passes[number]["frame"] - 1]["number"], self.made(self.passes[number])
+                    s._hist_exposure = self.made(self.passes[number])
         self.announce(number, lines_in - (self.ends[number - 1] if number else 0))
         self.show_sensor_lines(got_bytes)
 
@@ -299,21 +306,46 @@ def preview_lines(scans: Path, name: str):
         return None
 
 
+def as_made(chosen: list, passes: list) -> list:
+    """The frames with the exposures their passes were made with, where the driver changed one ("asked" in the pass: a
+    135i makes none above its longest, and no preview faster than its holder goes)."""
+    out = []
+    for n, f in enumerate(chosen, 1):
+        mine = sorted((p for p in passes if p["frame"] == n and not p.get("crossing") and p.get("pass_of_frame", 0) >= 0), key=lambda p: p["pass_of_frame"])
+        changed = any("asked" in p for p in mine)
+        out.append({**f, "exposure": mine[0]["exposure"], "sweep": [p["exposure"] for p in mine]} if changed else f)
+    return out
+
+
+def halve_infrared(out: Path, count: int, width: int, late: dict) -> None:
+    """The infrared parts of `out` (INFRARED_PART) made into 1800 dpi as wide.halve makes the colour parts: line y is the
+    mean of what lies on lines 2y and 2y + 1 of the picture. They lie on their colour parts afterwards: `late` is taken up."""
+    for n in range(1, count + 1):
+        path = out / (INFRARED_PART % n)
+        if not path.exists():
+            continue
+        one = np.fromfile(path, dtype="<u2").reshape(-1, width)
+        at = np.clip(np.arange(len(one) + len(one) % 2) + late.get(n, 0), 0, len(one) - 1)
+        pairs = one[at].reshape(-1, 2, width)
+        np.rint(pairs.mean(axis=1, dtype=np.float32)).astype("<u2").tofile(path)
+        late[n] = 0
+
+
 def put_together(job: FramesJob, scans: Path) -> dict:
     """The passes of a job read whole, in job.out, made into one pass.raw: the passes of a frame joined (tools/merge.py), every
     frame at its place, over the pass of job.base where there is one. Returns what scan.json is to say:
     {"about": of the scan, "frames": one a frame, "was": numbers of the frames of the scan before, "again": of those scanned now}."""
-    out, width, chosen, name = job.out, job.width, job.chosen, job.name
+    out, width, chosen, name, model = job.out, job.width, as_made(job.chosen, job.passes), job.name, model_of(job.out)
     # each frame of a strip where its picture lies in the preview that found it, at 7200 as well: every pass there
     # starts where the pass before stopped, a forward one at 7200 after a crossing that may have run backward
     # (a run from home left open has crossings too)
     seen, placed = preview_lines(scans, job.plan_name) if (job.strip or job.opens) and not job.preview else None, False
     ahead = job.ahead.take() if job.ahead else {}  # the frames made while the scan went on, {place: what is said of each}
-    fills = own_fills(out, job.passes, chosen, width, job.preview, job.ultra, job.across, seen, set(ahead))  # before the join removes the passes
+    fills = own_fills(out, job.passes, chosen, width, job.preview, job.ultra, job.across, seen, set(ahead), model)  # before the join removes the passes
     fills.update({n: said["fill"] for n, said in ahead.items() if said["fill"]})
     infrared_parts(out, job.passes, width)  # before the join too: to the join they are crossings
     joined = join_passes(out, job.passes, len(chosen), job.dpi, width, {n: said["said"] for n, said in ahead.items()})
-    infrared_late = infrared_along(out, len(chosen), width)
+    infrared_late = infrared_along(out, len(chosen), width, job.dpi)
     infrared_across(out, len(chosen), width, infrared_late)
     if seen is not None:
         try:
@@ -331,18 +363,22 @@ def put_together(job: FramesJob, scans: Path) -> dict:
     if job.half:  # each frame at 1800 dpi: its pairs of lines averaged, its place and window in those lines
         for n in range(1, len(chosen) + 1):
             wide.halve(out / f"part-{n}.raw", width)
+        halve_infrared(out, len(chosen), width, infrared_late)
         chosen = [{**f, "first_line": f["first_line"] // 2, "window": job.along(f["window"]),
                    **({"cut": job.along(f["cut"])} if f.get("cut") else {})} for f in chosen]
+    lines = [(out / f"part-{n}.raw").stat().st_size // (width * 6) for n in range(1, len(chosen) + 1)]
     said = [{"number": f["number"], "exposure": f["exposure"], "passes": f["sweep"], **j,
              **({"fill": fills[n]} if n in fills else {})} for n, (f, j) in enumerate(zip(chosen, joined), 1)]
     about = {"dpi": job.out_dpi, "exposure": max(f["exposure"] for f in chosen), "mirror": job.mirror,
-             **({"sensor_speed": 1, "averaged": not job.ultra} if job.speed == 1 else {}), **({"halved": True} if job.half else {})}
+             **({"sensor_speed": 1, "averaged": not job.ultra} if job.speed == 1 else {}), **({"halved": True} if job.half else {}),
+             # which scanner made it, and at what level (a 135's scan names neither: it is what a scan is without them)
+             **({} if model is models.OF135 else {"model": model.key, "table_level": table_level(out)})}
     numbers = {f["number"] for f in chosen}
     if job.kept is None:
-        lines = job.along if job.ultra else list  # half resolution has its frames in its own lines already
-        laid = chosen if job.preview else [{**f, "window": lines(across_window(f.get("cut", f["window"]), job.across))} for f in chosen]
+        along = job.along if job.ultra else list  # half resolution has its frames in its own lines already
+        laid = chosen if job.preview else [{**f, "window": along(across_window(f.get("cut", f["window"]), job.across))} for f in chosen]
         join_frames(out, laid, job.out_dpi, width)
-        join_infrared(out, None, [f["first_line"] for f in laid], infrared_late, job.out_dpi, width)
+        join_infrared(out, None, [f["first_line"] for f in laid], infrared_late, job.out_dpi, width, lines)
         said = [{**f, "window": list(g["window"])} for f, g in zip(said, laid)]  # where each frame lies: app/openscan.py's film_numbers
         if not job.preview and name:
             about["of"] = name
@@ -359,7 +395,7 @@ def put_together(job: FramesJob, scans: Path) -> dict:
                else [list(was[f["number"]]["window"]) if f["number"] not in numbers and was.get(f["number"], {}).get("window")  # where the pass before laid it
                      else job.laid_window(f) for f in there])
     late = join_preview(out, chosen, job.base, windows, job.out_dpi, width, placed=placed)
-    join_infrared(out, job.base, [f["first_line"] - s for f, s in zip(chosen, late)], infrared_late, job.out_dpi, width)
+    join_infrared(out, job.base, [f["first_line"] - s for f, s in zip(chosen, late)], infrared_late, job.out_dpi, width, lines)
     new = {f["number"]: {**f, "late_lines": s} for f, s in zip(said, late)}
     said = [{**(new.get(f["number"]) or {**was.get(f["number"], {"number": f["number"], "exposure": before.get("exposure", 1)}), "kept": True}),
              "window": list(w)} for f, w in zip(there, windows)]

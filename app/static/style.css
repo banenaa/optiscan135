@@ -27,6 +27,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); c
 .card img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .card span { position: absolute; left: 3px; bottom: 1px; font-size: 11px; text-shadow: 0 0 3px #000; }
 .card.on { border-color: var(--accent); }
+.card i { position: absolute; right: 3px; bottom: 1px; font-size: 10px; font-style: normal; color: var(--dim2); text-shadow: 0 0 3px #000; }  /* no infrared */
 h2 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); margin: 14px 0 8px; }
 section { padding-bottom: 8px; border-bottom: 1px solid var(--line-soft); }
 #controls > * { flex: none; }  /* a section keeps its height: the column scrolls instead of squeezing text over the lines */
@@ -59,6 +60,8 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px;
 .pack .f { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .pack b { flex: 1; min-width: 0; font-weight: 600; color: #fff; text-align: center; white-space: nowrap; }
 .pack button { padding: 0 6px; line-height: 18px; min-width: 28px; flex: none; }
+#base-note { font-size: 11px; }
+#base-note[hidden] { display: none; }
 footer { display: flex; justify-content: space-between; align-items: center; padding-top: 10px; }
 #saved { color: var(--dim); min-width: 0; flex: 1; margin-right: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .text { user-select: text; white-space: normal; overflow-wrap: anywhere; margin: 4px 0; }
@@ -313,6 +316,7 @@ body:has(#tabs) #app.bare { height: 100vh; }
 #sc-msg[hidden] { display: none; }
 #sc-slot #sc-activity { margin: 0; padding: 0; background: none; border: 0; }
 #sc-slot .act-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#sc-slot #sc-activity:is([data-stage="loading"], [data-stage="ejecting"]) .act-text { white-space: normal; }  /* what to do with the holder is read whole */
 /* places of fixed height for what comes and goes in the column: the folder of the pass, the sharpness line */
 #sc-where { height: 1.4em; margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #sc-where.empty { visibility: hidden; }
@@ -328,6 +332,8 @@ body:has(#tabs) #app.bare { height: 100vh; }
 button.primary:not(:disabled), #ex-go:not(:disabled) { background: var(--accent2); border-color: var(--accent-line); color: #fff; }
 button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: var(--accent); }
 #sc-status { display: flex; gap: 12px; min-width: 0; }
+#sc-status .yn { flex: none; white-space: nowrap; }
+#app.by-hand #sc-status { gap: 6px; }  /* "8200i Ai" beside them on the one line */
 #sc-status .model { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; align-self: center; }
 /* the options of the pass, three to a line, a label over each */
 #sc-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 4px 0 2px; }
@@ -338,7 +344,7 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-options .wide { grid-column: 1 / -1; }
 #sc-options .seg { display: flex; }
 #sc-options .seg button { flex: 1 1 0; min-width: 0; height: 26px; justify-content: center; text-align: center; }
-/* an 8200i (scanner.js applyHand): the frame in the window */
+/* an 8200i or 8300i (scanner.js applyHand): the frame in the window */
 #app:not(.by-hand) #sc-hand, #app.by-hand :is(#sc-eject, #sc-frames, #sc-dpi-label, #sc-preview-head, #sc-preview-row) { display: none !important; }
 #sc-hand-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 2px; }
 #sc-hand-options > label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -348,6 +354,7 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-hand-options :is(select, input) { box-sizing: border-box; width: 100%; min-width: 0; height: 26px; padding: 0 4px; }
 /* the footer says whether the corrections are saved: of no use where none are made */
 #app:is(.tab-scan, .tab-cut, .tab-export) footer { display: none; }
+#app:is(.tab-scan, .tab-cut, .tab-export) #base-note { display: none; }
 /* the fill of every frame, two to a line */
 #q-sets { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; grid-template-rows: auto repeat(3, calc(1.35em + 6px)); }  /* room for six frames, there or not: the table under it stays where it is */
 .q-set.empty { opacity: .35; pointer-events: none; }
@@ -427,10 +434,12 @@ button.primary:hover:not(:disabled), #ex-go:hover:not(:disabled) { background: v
 #sc-frames-note:has(+ #sc-replace:not([hidden])) { display: none; }  /* the warning takes its place: Scan under it does not move */
 #sc-replace[hidden] { display: none; }
 .frame-row.scanned .pick::after { content: "\2022"; color: #e0b070; margin-left: 1px; }
-#project-ask, #closing-ask { width: 420px; max-width: calc(100vw - 40px); box-sizing: border-box; padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
-#project-ask::backdrop, #closing-ask::backdrop { background: rgba(0, 0, 0, .45); }
-#project-ask h3, #closing-ask h3 { margin: 0 0 6px; }
-#project-ask .note, #closing-ask .note { color: var(--text); font-size: 13px; }
+#project-ask, #closing-ask, #report-ask { width: 420px; max-width: calc(100vw - 40px); box-sizing: border-box; padding: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+#project-ask::backdrop, #closing-ask::backdrop, #report-ask::backdrop { background: rgba(0, 0, 0, .45); }
+#project-ask h3, #closing-ask h3, #report-ask h3 { margin: 0 0 6px; }
+#project-ask .note, #closing-ask .note, #report-ask .note { color: var(--text); font-size: 13px; }
+#report-ask-text { margin: 8px 0; padding: 8px 8px 8px 24px; max-height: 40vh; overflow-y: auto; font-size: 12px; overflow-wrap: anywhere; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; user-select: text; -webkit-user-select: text; }
+#report-ask-text li + li { margin-top: 4px; }
 #project-ask .err { color: #e8a0a0; }
 #project-ask #project-delete, #closing-ask #closing-go { flex: none; }
 #project-ask #project-keep, #closing-ask #closing-keep { flex: 1; }
@@ -464,5 +473,5 @@ body > #busy::before { content: ""; display: inline-block; width: 8px; height: 8
 #cell-tags.away { opacity: 0; transition: none; }
 #cell-tags.off, #compass.off { display: none; }
 
-/* ---- Infrared (settings, General): the two rows are there only for an OpticFilm 135i (settings.js drawInfrared) ---- */
+/* ---- Infrared (settings, General): the rows are there only where there is infrared, never for an OpticFilm 135 (settings.js drawInfrared) ---- */
 #set-infrared-row[hidden], #set-infrared-mode-row[hidden], #set-infrared-dpi-row[hidden] { display: none; }

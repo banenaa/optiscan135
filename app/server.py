@@ -30,7 +30,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from optiscan import atomic, frames  # noqa: E402
+from optiscan import atomic, frames, models  # noqa: E402
 from optiscan.picture import chain, defects, infrared  # noqa: E402
 import desktop  # noqa: E402  (app/desktop.py)
 import dust  # noqa: E402  (app/dust.py)
@@ -49,6 +49,7 @@ TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".s
 
 BODY_LIMIT = 1 << 20  # largest JSON body a request may carry
 MARKS_LIMIT = 32 << 20  # and the one with the dust marks of a frame (PUT /api/dust/marks/N): every point of every stroke
+PAGE_ERROR_LIMIT = 16 << 10  # and one with an error of the page (POST /api/page-error)
 
 
 def kept(query: dict) -> dict:
@@ -96,10 +97,20 @@ def look_chosen() -> str:
 
 def infrared_offer(model: str | None, scan) -> dict:
     """What the settings show of infrared (scanner.infrared_choice): "offered" when the connected scanner has the
-    infrared light (the OpticFilm 135i) or the open scan has an infrared picture; never for an OpticFilm 135 alone."""
-    choice = scanner.infrared_choice(scanner.SCANS, model or "")
+    infrared light (`model`, its name in the snapshot, also a simulated one's) or the open scan has an infrared picture;
+    never for an OpticFilm 135 alone."""
+    choice = scanner.infrared_choice(scanner.SCANS, (model or "").removesuffix(" (simulated)"))
     has = scan is not None and infrared.stored(scan.dir, scan.width, scan.pass_lines() if (scan.dir / "pass.raw").exists() else 0) is not None
-    return scanner.infrared_choice(scanner.SCANS) if has else choice  # with such a scan open the choice is told whatever is connected
+    return scanner.infrared_choice(scanner.SCANS) if has and not choice["offered"] else choice  # with such a scan open the choice is told whatever is connected
+
+
+def without_infrared(scan) -> dict:
+    """{"no_infrared": the numbers on the film of the frames whose infrared pass was asked for and not made} of a scan of
+    frames fed by hand (scan.json, Station._frame), for the page to say so; {} for any other scan."""
+    if not scan.by_hand:
+        return {}
+    listed = jsonfile.read(scan.dir / "scan.json").get("frames")
+    return {"no_infrared": [f.get("number") for f in listed if isinstance(f, dict) and f.get("infrared") == "missing"] if isinstance(listed, list) else []}
 
 
 def lines_in(out: Path) -> None:
@@ -149,13 +160,13 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, obj, status: int = 200):
         self.send(json.dumps(obj).encode(), "application/json", status)
 
-    def body(self) -> dict:
-        """The JSON object a request carries ({} for none)."""
+    def body(self, most: int = BODY_LIMIT) -> dict:
+        """The JSON object a request carries ({} for none), of `most` bytes at the longest."""
         try:
             length = int(self.headers.get("Content-Length", 0))
         except ValueError:
             raise ValueError("bad Content-Length") from None
-        limit = MARKS_LIMIT if self.command == "PUT" and urlparse(self.path).path.startswith("/api/dust/marks/") else BODY_LIMIT
+        limit = MARKS_LIMIT if self.command == "PUT" and urlparse(self.path).path.startswith("/api/dust/marks/") else most
         if length < 0 or length > limit:
             self.close_connection = True  # the body is not read: the connection cannot be reused
             raise BodyTooLarge(f"the body must be 0 to {limit} bytes")
@@ -217,11 +228,23 @@ class Handler(BaseHTTPRequestHandler):
         """One of the project's own pages in the person's browser."""
         return self.json({"ok": True}) if support.open_link(str(self.body().get("which"))) else self.json({"error": "no such link"}, 400)
 
+    def report_contents(self, query: dict):
+        """What the zip of `report` would hold now, for the page to show before it is made."""
+        return self.json(support.contents(scanner.SCANS))
+
     def report(self, query: dict):
         """A zip for an issue, shown in the Finder; nothing is sent."""
-        path = support.report(Handler.station.snapshot())
+        path = support.report(Handler.station.snapshot(), scans=scanner.SCANS)
         support.reveal(path)
         return self.json({"path": folder_text(path), "name": path.name})
+
+    def page_error(self, query: dict):
+        """An error of the page's JavaScript, for the log: {"message", "where", "stack"} (support.page_error)."""
+        try:
+            said = self.body(PAGE_ERROR_LIMIT)
+        except BodyTooLarge as e:  # answered here: reply_error would write each one into the log
+            return self.json({"error": str(e)}, 413)
+        return self.json({"written": support.page_error(said)})
 
     def film(self, query: dict):
         film = self.body().get("film")
@@ -239,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
         if scan is None:
             return self.json({"error": "no scan"}, 503)
         if parts[1:] == ["scan"] and method == "GET":
-            return self.json(scan.info())
+            return self.json({**scan.info(), **without_infrared(scan)})
         if method == "PUT" and query.get("scan", scan.dir.name) != scan.dir.name:  # a correction made on the scan that was open before
             return self.json({"error": f"another scan is open: {scan.dir.name}"}, 409)
         # a frame that can be shown (Scan.info) answers what the Edit window asks of it while the others are made
@@ -385,6 +408,13 @@ class Handler(BaseHTTPRequestHandler):
             out["dust"] = scan.export_dust
         return self.json(out)
 
+    @staticmethod
+    def asked(what: str, options: dict | None = None) -> dict | None:
+        """A job of the scanner asked for, with its options, into the log (support.note): what the person chose is said
+        nowhere else once the program is closed. Returns the options."""
+        support.note(f"asked: {what}" + (f" {json.dumps(options)}" if options else ""))
+        return options
+
     def scanner_route(self, method: str, parts: list, query: dict):
         station = self.station
         if method == "GET" and parts == []:
@@ -407,11 +437,16 @@ class Handler(BaseHTTPRequestHandler):
             body = rows.astype("<u2").tobytes()
             return self.send(body, "application/octet-stream",
                              headers={"X-First": first, "X-Rows": len(rows), "X-Width": rows.shape[1], "X-Revision": revision})
+        if method == "GET" and parts == ["hand"]:  # the pass of a scanner fed by hand under way, at 300 dpi (scanner.HandPicture)
+            picture, first, rows = station.hand_rows(int(query.get("id", 0)), int(query.get("since", 0)))
+            return self.send(rows.astype("<u2").tobytes(), "application/octet-stream",
+                             headers={"X-Id": picture.id if picture else 0, "X-First": first, "X-Rows": len(rows), "X-Width": rows.shape[1]})
         if method == "POST" and len(parts) == 1:
             if parts[0] == "cancel":  # {"eject": true}: the holder comes out after the stopped pass (the Eject button)
-                station.cancel(eject=(self.body() or {}).get("eject") is True)
+                station.cancel(eject=(self.asked("cancel", self.body()) or {}).get("eject") is True)
                 return self.json(station.snapshot(), 202)
             if parts[0] == "new-strip":  # the scan open is put away too: the windows start empty
+                self.asked("new-strip")
                 if not station.new_strip():
                     return self.json({"error": "The scanner is busy: try again when it is done."}, 409)
                 Handler.scan = Handler.early = None
@@ -422,23 +457,26 @@ class Handler(BaseHTTPRequestHandler):
                 options = self.body()
                 if isinstance(options, dict) and "mirror" not in options:  # another program (NegPy): the side chosen last here
                     options["mirror"] = handover.last_side(station.scans)
-                accepted = station.scan(options)
+                accepted = station.scan(self.asked("scan", options))
             elif parts[0] == "frames":
                 options = self.body()
                 if isinstance(options, dict) and "mirror" not in options and scanner.plain_name(options.get("name")):
                     found = handover.side(station.scans / options["name"])  # the frames lie as on their preview
                     options["mirror"] = handover.last_side(station.scans) if found is None else found
-                accepted = station.scan_frames(options)
-            elif parts[0] == "frame":  # an 8200i: the frame the holder was pushed to (Station.frame)
+                accepted = station.scan_frames(self.asked("frames", options))
+            elif parts[0] == "frame":  # an 8200i or 8300i: the frame the holder was pushed to (Station.frame)
                 options = self.body()
                 if not isinstance(options, dict):
                     return self.json({"error": "Which resolution?"}, 400)
                 options.setdefault("mirror", handover.last_side(station.scans, hand=True))
-                accepted = station.frame(options)
+                accepted = station.frame(self.asked("frame", options))
             elif parts[0] in jobs:
+                self.asked(parts[0])
                 accepted = jobs[parts[0]]()
             else:
                 return self.json({"error": "not found"}, 404)
+            if not accepted:
+                support.note(f"{parts[0]}: not taken, the scanner is busy")
             return self.json(station.snapshot(), 202 if accepted else 409)
         return self.json({"error": "not found"}, 404)
 
@@ -858,7 +896,9 @@ PROGRAM = {
     ("POST", "reveal"): lambda h, query: h.reveal(h.body()),
     ("GET", "update"): lambda h, query: h.json(support.check_update(force=query.get("force") == "1")),  # the newest release on GitHub against this program
     ("POST", "link"): Handler.link,
+    ("GET", "report"): Handler.report_contents,
     ("POST", "report"): Handler.report,
+    ("POST", "page-error"): Handler.page_error,
     ("GET", "calibration"): lambda h, query: h.json(h.calibration()),
     ("POST", "calibration", "from-scan"): lambda h, query: h.calibrate_from(h.body()),
     ("POST", "film"): Handler.film,
@@ -882,8 +922,29 @@ def editor(station, port: int = 0) -> Server:
     moves.percent = moves.FAST_PERCENT  # and at the commands' top speed (before 2026-12-11 the app's were at the vendor's 80 %)
     station.on_lines_in = lines_in
     station.awake = desktop.Awake().keep
+    station.note = support.note  # every message of the station into the log file
     Handler.station = station
     return Server(("127.0.0.1", port), Handler)
+
+
+SIMULATED = {"135": "SimulatedDriver", "135i": "SimulatedDriver135i", "8200i": "SimulatedDriver8200i", "8300i": "SimulatedDriver8300i"}  # of app/simulated.py
+
+
+def simulation(model: str, pass_raw: Path, preview_raw: Path | None = None):
+    """A maker of drivers for a Station (scanner.Station, make_driver) that simulates `model` (a key of SIMULATED) on the
+    stored pass. LookupError when app/simulated.py has no such driver. The models whose holder is pushed by hand take
+    their preview from the same pass and have no way back to wait for."""
+    kind = getattr(simulated, SIMULATED[model], None)
+    if kind is None:
+        raise LookupError(f"there is no simulated {model} here: app/simulated.py has no {SIMULATED[model]}")
+    if model in models.BY_HAND:
+        return lambda report: kind(pass_raw, report=report)
+
+    def make(report):
+        driver = kind(pass_raw, report=report, preview_raw=preview_raw)
+        driver.return_seconds = 8.0
+        return driver
+    return make
 
 
 def main(argv=None) -> int:
@@ -892,8 +953,8 @@ def main(argv=None) -> int:
     parser.add_argument("--mirror", action="store_true", help="the film lay the other side up (for a scan without scan.json)")
     parser.add_argument("--port", type=int, default=8135)
     parser.add_argument("--simulate", type=Path, metavar="PASS_RAW", help="no scanner: replay this stored pass instead")
-    parser.add_argument("--simulate-model", choices=("135", "8200i"), default="135",
-                        help="with --simulate: the scanner simulated; 8200i takes its frames from the stored pass")
+    parser.add_argument("--simulate-model", choices=tuple(SIMULATED), default="135",
+                        help="with --simulate: the scanner simulated; an 8200i and an 8300i take their frames from the stored pass")
     parser.add_argument("--simulate-preview", type=Path, metavar="PASS_RAW", help="with --simulate: the stored 300 dpi pass that a Preview replays")
     parser.add_argument("--scans", type=Path, metavar="DIR", help="keep and list the scans in this folder instead of the default scans folder (scanner.SCANS, OPTISCAN_SCANS) (for a simulation: its scans are copies)")
     args = parser.parse_args(argv)
@@ -905,13 +966,11 @@ def main(argv=None) -> int:
         if not args.simulate.is_file():
             print(f"no such file: {args.simulate}", file=sys.stderr)
             return 2
-        def make(report):
-            if args.simulate_model == "8200i":
-                return simulated.SimulatedDriver8200i(args.simulate, report=report)
-            driver = simulated.SimulatedDriver(args.simulate, report=report, preview_raw=args.simulate_preview)
-            driver.return_seconds = 8.0
-            return driver
-        station = scanner.Station(make, scanner.SCANS)
+        try:
+            station = scanner.Station(simulation(args.simulate_model, args.simulate, args.simulate_preview), scanner.SCANS)
+        except LookupError as e:
+            print(e.args[0], file=sys.stderr)
+            return 2
     else:
         station = scanner.Station(scans=scanner.SCANS)
     server = editor(station, args.port)

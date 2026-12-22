@@ -71,6 +71,9 @@ let sensor = null, pointer = null, drag = null, navDrag = null, raf = 0, clickZo
 
 // Lines of the pass between two rows of the scanner's fine picture (app/livepicture.py, fine_step), and of the raw
 // picture of an open scan (app/openscan.py, table_jpg): the same.
+// The frame of a scanner fed by hand is another live picture (scanner.js, showHand): 300 dpi both ways, all there is to see
+// while the pass runs, shown whole.
+const handPass = (s) => (s.hand_picture ? { dpi: 300, fine_step: 1, line_pixels: s.hand_picture.of_rows, raw: false, hand: s.hand_picture.dpi } : null);
 const fineStep = (dpi) => Math.max(1, Math.floor(Math.max(1, Math.floor((43 * dpi) / 3600)) / 4));
 function findSource() {
   const c = $("live");
@@ -78,7 +81,7 @@ function findSource() {
   if (box.classList.contains("living") && c?.isConnected && c.width > 1 && c.height > 1) {
     const p = snapPass || {}, dpi = p.dpi || 3600, kl = p.fine_step || fineStep(dpi), pixels = p.line_pixels || 5184;
     next = { key: `live|${passes}`, live: true, el: c, W: c.width, H: c.height, kl, kp: Math.ceil(pixels / c.width), dpi,
-      lines: p.frames_total || !p.total ? c.height * kl : Math.min(p.total, c.height * kl), total: p.frames_total ? 0 : p.total || 0, pixels, raw: p.raw !== false };
+      lines: p.frames_total || !p.total ? c.height * kl : Math.min(p.total, c.height * kl), total: p.frames_total ? 0 : p.total || 0, pixels, raw: p.raw !== false, hand: p.hand || 0 };
   } else if (info?.ready && stripImg.complete && stripImg.naturalWidth && (stripImg.getAttribute("src") || "").includes("look=raw")) {
     const W = stripImg.naturalWidth, H = stripImg.naturalHeight, dpi = info.dpi || 3600;
     const lines = info.lines || cutInfo?.lines || H * fineStep(dpi), pixels = info.pixels || cutInfo?.pixels || 5184;
@@ -96,8 +99,8 @@ function findSource() {
     if (src && src.key === kept?.key) ({ mode, cx, cy } = kept);
     else if (src && was?.view && sameStrip(was, src)) ({ mode, cx, cy } = was.view);
     else if (!(src && was && !was.view && sameStrip(was, src))) {
-      mode = "width"; cx = 0.5; cy = 0;
-      if (src && !src.live) goAt = 0;  // a scan just opened starts at its first frame, not at the empty end of the holder
+      mode = src?.hand ? "whole" : "width"; cx = 0.5; cy = 0;
+      if (src && !src.live) goAt = was?.hand ? 1 : 0;  // a scan just opened starts at its first frame, not at the empty end of the holder; a film fed by hand at the frame just added
     }
     // else another picture of the same lines (the pass just read opened as a scan, a preview frame by frame over the
     // preview before): the view stays at the size and place it had
@@ -147,6 +150,12 @@ async function readScan() {
 
 // A pass of few lines has no grain to show: said where the size of the pass is.
 function describe() {
+  if (src.hand) {
+    $("sv-name").textContent = `${src.hand} dpi · shown at 300 while it is scanned`;
+    $("sv-name").title = `The frame in the window as the scanner reads it, raw: a negative stays a negative. It is shown at 300 dpi till the pass is over, then the scan at ${src.hand} dpi takes its place. ${HANDS}`;
+    $("sv-loupe-on").title = "Loupe: a window by the pointer over the large picture shows the place under it closer. While a frame is scanned there is no more than 300 dpi to see";
+    return;
+  }
   const few = src.dpi < 1000, twelve = Math.round(3600 / src.dpi);
   const size = `${src.pixels} × ${src.total || src.lines}`;
   $("sv-name").textContent = `${src.dpi} dpi · ${size}${few ? " · preview" : ""}`;
@@ -452,7 +461,7 @@ window.addEventListener("optiscan:live", (e) => {
 });
 window.addEventListener("optiscan:snapshot", (e) => {
   const s = e.detail || {};
-  busy = !!s.busy; snapPass = s.pass || null;
+  busy = !!s.busy; snapPass = (s.by_hand ? handPass(s) : s.pass) || null;
   const c = $("live"), living = box.classList.contains("living") && !!c?.isConnected;
   if (living !== !!src?.live || (living && (c.width !== src.W || c.height !== src.H))) findSource();
   else if (src?.live) { Object.assign(src, { raw: snapPass?.raw !== false }); note(); }

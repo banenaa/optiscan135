@@ -23,14 +23,14 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import atomic, framefind, frames  # noqa: E402
+from optiscan import atomic, editor8200i, framefind, frames, meter, models  # noqa: E402
 from optiscan.picture import chain, colour, crop, defects, detail, develop, fill, negative, noise, sharpness, stripes  # noqa: E402
-import handover  # noqa: E402  (app/handover.py)
+import joins  # noqa: E402  (app/joins.py)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 import orient  # noqa: E402  (app/orient.py)
 import scanner  # noqa: E402  (app/scanner.py)
 from exports import Exports  # noqa: E402  (app/exports.py)
-from joins import CUT_FILE  # noqa: E402  (app/joins.py)
+from joins import CUT_FILE  # noqa: E402
 from projects import folder_text, link_inside, linked  # noqa: E402  (app/projects.py)
 
 STRIP_PIXELS = 43  # every 43rd pixel of the sensor: 120 wide
@@ -44,6 +44,9 @@ CACHE_VERSION = 7  # of the cached previews, strip and meta: 3 = streaks of the 
 UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, EOFError)  # what reading a file of the cache raises when it is empty, cut short or something else
 HOLDER = 0.15      # the grey of the holder in the strip, encoded
 MAX_FRAMES = 40
+OTHER_CACHE = 1    # in the names of the cache files of a scan another model than the 135 made: of what is made there with the model's own numbers (Scan.other)
+EXPOSURE_APART = 1.5  # times off the light of the frames there are now at which the exposure kept with a film that comes frame by frame is no longer theirs (Scan._hand_numbers)
+BASE_MOVED = "The new frame changed what is known of the film's base: every frame is developed by it now."
 MOST_TRIM = 10          # per cent a side: the most Auto crop takes off on top of what it finds
 
 
@@ -84,12 +87,36 @@ def scanned(data, windows) -> list:
     return kept or list(windows)
 
 
-def found_windows(samples, data, dpi: int, width: int, holder: str = "auto", positive: bool = False) -> tuple:
+def listed_windows(data, listed: list, dpi: int, holder: str = "auto") -> tuple:
+    """found_windows for a scan whose holder is pushed by hand (models.BY_HAND): each frame was scanned by itself and
+    lies where scan.json says (`listed`, its frames; a preview is one frame and lists none), so nothing is looked
+    for: a search for the 135's holder took the bars between such frames for gaps and cut elsewhere. An entry
+    without its window (before 2026-12-19) stands for one of as many equal blocks of lines as there are frames, as
+    editor8200i.as_pass laid it: bars of holder before and after, and what is not holder across."""
+    count = max(1, len(listed))
+    each, windows = data.shape[0] // count, []
+    for i in range(count):
+        told = listed[i].get("window") if i < len(listed) and isinstance(listed[i], dict) else None
+        if not (isinstance(told, list) and len(told) == 4 and all(isinstance(v, (int, float)) for v in told)
+                and 0 <= told[0] < told[1] and 0 <= told[2] < told[3] <= data.shape[1]):
+            film = np.flatnonzero((data[i * each + each // 4 : (i + 1) * each - each // 4 : 16] != editor8200i.HOLDER).any(axis=(0, 2)))
+            told = [i * each + editor8200i.BAR, (i + 1) * each - editor8200i.BAR - max(frames.shift(dpi)),
+                    *((film[0], film[-1] + 1) if len(film) else (0, data.shape[1]))]
+        if told[0] < data.shape[0]:
+            windows.append(tuple(int(v) for v in told))
+    windows = within(windows, data.shape[0], dpi)
+    return windows, {"holder": "hand", "chosen": holder, "fallback": False, "grid": False, "holes": None, "confidence": 1.0, "notes": [],
+                     "frames": [{"start": "scan", "end": "scan", "confidence": 1.0} for _ in windows], "count": len(windows),
+                     "label": f"Scanned frame by frame · {len(windows)} frame{'' if len(windows) == 1 else 's'}"}
+
+
+def found_windows(samples, data, dpi: int, width: int, holder: str = "auto", positive: bool = False, model=models.OF135) -> tuple:
     """(windows, about): the frames of a pass found by the picture (framefind.frame_windows: the six windows of
     frames.find_windows with the strip holder, as before; the frames as found with another holder; frames.find_windows
     where nothing is found), those the pass has lines for (`scanned`). `about` is framefind's, its "frames" (start,
-    end, confidence) for the windows kept, with "count" and "label" (what the page shows: "Strip holder · 6 frames")."""
-    found, about = framefind.frame_windows(samples, dpi, width, holder, not positive)
+    end, confidence) for the windows kept, with "count" and "label" (what the page shows: "Strip holder · 6 frames").
+    `model`: the scanner that made the pass (meter.frame_windows)."""
+    found, about = meter.frame_windows(samples, dpi, width, holder, not positive, model)
     windows = scanned(data, found)
     marks = about.get("frames") or []
     kept = [marks[found.index(w)] if w in found and found.index(w) < len(marks) else None for w in windows]
@@ -220,7 +247,12 @@ def film_head(pictures, strip: dict | None, positive: bool, each=map) -> dict | 
     if strip and strip.get("auto"):
         return develop.measure([], strip, False, auto=True)
     pics = list(each(negative.film_only, pictures))
-    low, high = negative.levels(pics)
+    return head_of(*negative.levels(pics), pics, each)
+
+
+def head_of(low, high, pics: list, each=map) -> dict:
+    """The numbers of a negative whose densest place and base are `low` and `high`, with no frame in them yet; the
+    exposure from its pictures `pics` (negative.film_only of them)."""
     low = np.minimum(low, np.asarray(high) / 2.0)
     out = {"auto": True, "low": np.asarray(low).tolist(), "high": np.asarray(high).tolist(), "balance": develop.film_balance(low, high).tolist()}
     as_read = list(each(lambda p: develop.as_picture(develop.auto_density(p, out)), pics))
@@ -237,6 +269,7 @@ class Superseded(Exception):
     """A newer request of the same kind came while this picture was rendered: nobody waits for it."""
 
 
+STALE = re.compile(r"(?:preview-\d+-|meta-|strip-|sharpness-\d+|noise-\d+|gains|auto-crop)")
 CROPS_KEPT = 48 << 20  # bytes of full-size crops kept in memory (Scan.detail_crop): a place looked at again costs nothing
 PRUNED = re.compile(r"^(?:preview-\d+-|meta-|strip-|sharpness-\d+|noise-\d+|table-).*?-w([0-9a-f]{8})(?=[-.])")  # the cache files of one cut
 
@@ -289,6 +322,11 @@ class Scan(Exports):
         self.dropped = False  # replaced while it was opened: the rest of the opening is not done (Dropped)
         self.first: list = []  # the frames to measure and show first: those whose windows the person just changed
         self.film = self._film()
+        self.model = joins.model_of(directory)
+        self.by_hand = self.model.key in models.BY_HAND  # frame by frame, the holder pushed by hand: the pixels across are lines of its carriage
+        self.scale = joins.scale_for(self.model, directory)  # what the samples are reckoned with for how full the scale was
+        self.other = "" if self.model is models.OF135 else f"-{self.model.key}v{OTHER_CACHE}"  # in the names of its cache files
+        self.base = self.base_moved = None  # by hand: the film's own ends (joins.film_base), and whether this opening moved them
         self.cache = directory / "app-cache"
         self.lock = threading.RLock()  # the settings and who turned a frame; taken again by the turn that writes both
         self.ready, self.error, self.stage, self.done, self.total = False, None, "starting", 0, 0
@@ -322,6 +360,7 @@ class Scan(Exports):
         self.export_saved: list = []  # of the last export with OptiSave: the frames written smaller
         self.export_dust = {"repaired": [], "unrepaired": []}  # of the last export: the frames whose dust was repaired, and those where it could not be
         self.calibration, self.bad_columns, self.ckey = self._calibration()
+        self.ckey += self.other
         self.ckey_columns = self.ckey  # the part of the key a preview of one window depends on, with the side (_donors)
         self.cut = self._read_cut()
         self.ckey_cut = "%08x" % zlib.crc32(json.dumps(self.cut).encode()) if self.cut else None
@@ -384,9 +423,9 @@ class Scan(Exports):
         return n if isinstance(n, (int, float)) and not isinstance(n, bool) and n > 0 else None
 
     def _own_dpi(self) -> int | None:
-        """The dpi pass.json gives for a scan of an OpticFilm 8200i (scan.json "model"), whose frames are not a 135's
-        whole pass that the line count tells the dpi of (app/scanner.py Station._frame); None for any other scan."""
-        if jsonfile.read(self.dir / "scan.json").get("model") != "8200i":
+        """The dpi pass.json gives for a scan of an OpticFilm 8200i or 8300i (scan.json "model"), whose frames are not a
+        135's whole pass that the line count tells the dpi of (app/scanner.py Station._frame); None for any other scan."""
+        if not self.by_hand:
             return None
         dpi = jsonfile.read(self.dir / "pass.json").get("dpi")
         return dpi if isinstance(dpi, int) and not isinstance(dpi, bool) and dpi > 0 else None
@@ -414,23 +453,29 @@ class Scan(Exports):
         exposure, sweep, own = passes.get(n, (self.used, [], None))
         # scan.json may be someone else's file: a stored fill is passed on only with the three channels the scanner writes
         named = lambda chs: isinstance(chs, list) and [c.get("name") if isinstance(c, dict) else None for c in chs] == list(fill.CHANNELS)  # noqa: E731
-        if isinstance(own, dict) and named(own.get("channels")) and len(own.get("each") or ()) == 3:
+        ours = lambda own: own.get("line_gain") in (None, list(self.scale.line_gain))  # noqa: E731  (a 135i's reckoned by the 135's numbers, before 2026-12-22, is not)
+        if isinstance(own, dict) and named(own.get("channels")) and len(own.get("each") or ()) == 3 and ours(own):
             return {**own, "passes": sweep}  # each colour as measured in its own pass (joins.own_fills)
-        if handover.by_hand(self.dir):  # an 8200i's samples: open light is the top of the scale (its preview has exposure 1)
-            exposure, basis = None, "level"
-        else:
-            basis = "film"
-        out = fill.measure_samples(fill.window_samples(data, self.windows[n - 1]), exposure, basis, scanner.EXPOSURES)
+        out = fill.measure_samples(fill.window_samples(data, self.windows[n - 1]), *self._reckoned(exposure), scanner.EXPOSURES, self.scale)
         if len(sweep) > 1:
             out["passes"] = sweep
         return out
 
+    def _reckoned(self, exposure) -> tuple:
+        """(exposure, basis) as optiscan/picture/fill.py takes them for the samples of this scan made at `exposure`."""
+        if self.by_hand:  # an 8200i's samples: open light is the top of the scale (its preview has exposure 1)
+            return None, "level"
+        return joins.made_at(self.model, self.dpi, exposure), "film"
+
     def _calibration(self):
         """(the stored calibration of the scanner, its bad columns per colour, the cache key): the file SCANS/scanner-calibration.json
-        when it is for lines of this pass's width and names at least one column; otherwise (None, [[], [], []], "")."""
+        when it is of the model that made this pass, for lines of its width, and names at least one column; otherwise
+        (None, [[], [], []], ""). A frame scanned by hand is turned: no pixel of the sensor is a column of it."""
         none = (None, [[], [], []], "")
         doc = defects.load(scanner.SCANS / scanner.CALIBRATION_FILE)
         if not doc or doc.get("width") != self.width or self.width != defects.WIDTH:
+            return none
+        if self.by_hand or defects.model_of(doc) != self.model.key:
             return none
         columns = defects.by_channel(doc["columns"], self.width)
         if not any(columns):
@@ -491,13 +536,13 @@ class Scan(Exports):
         if not (isinstance(trim, (int, float)) and not isinstance(trim, bool) and 0 <= trim <= MOST_TRIM):
             raise ValueError(f"trim: 0 to {MOST_TRIM} per cent")
         def work(samples, data):
-            windows, lag = found_windows(samples, data, self.dpi, self.width, self.holder, self.positive)[0], frames.shift(self.dpi)
+            windows, lag = self._find(samples, data, self.dpi)[0], frames.shift(self.dpi)
             if not windows:
                 raise ValueError("no frames found in this pass")
             base = crop.base_level(data, windows, lag, self.dpi, self.width)
             return windows, [crop.tighten(data, w, lag, self.dpi, self.width, base) for w in windows]
 
-        kept = self.cache / "auto-crop.json"  # the search does not depend on the cut or the side: another trim is arithmetic on it
+        kept = self.cache / f"auto-crop{self.other}.json"  # the search does not depend on the cut or the side: another trim is arithmetic on it
         try:
             doc = json.loads(kept.read_text())
             if (doc["cache"] != CACHE_VERSION or doc["pass"] != (self.dir / "pass.raw").stat().st_mtime_ns or doc.get("scanned") != 1
@@ -523,9 +568,18 @@ class Scan(Exports):
                 "taken": [[t[0] - w[0], w[1] - t[1], t[2] - w[2], w[3] - t[3]] for w, (t, _) in zip(windows, tight)],
                 "unsure": [n for n, (_, ok) in enumerate(tight, 1) if not ok]}
 
+    def _find(self, samples, data, dpi: int) -> tuple:
+        """(windows, about): where the frames of this pass lie with no cut of the person's."""
+        if self.by_hand:
+            return listed_windows(data, self._listed(), dpi, self.holder)
+        return found_windows(samples, data, dpi, self.width, self.holder, self.positive, self.model)
+
     def reset_cut(self) -> None:
-        """Back to the frames found in the pass (found_windows); the settings stay with the frame numbers."""
+        """Back to the frames found in the pass (_find); the settings stay with the frame numbers. The base kept of a
+        film scanned by hand is found anew too: the way back from one that was taken of something else than film."""
         (self.dir / CUT_FILE).unlink(missing_ok=True)
+        if self.by_hand and "base" in jsonfile.read(self.dir / "scan.json"):
+            jsonfile.change(self.dir / "scan.json", "base")
 
     def _with_defects(self, gains: np.ndarray | None) -> np.ndarray | None:
         """The streak factors with the bad columns of the sensor added as NaN: stripes.apply draws those columns from the good
@@ -537,7 +591,7 @@ class Scan(Exports):
     def _fill(self, previews) -> dict:
         """How full the converter was, from the cached previews (means of 3 x 3 samples) and the exposure of scan.json;
         without it, or with a pass made at the vendor's levels, only the plain level (optiscan/picture/fill.py)."""
-        return fill.measure([previews[n] for n in sorted(previews)], self.used, "film", scanner.EXPOSURES)
+        return fill.measure([previews[n] for n in sorted(previews)], *self._reckoned(self.used), scanner.EXPOSURES, self.scale)
 
     # ---- loading (background thread) ----
     def tag(self) -> str:
@@ -588,10 +642,12 @@ class Scan(Exports):
     def _prune(self) -> None:
         """app-cache does not grow with every move of a box: the previews (24 MB a frame), meta, strip and measures of
         every cut but the one in force are removed. What has no cut in its name stays: the frames as found (Reset
-        comes back to them at once), the streaks, the table pictures, auto-crop.json. Nothing outside app-cache."""
+        comes back to them at once), the streaks, the table pictures, auto-crop.json. Of a scan another model made,
+        what was made of it with the 135's numbers too (STALE: names without Scan.other). Nothing outside app-cache."""
         for path in self.cache.iterdir():
             m = PRUNED.match(path.name)
-            if m and m.group(1) != self.ckey_cut and path.suffix in (".npy", ".json", ".jpg") and path.is_file():
+            old = m and m.group(1) != self.ckey_cut or self.other and self.other not in path.name and STALE.match(path.name)
+            if old and path.suffix in (".npy", ".json", ".jpg") and path.is_file():
                 try:
                     path.unlink()
                 except OSError:
@@ -603,14 +659,15 @@ class Scan(Exports):
         where it was is read back (0.01 s) and not made again (0.3 s and more). Only files no older than the pass
         and its streaks."""
         out, side = {}, "m" if self.mirror else "p"
+        made_of = [self.dir / "pass.raw", *([] if self.by_hand else [self.streaks_path()])]
         try:
-            since = max((self.dir / "pass.raw").stat().st_mtime_ns, (self.cache / "gains.npy").stat().st_mtime_ns)
+            since = max(path.stat().st_mtime_ns for path in made_of)
         except OSError:
             return out
         for path in sorted(self.cache.glob(f"meta-{side}*.json")):
             tag = path.stem[5:].removesuffix("-pos")
-            m = re.fullmatch(r"[mp](-c[0-9a-f]{8})?(-w[0-9a-f]{8})?(-h.+)?", tag)
-            if not m or (m.group(1) or "") != self.ckey_columns:
+            m = re.fullmatch(r"[mp]((?:-c[0-9a-f]{8})?(?:-\d+i?v\d+)?)(-w[0-9a-f]{8})?(-h.+)?", tag)
+            if not m or m.group(1) != self.ckey_columns:
                 continue
             try:
                 meta = json.loads(path.read_text())
@@ -717,9 +774,13 @@ class Scan(Exports):
             if meta.get("lines", self.pass_lines()) != self.pass_lines():  # a pass that grew since (an 8200i's next frame, Cut Reset)
                 return None, {}
             previews = {n: np.load(self.cache / f"preview-{n}-{self.tag()}.npy") for n in range(1, len(meta["windows"]) + 1)}
-            gains = np.load(self.cache / "gains.npy")
+            gains = self._no_streaks() if self.by_hand else np.load(self.streaks_path())
             if gains.shape != (self.width, 3):
                 return None, {}
+            if self.by_hand:  # the numbers of the film as it is known now (_hand_numbers); its previews are read back
+                self.base = meta.get("base")
+                if self.base != jsonfile.read(self.dir / "scan.json").get("base"):
+                    return None, {}
             self._adopt(meta)
         except UNREADABLE as e:  # empty, cut short or not a cache at all: everything in it can be made from the pass
             print(f"{self.dir.name}: the cache cannot be read and is made again ({type(e).__name__}: {e})", file=sys.stderr)
@@ -755,19 +816,19 @@ class Scan(Exports):
             if self.cut:
                 windows = within(self.cut, data.shape[0], dpi)
             else:
-                windows, about = found_windows(samples, data, dpi, self.width, self.holder, self.positive)
+                windows, about = self._find(samples, data, dpi)
             self.dpi, self.windows, self.total = dpi, [tuple(w) for w in windows], len(windows) + 1
             self.labels = film_numbers(self.windows, self._listed())
             self.stage = "streaks of the sensor"
-            kept = self.cache / "gains.npy"  # the streaks belong to the pass, not to the cut: another cut reads them back
-            self.gains = None
-            if kept.exists() and kept.stat().st_mtime >= (self.dir / "pass.raw").stat().st_mtime:
+            kept = self.streaks_path()  # the streaks belong to the pass, not to the cut: another cut reads them back
+            self.gains = self._no_streaks() if self.by_hand else None
+            if not self.by_hand and kept.exists() and kept.stat().st_mtime >= (self.dir / "pass.raw").stat().st_mtime:
                 try:
                     self.gains = np.load(kept)
                 except UNREADABLE:
                     self.gains = None
             if self.gains is None or self.gains.shape != (data.shape[1], 3):
-                self.gains = gains = stripes.gains(data, dpi)
+                self.gains = gains = stripes.gains(data, dpi, self.model.profile.across)
                 keep_file(kept, lambda fh: np.save(fh, gains))  # the streaks alone: the bad columns are added after, whatever the calibration
             self.gains = self._with_defects(self.gains)
             numbers, counted = list(range(1, len(self.windows) + 1)), threading.Lock()
@@ -799,6 +860,8 @@ class Scan(Exports):
                 strip = strip.result()
             self.stage = "statistics"
             pictures, passes = [previews[n] for n in numbers], self._frame_passes()
+            if self.by_hand:
+                strip = self._hand_numbers(data, dpi, previews)
             with ThreadPoolExecutor(workers(8.0 * max(p.nbytes for p in pictures) if pictures else 1.0), thread_name_prefix="open-") as pool:
                 head = film_head(pictures, strip, self.positive, pool.map) if measure_binning(dpi) == 3 else None
                 if head is None:  # measured all at once: on other pictures than the previews, or a positive on its own
@@ -819,7 +882,7 @@ class Scan(Exports):
                 # the frames the person just moved come first: theirs is the picture waited for (info()["made"])
                 list(pool.map(frame, [n for n in self.first if n in numbers] + [n for n in numbers if n not in self.first]))
             meta = {"cache": CACHE_VERSION, "dpi": dpi, "width": self.width, "windows": [list(w) for w in windows], "lines": int(data.shape[0]),
-                    "numbers": self.numbers, "found": about}
+                    "numbers": self.numbers, "found": about, **({"base": self.base} if self.by_hand else {})}
             self._adopt(meta)
             fresh = dict(previews)
         strip_jpg = None
@@ -854,6 +917,46 @@ class Scan(Exports):
 
         return meta, previews, late
 
+    def streaks_path(self) -> Path:
+        """The streaks of the pass in the cache: a 135i's by a name of their own (the 135's film lies elsewhere across)."""
+        return self.cache / f"gains{self.other}.npy"
+
+    def _no_streaks(self) -> np.ndarray:
+        """The factors of a scan made by hand: ones. Its frames are turned, so a pixel across is a line of the carriage
+        and no streak of the sensor runs along the pass (optiscan/picture/stripes.py)."""
+        return np.ones((self.width, 3), dtype=np.float32)
+
+    def _hand_numbers(self, data, dpi: int, previews: dict) -> dict | None:
+        """The numbers of the film for a scan that comes frame by frame, the holder pushed by hand: from the base and the
+        densest place kept in scan.json ("base", joins.film_base), to which only the frames not asked yet are held, so
+        that a frame more leaves the pictures of those before it as they were. When it does show the base wrong,
+        or the light of all the frames came to lie more than EXPOSURE_APART times off, they are taken anew, all the
+        frames alike, and the page is told (info "base"). None when nothing of the film is known: the frames are
+        then measured as they are."""
+        told = jsonfile.read(self.dir / "scan.json").get("base")
+        told = told if isinstance(told, dict) else None
+        k = measure_binning(dpi)
+        pictures = {n: previews[n] if k == 3 else negative.binned(negative.window(data, *self.windows[n - 1], dpi, self.mirror), k)
+                    for n in sorted(previews)}
+        base = joins.film_base(told, {self.labels[n - 1]: p for n, p in pictures.items()}, self.positive)
+        if base is None:
+            return None
+        if self.positive:
+            head = {**base, "exposure": 1.0}
+        else:
+            head = head_of(np.asarray(base["low"]), np.asarray(base["high"]), [negative.film_only(p) for p in pictures.values()])
+            before = base.get("exposure")
+            if before and 1 / EXPOSURE_APART <= head["exposure"] / before <= EXPOSURE_APART:
+                head["exposure"] = before
+        self.base = {**base, "exposure": head["exposure"]}
+        self.base_moved = bool(told) and any(told.get(name) != self.base[name] for name in ("low", "high", "exposure"))
+        if self.base != told:
+            try:
+                jsonfile.change(self.dir / "scan.json", base=self.base)
+            except OSError:
+                pass  # a folder that cannot be written: found again the next time
+        return head
+
     def _film_numbers(self) -> dict | None:
         """The look numbers of the whole film for a scan made of a pass of it (scan.json "of": the preview, which has every
         frame), measured on that pass as the editor opens it: its cut, else the frames found in it, its streaks taken out,
@@ -873,16 +976,16 @@ class Scan(Exports):
                 samples = frames.words(memoryview(mm), width)
                 data = np.frombuffer(samples, dtype="<u2").reshape(-1, width, 3)
                 dpi = frames.dpi_of(samples, width)
-                windows = within(self.cut_of(src) or found_windows(samples, data, dpi, width, self.holder, self.positive)[0], len(data), dpi)
+                windows = within(self.cut_of(src) or found_windows(samples, data, dpi, width, self.holder, self.positive, self.model)[0], len(data), dpi)
                 gains = None
-                kept = src / "app-cache" / "gains.npy"  # the preview's streaks, when it was opened since it was made; read, not written
+                kept = src / "app-cache" / self.streaks_path().name  # the preview's streaks, when it was opened since it was made; read, not written
                 if kept.exists() and kept.stat().st_mtime >= (src / "pass.raw").stat().st_mtime:
                     try:
                         gains = np.load(kept)
                     except UNREADABLE:
                         gains = None
                 if gains is None or gains.shape != (width, 3):
-                    gains = stripes.gains(data, dpi)
+                    gains = stripes.gains(data, dpi, self.model.profile.across)
                 numbers = strip_numbers(data, windows, dpi, self.mirror, gains, positive=self.positive)
             return {k: numbers[k] for k in ("auto", "low", "high", "balance", "exposure") if k in numbers}
         except Exception:  # an unreadable neighbour is no reason not to open this scan: its own numbers then
@@ -954,13 +1057,12 @@ class Scan(Exports):
         return max(1.0, float(np.percentile(picture[::4, ::4], 99.5)))
 
     def _grown(self) -> str:
-        """"" for a 135's pass, which never grows; for a scan made frame by frame ("model" in scan.json: the 8200i's frames
+        """"" for a pass that never grows; for a scan made by hand frame by frame ("model" in scan.json: the 8200i's frames
         are appended to the pass) "-L<lines>": the pictures of the whole pass are made again for a pass that grew."""
-        grows = jsonfile.read(self.dir / "scan.json").get("model") is not None
-        return f"-L{self.pass_lines()}" if grows else ""
+        return f"-L{self.pass_lines()}" if self.by_hand else ""
 
     def _top_path(self) -> Path:
-        return self.cache / f"table2-raw-{'m' if self.mirror else 'p'}{self._grown()}.top"
+        return self.cache / f"table2-raw-{'m' if self.mirror else 'p'}{self._grown()}{self.other}.top"
 
     def _keep_raw_top(self, top: float) -> None:
         self.raw_top = top
@@ -1015,7 +1117,7 @@ class Scan(Exports):
         # a window off its frame once left the table grey after the cut was put right.
         side = "m" if self.mirror else "p"
         grown = self._grown()
-        path = self.cache / (f"table2-raw-{side}{grown}.jpg" if raw else f"table2-{side}-{self.table_key()}{grown}.jpg")  # 2: the lines no pass went over are dark
+        path = self.cache / (f"table2-raw-{side}{grown}{self.other}.jpg" if raw else f"table2-{side}-{self.table_key()}{grown}{self.other}.jpg")  # 2: the lines no pass went over are dark
         try:  # made already: read with no lock at all (the file is whole or not there: keep_file)
             return path.read_bytes()
         except OSError:
@@ -1075,10 +1177,14 @@ class Scan(Exports):
         automatic turn is still at work, "turned" the frames it has turned since the scan was opened."""
         out = {"name": self.dir.name, "path": str(self.dir), "where": folder_text(self.dir), "elsewhere": self.dir.parent != scanner.SCANS.resolve(), "custom_cut": self.cut is not None,
                "found": self.found, "holder": self.holder,
-               "mirror": self.mirror, "by_hand": handover.by_hand(self.dir), "bw": self.bw, "film": self.film, "ready": self.ready,
+               "mirror": self.mirror, "by_hand": self.by_hand, "bw": self.bw, "film": self.film, "ready": self.ready,
                "error": None if self.dropped else self.error,  # one given up for a newer cut: that one is told next
                "progress": {"stage": self.stage, "done": self.done, "total": self.total},
                "calibration": self.calibration["date"] if self.calibration else None}
+        if self.base:
+            # the page is told when the pictures of frames it has shown (and the person may have edited) changed with it
+            out["base"] = {"frames": self.base["frames"], "moved": bool(self.base_moved), "edited": sorted(int(n) for n in self.edits if n.isdigit()),
+                           "note": BASE_MOVED if self.base_moved else ""}
         if self.ready or self.shown:
             ready = self.ready  # read once: the frames of an answer that says "ready" are all of them
             have = sorted(self.density)

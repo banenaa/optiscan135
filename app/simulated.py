@@ -1,5 +1,6 @@
-"""The scanner played by files: SimulatedDriver (an OpticFilm 135) and SimulatedDriver8200i, with the calls of the real
-drivers, for the editor without a scanner (app/server.py --simulate) and for the tests.
+"""The scanner played by files: SimulatedDriver (an OpticFilm 135), SimulatedDriver135i, SimulatedDriver8200i and
+SimulatedDriver8300i, with the calls of the real drivers, for the editor without a scanner (app/server.py --simulate) and
+for the tests.
 """
 
 from __future__ import annotations
@@ -15,9 +16,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import editor8200i, frames, framescan, load as load_seq, meter, of8200i, scan as scan_seq, session  # noqa: E402
-from optiscan.driver import Busy, Refused, ScanOptions, Stopped  # noqa: E402
+from optiscan import editor8200i, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
+from optiscan.driver import Busy, DiskFull, Refused, ScanOptions, Stopped  # noqa: E402
 from optiscan.picture import infrared, wide  # noqa: E402
+from optiscan.driver135i import Driver135i  # noqa: E402
 
 
 class SimulatedDriver:
@@ -365,21 +367,93 @@ class SimulatedDriver:
         return self.quit(standby=False)
 
 
-class SimulatedDriver8200i:
-    """An OpticFilm 8200i on a stored pass of the 135, for demos and tests: each frame is a part of that strip, turned
-    across as an 8200i sees a frame (its long side across) and brought to the frame's size at the dpi asked for, on its
-    scale (open light at full scale at exposure 1, LEVEL of a 135's sample). Once a frame is scanned the Station tells
-    it (`pushed`) and the holder stands at the next one."""
+class SimulatedDriver135i(SimulatedDriver):
+    """An OpticFilm 135i on the stored passes of the 135, as optiscan/driver135i.py answers: Connect waits for the holder
+    (pushed in load_seconds later) and says what to do with it, no 7200 dpi and no whole pass, the exposures it can be
+    asked for, and the infrared light. `infrared_separate`: a run may have infrared passes ("infrared", at their own "dpi"),
+    clear film with dark specks where the stored pass is darkest."""
 
-    MODEL = "OpticFilm 8200i Ai (simulated)"
-    by_hand = True
+    MODEL = models.OF135I.name  # as the scanner's own: by it the application knows that it has infrared (models.has_infrared)
+    infrared_separate = False
+    strip_infrared = False  # the run left open took the white lines of the infrared light
+    longest_exposure, limits, _fitted = Driver135i.longest_exposure, Driver135i.limits, Driver135i._fitted
+
+    @staticmethod
+    def _model():
+        return models.OF135I
+
+    def _emit(self, step: str, event: str, **more) -> None:
+        if (step, event) == ("load", "waiting"):
+            more["text"] = "Push the holder in until it stops"
+        super()._emit(step, event, **more)
+
+    def status(self, brequest: int = 0x04) -> dict:
+        told = super().status(brequest)
+        return {**told, "usb": {**told["usb"], "id": "07b3:%04x" % models.OF135I.product_id}}
+
+    def stage(self) -> dict:
+        return {**super().stage(), "holder": {"off": False, "started": False, "other": None}.get(self.state, True)}
+
+    def scan(self, out: Path, options: ScanOptions = ScanOptions(), on_data=None, average: bool = True) -> dict:
+        if options.dpi != meter.PRESCAN_DPI or options.sensor_speed != 1:  # what strip_preview asks for
+            raise Refused("a whole pass is not what the editor takes from a 135i: Preview, then the frames", "state")
+        return super().scan(out, options, on_data, average)
+
+    def strip_preview(self, out: Path, after_pass: bool = False, on_data=None) -> dict:
+        began = self.strip_open
+        r = super().strip_preview(out, after_pass, on_data)
+        self.strip_infrared = self.strip_open and self.infrared_separate and not began
+        return r
+
+    def scan_frames(self, out: Path, passes: list, after_pass: bool = False, on_data=None, dpi: int = 3600,
+                    sensor_speed: int = 2, average: bool = True, stay: bool = False) -> dict:
+        if dpi > 3600 or not average:
+            raise Refused("7200 dpi needs both rows of the sensor, which a 135i is not asked for frame by frame: scan at 3600 dpi", "state")
+        if any(p.get("infrared") for p in passes) and not (self.strip_infrared or self.infrared_separate):
+            raise Refused("this run was calibrated without the infrared light: no infrared pass in it", "state")
+        notes = self._fitted(passes, dpi)
+        try:
+            r = super().scan_frames(out, passes, after_pass, on_data, dpi, sensor_speed, average, stay)
+        finally:
+            for n, p in enumerate(passes, 1):
+                path = Path(out) / f"frame-{n}.raw"
+                if p.get("infrared") and path.exists() and path.stat().st_size == p["lines"] * session.LINE_BYTES:
+                    path.write_bytes(self._infrared(p).tobytes())
+        if stay:
+            self.strip_infrared = self.infrared_separate
+        return {**r, "notes": notes}
+
+    def _infrared(self, p: dict) -> np.ndarray:
+        """The lines of an infrared pass: the stored pass at those lines, each channel at its own, the holder dark. The
+        specks are the darkest of the film, where it is darker than most of it by a fifth (a bare frame has none)."""
+        stored = np.memmap(self.whole_raw, dtype="<u2", mode="r")
+        stored = stored[: len(stored) // (session.LINE_PIXELS * 3) * session.LINE_PIXELS * 3].reshape(-1, session.LINE_PIXELS, 3)
+        at = p["at_line"] + np.arange(p["lines"]) * 3600 // p["dpi"]
+        lines = np.asarray(stored[at.clip(0, len(stored) - 1)][::-1 if p.get("reverse") else 1])
+        film = lines > frames.THRESHOLD
+        levels = [np.percentile(lines[..., c][film[..., c]], (0.05, 50)) if film[..., c].any() else (0, 0) for c in range(3)]
+        dark = [min(least, 0.8 * middle) for least, middle in levels]
+        return np.where(film, np.where(lines <= dark, 20000, 52000), 900).astype("<u2")
+
+
+class SimulatedDriver8200i(editor8200i.ByHand):
+    """An OpticFilm 8200i, or an 8300i (`model`), on a stored pass of the 135, for demos and tests: each frame is a part of
+    that strip, turned across as such a scanner sees a frame (its long side across) and brought to the frame's size at the
+    dpi asked for, on its scale (open light at full scale at exposure 1, LEVEL of a 135's sample). Once a frame is scanned
+    the Station tells it (`pushed`) and the holder stands at the next one. `fail` has a pass to come go wrong."""
+
     log_dir = None
     LEVEL = 65535 * 1.02 / scan_seq.FLAT[1][1]
     FRAME_LINES = 5100  # lines of the stored 3600 dpi pass a frame takes (36 mm and its gap)
+    HOLDER = 300        # what an 8300i's frame reads around the film (its windows show the holder)
 
-    def __init__(self, pass_raw: Path, report=None, seconds: float = 6.0):
-        self.pass_raw, self.seconds, self._report = Path(pass_raw), seconds, report
-        self.io, self.state, self.at = None, "off", 0
+    def __init__(self, pass_raw: Path, report=None, seconds: float = 6.0, model: str = "8200i"):
+        self.of = next(of for of in of8200i.PROFILES.values() if models.KEYS[of.product_id] == model)
+        self.MODEL = f"{self.of.name} (simulated)"
+        self.pass_raw, self.pass_seconds, self._report = Path(pass_raw), seconds, report
+        self.io, self.state, self.at = None, "off", 0  # the state is the scanner's: closing the driver does not change it
+        self.started_here, self.comes_home = False, True  # `comes_home`: the step that brings the carriage home may be sent
+        self.fails: list = []
         self._lock, self._cancel = threading.Lock(), threading.Event()
 
     @property
@@ -397,7 +471,19 @@ class SimulatedDriver8200i:
         return self.status()
 
     def close(self) -> None:
-        self.io, self.state = None, "off"
+        self.io, self.started_here = None, False
+
+    def switch(self) -> None:
+        """The scanner switched off and on: its carriage at home, nothing started."""
+        self.state, self.started_here = "off", False
+
+    def fail(self, how: str, infrared: bool = False) -> None:
+        """The next pass (`infrared`: the next infrared one) ends in its middle: "stopped", as the person's Stop ends it;
+        "disk", the same for a full disk; "home", broken off, the carriage back at home; "away", broken off, the carriage
+        left where it was."""
+        if how not in ("stopped", "disk", "home", "away"):
+            raise ValueError(how)
+        self.fails.append((how, infrared))
 
     def button(self, timeout_ms: int = 200):
         return None
@@ -405,20 +491,37 @@ class SimulatedDriver8200i:
     def status(self, brequest: int = 0x04) -> dict:
         if self.io is None:
             raise Refused("not connected", "state")
-        return {"usb": {"id": "07b3:1825", "model": self.MODEL}, "stage": "ready" if self.state == "started" else "not started",
+        return {"usb": {"id": "07b3:%04x" % self.of.product_id, "model": self.MODEL},
+                "stage": {"off": "not started", "started": "ready"}.get(self.state, self.state),
                 "why": "", "registers": {}, "simulated_state": self.state}
 
     def stage(self) -> dict:
-        if self.io is None:
-            raise Refused("not connected", "state")
-        return {"stage": "ready" if self.state == "started" else "cold", "why": "", "registers": {}}
+        return {"stage": editor8200i.STAGES[self.status()["stage"]], "why": "", "registers": {}}
+
+    @property
+    def way_out(self) -> str:
+        return editor8200i.CONNECT if self.comes_home else editor8200i.SWITCH
+
+    def prepare(self, say=None) -> dict:
+        """As Driver8200i.prepare."""
+        with self._lock:
+            state = self.status()["stage"]
+            if state == "ready" and (self.started_here or self.of.anew):
+                return {}
+            if state == "away" and not self.comes_home:
+                raise Refused(editor8200i.AWAY, "state")
+            if state == "away" and say:
+                say(editor8200i.HOMING)
+            time.sleep(min(0.3, self.pass_seconds / 10))
+            self.state, self.started_here = "started", True
+        return {}
 
     def start(self) -> dict:
         with self._lock:
             if self.state != "off":
-                raise Refused('the scanner reads as "ready"; this starts from not started', "state")
-            time.sleep(min(0.3, self.seconds / 10))
-            self.state = "started"
+                raise Refused(f'the scanner reads as "{self.status()["stage"]}"; this starts from not started', "state")
+            time.sleep(min(0.3, self.pass_seconds / 10))
+            self.state, self.started_here = "started", True
         return {}
 
     def _strip_frame(self, index: int) -> np.ndarray:
@@ -433,40 +536,79 @@ class SimulatedDriver8200i:
     def pushed(self) -> None:
         self.at += 1
 
-    def frame(self, dpi: int, exposure: float = 1, progress=None, infrared: bool = False) -> dict:
+    def _seen(self, dpi: int) -> np.ndarray:
+        """The frame in the window at `dpi`, on the scale of the stored pass."""
+        window, source = self.windows[dpi], self._strip_frame(self.at)
+        lines, pixels = np.arange(window.lines - editor8200i.lines_lost(dpi)), np.arange(window.pixels)
+        opening = editor8200i.OPENING.get(self.of.product_id)
+        if opening:  # the film fills what the holder leaves open
+            x0, y0, x1, y1 = (v * dpi / of8200i.SENSOR_DPI for v in opening)
+            lines, pixels, tall, broad = lines - y0, pixels - x0, y1 - y0, x1 - x0
+        else:  # the film fills the window of a scan; the preview's begins earlier and is wider: the edge repeats
+            whole = self.windows[3600]
+            lines = lines + (window.feed - whole.feed) / of8200i.STEPS_PER_INCH * dpi
+            pixels = pixels + (window.first - whole.first) / of8200i.SENSOR_DPI * dpi
+            tall, broad = (whole.lines - editor8200i.lines_lost(3600)) * dpi / 3600, whole.pixels * dpi / 3600
+        at = lambda x, size, full: np.clip(x / full * size, 0, size - 1).astype(int)  # noqa: E731
+        picture = source[at(lines, source.shape[0], tall)][:, at(pixels, source.shape[1], broad)]
+        if opening:
+            picture[(lines < 0) | (lines >= tall)] = self.HOLDER
+            picture[:, (pixels < 0) | (pixels >= broad)] = self.HOLDER
+        return np.ascontiguousarray(picture)
+
+    def _fails(self, infrared: bool) -> str | None:
+        for one in self.fails:
+            if one[1] == infrared:
+                self.fails.remove(one)
+                return one[0]
+        return None
+
+    def _broken(self, how: str, lines: int, of_lines: int) -> Stopped:
+        if how == "away":
+            self.state = "away"
+        said = {"stopped": "cancelled in the pass", "disk": "cancelled; the disk is full (No space left on device)"}.get(how, "the data stopped")
+        e = Stopped(said, cancelled=how in ("stopped", "disk"), home=how != "away", lines=lines, of_lines=of_lines)
+        if how == "disk":
+            e.__cause__ = DiskFull(said)
+        return e
+
+    def frame(self, dpi: int, exposure: float = 1, progress=None, infrared: bool = False, live=None, say=None) -> dict:
         """As Driver8200i.frame; `infrared`: clear film with a few dark specks where the frame has its darkest places."""
-        if dpi != editor8200i.PREVIEW_DPI and dpi not in editor8200i.FRAME_DPIS:
-            raise Refused(f"{dpi} dpi: not an 8200i's", "state")
+        if reason := self.frame_problem(dpi, exposure, infrared):
+            raise Refused(reason, "state")
         with self._lock:
             if self.state != "started":
                 raise Refused("not started", "state")
-            window = editor8200i.d8.WINDOWS[dpi]
-            n = window.lines - 2 * editor8200i.rows_apart(dpi)
-            source = self._strip_frame(self.at)
-            # the strip fills the window of a scan; the preview's window begins earlier and is wider: the edge repeats
-            whole, of = editor8200i.d8.WINDOWS[3600], of8200i
-            lines = (window.feed - whole.feed) / of.STEPS_PER_INCH * dpi + np.arange(n)
-            pixels = (window.first - whole.first) / of.SENSOR_DPI * dpi + np.arange(window.pixels)
-            at = lambda x, size, full: np.clip(x / (full / 3600 * dpi) * size, 0, size - 1).astype(int)  # noqa: E731
-            rows = at(lines, source.shape[0], whole.lines - 2 * editor8200i.rows_apart(3600))
-            cols = at(pixels, source.shape[1], whole.pixels)
-            picture = np.ascontiguousarray(source[rows][:, cols])
-            seconds = self.seconds * (dpi / 3600) * exposure
-            steps = 20
+            if not self.started_here and not self.of.anew:
+                raise Refused(editor8200i.STARTED_ELSEWHERE, "state")
+            picture = self._seen(dpi)
+            if infrared:
+                darkest = picture.min(axis=2)
+                picture = np.repeat(np.where(darkest < np.percentile(darkest, 0.05), 20000, 62000).astype("<u2")[..., None], 3, axis=2)
+            else:
+                picture = np.clip(picture * self.LEVEL, 0, 65535).astype("<u2")
+                if exposure != 1:
+                    picture = editor8200i.scaled(picture, of8200i.line_period(exposure, self.of) / self.of.line_period)
+            of_lines, how, steps = self.windows[dpi].lines, self._fails(infrared), 20
+            fine, (rows, width) = dpi // editor8200i.LIVE_DPI, self.live_shape(dpi)
             for i in range(steps):
-                if self._cancel.is_set():
-                    raise Stopped("cancelled in the pass", cancelled=True, home=True, lines=i * window.lines // steps,
-                                  of_lines=window.lines)
-                time.sleep(seconds / steps)
+                if self._cancel.is_set() or how and i == steps // 2:
+                    raise self._broken("stopped" if self._cancel.is_set() else how, i * of_lines // steps, of_lines)
+                time.sleep(self.pass_seconds * (dpi / 3600) * exposure / steps)
+                first, end = i * rows // steps, (i + 1) * rows // steps
+                if live and end > first:
+                    live(first, picture[first * fine: end * fine: fine, : width * fine: fine].copy())
                 if progress:
                     progress((i + 1) / steps)
-            if infrared:
-                specks = picture.min(axis=2) < np.percentile(picture.min(axis=2), 0.05)
-                ir = np.where(specks, 20000, 62000).astype("<u2")
-                return {"frame": np.repeat(ir[..., None], 3, axis=2), "dpi": dpi, "exposure": 1, "infrared": True, "folder": ""}
-            black = editor8200i.BLACK
-            picture = np.clip((picture * self.LEVEL - black) * exposure + black, 0, 65535).astype("<u2")
-            return {"frame": picture, "dpi": dpi, "exposure": exposure, "folder": ""}
+            return {"frame": picture, "dpi": dpi, "exposure": exposure, "infrared": infrared, "black": editor8200i.BLACK,
+                    "not_recorded": "", "folder": ""}
 
     def quit(self, standby: bool = True) -> dict:
         return {}
+
+
+class SimulatedDriver8300i(SimulatedDriver8200i):
+    """The same as an OpticFilm 8300i, by its own name (app/server.py --simulate-model 8300i)."""
+
+    def __init__(self, pass_raw: Path, report=None, seconds: float = 6.0):
+        super().__init__(pass_raw, report, seconds, model="8300i")

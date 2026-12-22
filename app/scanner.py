@@ -2,7 +2,8 @@
 
 A Station owns one Driver (optiscan/driver.py), or a SimulatedDriver (app/simulated.py), and one
 worker thread. The worker runs one job at a time and all USB access happens
-on it. The page polls snapshot() and strip_rows(). A job runs exactly the one
+on it. Which of the four scanners it is the driver says (Driver.limits, or offers of one whose holder is pushed by
+hand); the page has it from snapshot(). The page polls snapshot() and strip_rows(). A job runs exactly the one
 driver method its button names: nothing is chained, and nothing is sent to
 the scanner unless the person pressed that button. snapshot() and strip_rows()
 only return what is stored; they never touch USB. The picture of the pass under way
@@ -28,15 +29,18 @@ import usb.core
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from optiscan import atomic, framefind, frames, framescan, load as load_seq, meter, models, of8200i, scan as scan_seq, session  # noqa: E402
-from optiscan.driver import EJECT_PRESSED, Busy, DiskFull, Driver, NotDeveloped, Refused, ScanOptions, Stopped, VendorAppRunning  # noqa: E402
+from optiscan.driver import (BUTTONS, EJECT_PRESSED, Busy, DiskFull, Driver, NotDeveloped, Refused, ScanOptions, Stopped,  # noqa: E402
+                             VendorAppRunning)
+from optiscan.driver135i import Driver135i  # noqa: E402
 from optiscan.usbio import LibusbNotFound, ProtocolError, ScannerNotFound, UsbIo  # noqa: E402
 from optiscan import editor8200i  # noqa: E402
-from optiscan.picture import defects, fill, infrared, wide  # noqa: E402  (numpy, like the rest of the station)
+from optiscan.picture import defects, fill, infrared, negative, wide  # noqa: E402  (numpy, like the rest of the station)
 import jsonfile  # noqa: E402  (app/jsonfile.py)
 from ahead import Ahead  # noqa: E402
 from framesjob import PLAN_SCALE, FramesJob, FramesView, put_together  # noqa: E402
-from joins import CUT_FILE, EXPOSURES, carry_settings, frames_text, join_hand, whole_frames  # noqa: E402
-from livepicture import FINE, FINE_WIDTH, STRIP_WIDTH, LivePicture, fine_step, strip_step  # noqa: E402
+from joins import (CUT_FILE, EXPOSURES, carry_settings, film_base, frames_text, join_hand, made_at, model_of, scale_for,  # noqa: E402
+                   station_model, table_level, whole_frames)
+from livepicture import FINE, FINE_WIDTH, STRIP_WIDTH, LivePicture, film_columns, fine_step, strip_step  # noqa: E402
 
 SCANS = ROOT / "local" / "scans"
 PREFS_FILE = "editor.json"  # in the scans folder: the person's choices in the page (server.Handler.prefs)
@@ -46,21 +50,32 @@ PREFS_FILE = "editor.json"  # in the scans folder: the person's choices in the p
 # its own")
 INFRARED_DPIS, INFRARED_DPI = (3600, 1800), 3600
 INFRARED_MODES = ("toggle", "separate")  # how a 135i takes infrared: lines in turn in one pass (the vendor's Toggle), or a pass of its own on the way back
+# What the editor does on a 135i when the person has not chosen, and the ways it can: the pass of its own at 1800, which
+# ran on an owner's scanner (2026-12-21). The Toggle pass is made from the command line only (optiscan/of135i.py)
+INFRARED_135I = {"modes": ("separate",), "mode": "separate", "dpi": 1800}
 
 
 def infrared_choice(scans: Path, model: str | None = None) -> dict:
     """The person's choice for infrared, from the settings (editor.json of the scans folder `scans`):
     {"offered": whether `model` (its name as `status` gives it) has infrared at all,
      "capture": whether an infrared picture is taken and used ("infrared"; on when not said),
-     "mode": "toggle" or "separate" ("infrared_mode"; "toggle" when not said, the only one recorded on a 135i)}.
-    For a model without infrared (the OpticFilm 135) capture is always off. With `model` None only the choice is
-    told: for a stored scan that has an infrared picture already (app/dust.py).
-    This is what a scan of a 135i has to ask before it plans its passes; no pass reads it yet (there is none)."""
+     "mode": "toggle" or "separate" ("infrared_mode"; when not said "separate" for a 135i),
+     "dpi": lines per inch of the pass of its own ("infrared_dpi"; when not said 1800 for a 135i),
+     "modes": the ways a scan of frames on this scanner can take it, [] where there is nothing to choose: a pass of its
+     own at a resolution of its own on an 8200i or 8300i}.
+    A choice the person made is told as it was made, also one that is not in "modes": the scan then goes without and
+    says so (Station._infrared_for). For a model without infrared (the OpticFilm 135) capture is always off. With
+    `model` None only the choice is told: for a stored scan that has an infrared picture already (app/dust.py).
+    A scan of frames on a 135i, its preview before it and a frame of an 8200i or 8300i ask this before they plan."""
     kept = jsonfile.read(Path(scans) / PREFS_FILE)
     offered = model is None or models.has_infrared(model)
+    of135i = (model or "").removesuffix(" (simulated)") == models.OF135I.name
+    first = INFRARED_135I if of135i else {"modes": (), "mode": INFRARED_MODES[0], "dpi": INFRARED_DPI}
     mode, dpi = kept.get("infrared_mode"), kept.get("infrared_dpi")
-    return {"offered": offered, "capture": offered and kept.get("infrared") is not False, "mode": mode if mode in INFRARED_MODES else INFRARED_MODES[0],
-            "dpi": dpi if dpi in INFRARED_DPIS else INFRARED_DPI}
+    return {"offered": offered, "capture": offered and kept.get("infrared") is not False, "mode": mode if mode in INFRARED_MODES else first["mode"],
+            "dpi": dpi if dpi in INFRARED_DPIS else first["dpi"], "modes": list(first["modes"])}
+
+
 def holder_choice(scans: Path) -> str:
     """The holder the person named in the settings (editor.json "holder" of the scans folder `scans`), one of
     framefind.CHOICES: "auto" (found in the preview: optiscan/framefind.py) unless it says "strip", "panorama" or
@@ -78,8 +93,20 @@ DPIS = (300, 1200, 1800, 3600, 7200)  # below 3600: the fast passes of scan --dp
 WIDE_DPIS = (3600, 7200)   # a pass at sensor speed 1 (lines of 10368 pixels) is made at these only
 FRAME_MOST = 8             # the longest exposure of a frame's own pass that the page may ask for
 WAY_OUT = "Off 10 s, on, then Eject."
+# A 135i's cold start moves a holder outwards as a 135's does, but as a step of its own ("out"): where the build may not
+# send it, switching off and on brings nothing out (driver135i.LEFT_INSIDE)
+WAY_OUT_BY_HAND = ("This build does not bring the holder out: take it out if it stands at the slot, else have QuickScan Plus "
+                   "bring it out. Then off 30 s, on, and Connect.")
 KEPT_PLAN_HOURS = 3  # how long before a whole scan a preview may have been made and still give its frames (Station.plan)
 MORE_OUT = "Eject again, or hold Eject on the scanner: an inch a move."
+BY_THE_INCH = "an inch a press. Once it stands at the slot, take it out, then press Connect."  # a 135i: its button held repeats nothing
+OUT_BY_CONNECT = "Holder out. Press Connect, then push the holder in."  # where the next holder is not loaded by itself
+OUT_BY_ITSELF = "Holder out. Push it in again, or the next strip: it is loaded by itself."
+HOME_FIRST = "Stopping: the holder comes home first"  # a 135i's pass on its way home is not ended (Driver135i._may_stop)
+ROOM = "Make room on the disk, then Scan again."
+NO_TOGGLE = ("No infrared in this scan: one pass for colour and infrared (Toggle) is not made from here. "
+             "Choose a separate pass in the settings.")
+NO_WHITE = "No infrared in this scan: the preview was made without its light. Press Preview again for a scan with it."
 OUT_MOVES = 12  # Ejects at most when the program closes (Station.release): as start.OUT_MOVES_MOST moves of an inch
 
 
@@ -100,16 +127,30 @@ def fault(e: BaseException) -> tuple:
     return "fault", f"Program error: {type(e).__name__}" + (f": {e}" if str(e) else "")
 
 
+def disk_full(e) -> bool:
+    return isinstance(e, DiskFull) or isinstance(e, OSError) and e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+
+
+def room(e) -> str:
+    """What to do about a failure that was a full disk, to follow what is told of it; "" for any other."""
+    return f" {ROOM}" if disk_full(e) else ""
+
+
+def sentence(text: str) -> str:
+    """A reason of the driver's as a sentence for the person."""
+    text = text.strip().rstrip(".")
+    return f"{text[:1].upper()}{text[1:]}."
+
+
 def home_text(path: Path) -> str:
     """The folder with the home folder written as ~."""
     text, home = str(path), str(Path.home())
     return "~" + text[len(home):] if text == home or text.startswith(home + "/") else text
 
 
-# The buttons on the scanner, by the byte each sends on the interrupt endpoint (docs/protocol.md, "Interrupt bytes
-# and the eject"; pressed one by one on the scanner 2026-12-09). What a press does is the page's business: Eject
-# ejects, the three others do what the person set for them there.
-BUTTONS = {0x44: "eject", 0x20: "positive", 0x40: "negative", 0x04: "custom"}
+# The buttons on the scanner are driver.BUTTONS, or a by-hand driver's own `buttons`. What a press does is the page's
+# business: Eject ejects, the film buttons do what the person set for them there; what the buttons of a scanner fed by
+# hand are good for is told with the press ("action", editor8200i.BUTTON_ROUND).
 LISTEN_SECONDS = 0.2  # between two looks at the buttons while nothing else runs
 
 
@@ -118,7 +159,30 @@ def plain_name(name) -> bool:
     return isinstance(name, str) and name not in ("", ".", "..") and Path(name).name == name
 
 
+class HandPicture:
+    """The picture of a colour pass of a scanner fed by hand while its lines come (editor8200i.Live), for the page: `of_rows`
+    rows of `width` pixels, 300 dpi both ways, uint16 as the scanner gives them (a negative is not turned over). It is no
+    strip as a 135's (app/livepicture.py): a row is a line of the scanner and lies as a row of the picture in Cut, the first
+    on top, or at the bottom of a film that is `mirror`ed. It stays until the next pass begins, so that the page has a
+    picture of the frame till the scan is opened. Written by the worker, read by the page: `have` grows after the rows are in."""
+
+    def __init__(self, dpi: int, exposure, shape: tuple, mirror: bool):
+        self.id, self.dpi, self.exposure, self.mirror = time.time_ns() // 10**6, dpi, exposure, mirror
+        self.picture, self.have = np.zeros((*shape, 3), dtype="<u2"), 0
+
+    def add(self, first: int, rows: np.ndarray) -> None:
+        end = min(len(self.picture), first + len(rows))
+        self.picture[first:end] = rows[: end - first, : self.picture.shape[1]]
+        self.have = max(self.have, end)
+
+    def about(self) -> dict:
+        return {"id": self.id, "dpi": self.dpi, "exposure": self.exposure, "mirror": self.mirror,
+                "rows": self.have, "of_rows": self.picture.shape[0], "width": self.picture.shape[1]}
+
+
 class Station(LivePicture):
+    note = None  # fn(text): a line into the program's log file (app/server.py, editor); None: there is none
+
     def __init__(self, make_driver=None, scans: Path = SCANS, load_seconds: float = LOAD_WAIT_SECONDS):
         """make_driver(report) -> a driver; called on the first Connect, never
         before. The default makes the real Driver, which opens USB only in
@@ -141,11 +205,11 @@ class Station(LivePicture):
         self._inside = False  # a pass stopped with the holder inside: Connect starts nothing until Eject has brought it out
         self._status, self._message, self._error = None, "", None
         self._holder = None  # True: loaded, False: out, None: not known
-        self._button = {"serial": 0, "byte": None, "name": None}  # the last press of a button on the scanner
+        self._button = {"serial": 0, "byte": None, "name": None, "action": None}  # the last press of a button on the scanner
         self._heard = False  # the bytes from before the listening began have been dropped
         self._log = deque(maxlen=LOG_LINES)
         self._last_scan = None
-        self._last_frames = None  # an 8200i: the frames the last scan holds (it grows with each frame, its folder stays)
+        self._last_frames = None  # by hand: the frames the last scan holds (it grows with each frame, its folder stays)
         self._folder = None  # the folder the last job wrote (or writes) its files into
         self._scanned: dict = {}  # dpi of a scan of frames -> the numbers of the frames scanned in this strip at it (a new scan of one replaces it)
         self._strip_root = None  # the preview the frames scanned so far in this strip go back to: scans after an Eject add to them
@@ -153,7 +217,9 @@ class Station(LivePicture):
         self.awake, self._awake_now = None, False  # fn(bool): keeps the computer from going to sleep (desktop.Awake.keep), and what it was told last
         self.on_lines_in = None  # called with the folder of a pass when its last line is on the disk, before the holder is back
         self._plan = None  # (key, plan) of the preview measured last
-        self._moving = None  # the step of the driver ("start", "load", "scan", "quit", "out") between its begin and its end: what fails then leaves the holder on its way (_broken)
+        # the step of the driver ("start", "load", "scan", "quit", "out") between its begin and its end: what fails then
+        # leaves the holder on its way (_broken)
+        self._moving = None
         self._live_failed = False  # the live picture of this job failed once: said in the log, once (_live)
         self._progress = None  # fn(bytes got): where a scan without a live picture (sensor speed 1, frame by frame) is, from the driver's count
         self._previewed: dict = {}  # preview -> the last preview made frame by frame from its frames (Station._preview_base)
@@ -165,9 +231,17 @@ class Station(LivePicture):
         # left it ("Every scan from where the holder stands"). False: as before, the holder home after the preview.
         self.one_way = True
         self._strip_since = None  # when a preview or a scan left the holder away from the home sensor (time.monotonic)
-        self._seen = None  # an 8200i: (the preview, the infrared pass made after it), till the frame is scanned (_hand_infrared)
-        self._advice = None  # an 8200i: the exposures the frame in the window can take (editor8200i.advise), after its preview
-        self._film = None  # an 8200i: (folder, dpi) of the scan of this film its next frame adds to (Station.frame)
+        # What the scanner that answered last is, kept while the connection is closed or lost: the driver is then a plain
+        # Driver again, and the page still shows the controls of that scanner (_meet)
+        self._key, self._by_hand, self._limits, self._offers = None, False, {}, None
+        self._notes: list = []  # what the person should know of the last job, a sentence each: also in its scan.json
+        self._stopping, self._stop_text = False, None  # Stop was asked for in this job; what the page is told while the pass goes on till it may end
+        # A scanner whose holder is pushed by hand (an 8200i, an 8300i)
+        self._seen = None  # (the preview, the driver's answer of the infrared pass after it), till the frame is scanned (_hand_infrared)
+        self._advice = None  # the exposures the frame in the window can take (editor8200i.advise), after its preview
+        self._film: dict = {}  # dpi -> the scan of this film its next frame at that dpi adds to, the one scanned into last at the end (Station.frame)
+        self._picture = None  # HandPicture of the colour pass under way, or made last
+        self._told_new: set = set()  # the resolutions of which the person was told that no recording has them (_first_of_its_kind)
 
     # ---- what the page asks ----
     def snapshot(self) -> dict:
@@ -199,13 +273,19 @@ class Station(LivePicture):
             if self._activity:
                 activity = dict(self._activity)
                 activity["seconds"] = round(time.monotonic() - activity.pop("since"), 1)
-            return {"connected": self._connected, "model": model, "busy": self._busy, "status": status,
+            by_hand = self._by_hand
+            return {"connected": self._connected, "model": model, "key": self._key, "busy": self._busy, "status": status,
                     "message": self._message, "error": self._error, "log": list(self._log), "pass": p,
                     "activity": activity, "last_scan": self._last_scan, "last_frames": self._last_frames, "holder": self._holder, "loads": self._loads, "button": dict(self._button),
                     "scanned": {str(d): list(n) for d, n in self._scanned.items()},
-                    "advice": self._advice,  # an 8200i: of the frame previewed last, till it is scanned
+                    "advice": self._advice,  # by hand: of the frame previewed last, till it is scanned
                     "infrared_ready": self._seen is not None,
-                    "by_hand": bool(getattr(self._driver, "by_hand", False)),  # an 8200i: a frame at a time (Station.frame)
+                    "by_hand": by_hand,  # an 8200i or 8300i: a frame at a time (Station.frame); known on while not connected
+                    "limits": dict(self._limits) if self._connected else {},  # Driver.limits: what a scan of frames may ask for; {}: nothing is said
+                    "offers": self._offers if by_hand else None,  # editor8200i.ByHand.offers: what a frame may be asked for
+                    "hand_picture": self._picture.about() if self._picture else None,  # its rows: hand_rows
+                    "notes": list(self._notes), "stopping": self._stopping and self._busy is not None,
+                    "inside": self._inside,  # the holder is left somewhere inside, and Eject is what comes next
                     "folder": str(self._folder) if self._folder else None, "folder_text": home_text(self._folder) if self._folder else None}
 
     # ---- the buttons: each returns False if a job is running ----
@@ -249,9 +329,9 @@ class Station(LivePicture):
             self._only = None
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass, self._error, self._folder, self._raw = None, None, None, None
-            self._message = ("New strip: push the holder to a frame, then Scan." if getattr(self._driver, "by_hand", False)
+            self._message = ("New strip: push the holder to a frame, then Scan." if self._by_hand
                              else "New strip: Preview finds its frames.")
-            self._film = self._advice = self._seen = None
+            self._film, self._advice, self._seen, self._picture, self._notes = {}, None, None, None, []
         return True
 
     def set_scans(self, folder: Path) -> bool:
@@ -260,7 +340,7 @@ class Station(LivePicture):
             if self._busy:
                 return False
             self.scans = folder
-            self._film = None  # an 8200i's film in progress lies in the old folder: the next frame starts one in the new
+            self._film = {}  # a film in progress of a scanner fed by hand lies in the old folder: the next frame starts one in the new
         return True
 
     def scan(self, options: dict) -> bool:
@@ -269,17 +349,18 @@ class Station(LivePicture):
                 return False
         try:
             dpi, exposure, mirror, speed, ultra, half = self._check(options)
+            self._may_ask(whole=dpi != framescan.PREVIEW_DPI)
         except ValueError as e:
-            with self._lock:
-                self._error = {"kind": "refused", "text": str(e)}
-                self._message = str(e)
+            self._fail("refused", str(e))
             return True
         return self._submit("scan", lambda: self._scan(dpi, exposure, mirror, speed, ultra=ultra, half=half))
 
     def plan(self, folder: Path) -> dict:
         """What a preview (a pass at 300 dpi in `folder`) says about the frames: for each its place in a whole pass
-        at 3600 dpi, the lines a pass over it alone takes, and the longest exposure of EXPOSURES its film can take
-        (optiscan/meter.py). Reads the file only; {"error"} when the folder holds no preview."""
+        at 3600 dpi, the lines a pass over it alone takes, and the longest exposure its film can take, none above what the
+        scanner is asked for (optiscan/meter.py, by the numbers of the model that made the preview). "not_measured": the
+        numbers of that model nobody measured, for which the 135's stand. Reads the file only; {"error"} when the folder
+        holds no preview."""
         folder = Path(folder)
         raw = folder / "pass.raw"
         about = jsonfile.read(folder / "scan.json")
@@ -318,33 +399,63 @@ class Station(LivePicture):
                     if "frames" in found:
                         return {**found, "kept": True}
             return {"error": "Frames are measured on a preview: press Preview first."}
-        holder = holder_choice(self.scans)
-        key = (str(folder), raw.stat().st_mtime_ns, holder)
+        holder, model = holder_choice(self.scans), model_of(folder)
+        longest = self._longest(model)
+        key = (str(folder), raw.stat().st_mtime_ns, holder, longest)
         with self._lock:
             if self._plan and self._plan[0] == key:
                 return self._plan[1]
-        level = jsonfile.read(folder / "pass.json").get("table_level")  # a 135i's preview: its own shading level (meter.channel_limits)
-        level = level if isinstance(level, list) and len(level) == 3 and all(isinstance(v, (int, float)) and v > 0 for v in level) else None
+        level = table_level(folder)  # a 135i's preview: its own shading level (meter.channel_limits)
         data = np.fromfile(raw, dtype="<u2")
-        result = meter.measure(frames.words(memoryview(data).cast("B")), white_line=folder / meter.WHITE_LINE, holder=holder, level=level)
+        result = meter.measure(frames.words(memoryview(data).cast("B")), white_line=folder / meter.WHITE_LINE, holder=holder, level=level, model=model)
         found = result.get("found") or {}
+        def exposures(f: dict) -> dict:
+            """What the frame's film can take (meter.frame_plan), "limits" and "sweep" held to the longest pass there is."""
+            of = meter.frame_plan(f["picture_peak"], min(FRAME_MOST, longest), result["open_light"], level, well=model.profile.well)
+            limits, sweep = [min(e, longest) for e in of["limits"]], [of["exposure"]]
+            for e in sorted(set(limits)):
+                if e >= meter.APART * sweep[-1]:
+                    sweep.append(e)
+            return {"advised": of["exposure"], "limits": limits, "sweep": sweep}
+
         # what the preview found (optiscan/framefind.py): the holder and the frames, for the page to say; a frame longer
         # than a window of the strip holder is planned as one pass over its lines (never run on a scanner, 2026-12-18)
         out = {"name": folder.name, "holder": {
             "label": framefind.describe(found, len(result["frames"])), "holder": found.get("holder"), "chosen": holder,
-            "fallback": bool(found.get("fallback")), "holes": found.get("holes"), "notes": found.get("notes", [])}, "frames": [
+            "fallback": bool(found.get("fallback")), "holes": found.get("holes"), "notes": found.get("notes", [])},
+            "longest_exposure": min(FRAME_MOST, longest), "not_measured": result.get("not_measured") or [], "frames": [
             {"number": n, "first_line": f["pass"]["first_line"], "lines": f["pass"]["lines"],
              "window": [f["lines"][0] * PLAN_SCALE, f["lines"][1] * PLAN_SCALE, *f["pixels"]],
              # where the frame lies in a pass at 3600 dpi, which comes fewer lines late than the preview (meter.to_3600): its cut there
              "cut": [meter.to_3600(f["lines"][0], meter.PRESCAN_DPI), meter.to_3600(f["lines"][1], meter.PRESCAN_DPI), *f["pixels"]],
-             "pixels": list(f["pass"]["pixels"]), "seconds": round(f["pass"]["lines"] * meter.SECONDS_PER_LINE, 1),
+             "pixels": list(f["pass"]["pixels"]), "seconds": round(f["pass"]["lines"] * meter.seconds_per_line(model), 1),
              # "advised": the longest exposure the frame's film takes in all three colours; "sweep": the passes
-             # of the mode that gives green and blue a pass of their own (meter.frame_plan)
-             **{{"exposure": "advised"}.get(k, k): v for k, v in meter.frame_plan(f["picture_peak"], FRAME_MOST, result["open_light"], level).items()}}
+             # of the mode that gives green and blue a pass of their own
+             **exposures(f)}
             for n, f in enumerate(result["frames"], 1)]}
         with self._lock:
             self._plan = (key, out)
         return out
+
+    def _longest(self, model) -> float:
+        """The longest exposure of a pass of a frame, on the model that made the preview and on the scanner connected."""
+        longest = Driver135i.longest_exposure if model is models.OF135I else Driver.longest_exposure
+        with self._lock:
+            return min(longest, self._limits.get("longest_exposure", longest) if self._connected else longest)
+
+    def _may_ask(self, dpi: int | None = None, whole: bool = False) -> None:
+        """ValueError, with what the person can do, where the scanner connected is not asked for such a scan (its limits):
+        any strip on one fed by hand, a pass over the `whole` holder, frames at `dpi`. Asked before anything is planned."""
+        with self._lock:
+            limits, by_hand = (self._limits, self._by_hand) if self._connected else ({}, False)
+            name = "An " + self._status["usb"]["model"].removesuffix(" (simulated)") if self._status else ""
+        dpis = limits.get("dpis")
+        if by_hand:
+            raise ValueError(f"{name} takes no strip: push the holder to a frame, then Preview or Scan.")
+        if whole and limits.get("whole_pass") is False:
+            raise ValueError(f"{name} makes no pass over the whole holder: Preview, then scan the frames.")
+        if dpi and dpis and dpi not in dpis:
+            raise ValueError(f"{name} makes no scan at {dpi} dpi: choose {' or '.join(map(str, dpis))}.")
 
     def _found_spans(self) -> list | None:
         """The frames of the preview measured last, (first line, line after the last) of a pass at 3600 dpi, for
@@ -353,7 +464,7 @@ class Station(LivePicture):
 
     def scan_frames(self, options: dict) -> bool:
         """The scan frame by frame: `options` has "name" (the preview among the scans), "frames" (one entry per
-        frame of its plan: {"exposure": a number from 1 to FRAME_MOST, or 0 to leave the frame out, "colours":
+        frame of its plan: {"exposure": a number from 1 to the plan's "longest_exposure", or 0 to leave the frame out, "colours":
         true for a pass of their own for green and blue}; "exposures", a list of numbers, is the same without
         "colours") and "mirror". With "preview" true every pass is a quick one at 300 dpi (framescan.preview_weave):
         the frames as they come out at these exposures, in a fraction of the time."""
@@ -368,13 +479,15 @@ class Station(LivePicture):
                 raise ValueError("Which preview, and which side of the film?")
             if half and ultra:
                 raise ValueError("Half resolution or ultra resolution, not both.")
+            self._may_ask(None if options.get("preview") is True else 7200 if ultra else 1800 if half else frames.DPI)
             plan = self.plan(self.scans / name)
             if "error" in plan:
                 raise ValueError(plan["error"])
+            most = plan.get("longest_exposure", FRAME_MOST)
             real = lambda e: isinstance(e, (int, float)) and not isinstance(e, bool)
             if (not isinstance(wanted, list) or len(wanted) != len(plan["frames"])
-                    or any(not isinstance(w, dict) or not real(w.get("exposure")) or not (w["exposure"] == 0 or 1 <= w["exposure"] <= FRAME_MOST) for w in wanted)):
-                raise ValueError(f"One exposure for each of the {len(plan['frames'])} frames: a number from 1 to {FRAME_MOST}, or 0 to leave it out.")
+                    or any(not isinstance(w, dict) or not real(w.get("exposure")) or not (w["exposure"] == 0 or 1 <= w["exposure"] <= most) for w in wanted)):
+                raise ValueError(f"One exposure for each of the {len(plan['frames'])} frames: a number from 1 to {most}, or 0 to leave it out.")
             chosen = []
             for f, w in zip(plan["frames"], wanted):
                 if w["exposure"]:
@@ -384,16 +497,24 @@ class Station(LivePicture):
             if not chosen:
                 raise ValueError("No frame chosen.")
         except ValueError as e:
-            with self._lock:
-                self._error = {"kind": "refused", "text": str(e)}
-                self._message = str(e)
+            self._fail("refused", str(e))
             return True
         if options.get("preview") is True:
             return self._submit("scan", lambda: self._scan_frames(chosen, mirror, True, name, plan["frames"]))
         return self._submit("scan", lambda: self._scan_frames(chosen, mirror, False, name, plan["frames"], ultra, half))
 
     def calibrate(self) -> bool:
-        """One pass over an empty holder, then the bad columns of the sensor from its dark and white lines."""
+        """One pass over an empty holder, then the bad columns of the sensor from its dark and white lines. A scanner that
+        makes no such pass is calibrated from the lines of a scan (store_calibration)."""
+        try:
+            self._may_ask(whole=True)
+        except ValueError as e:
+            with self._lock:
+                busy, by_hand = self._busy, self._by_hand
+            if busy:
+                return False
+            self._fail("refused", str(e) if by_hand else "This scanner makes no pass over an empty holder: calibrate from an open scan instead.")
+            return True
         return self._submit("calibrate", self._calibrate)
 
     def calibration_path(self) -> Path:
@@ -401,25 +522,41 @@ class Station(LivePicture):
 
     def store_calibration(self, folder: Path, source: str) -> dict:
         """Measures the dark-lines.bin and white-lines.bin of `folder` and stores the result as the calibration of the scanner
-        (the file in the scans folder is replaced). ValueError when the folder has no such lines of the 5184-pixel width."""
+        (the file in the scans folder is replaced). ValueError when the folder has no such lines of the 5184-pixel width.
+        A 135i's lines are longer (session.shape): the first 5184 pixels of each are those of a scan."""
         try:
             dark, white = (folder / "dark-lines.bin").read_bytes(), (folder / "white-lines.bin").read_bytes()
         except OSError as e:
             raise ValueError(f"no dark and white lines in {folder.name}: {e.strerror or e}") from e
-        if len(dark) % session.LINE_BYTES or len(white) % session.LINE_BYTES or len(dark) < 2 * session.LINE_BYTES:
+        model, size = model_of(folder), session.LINE_BYTES
+        # which width it is the lines say; of a number of bytes that is whole lines of both, the scanner that made them
+        widths = [size, session.shape(models.OF135I).line_pixels * 6][::-1 if model is models.OF135I else 1]
+        wide_line = next((w for w in widths if not (len(dark) % w or len(white) % w or len(dark) < 2 * w)), None)
+        if wide_line is None:
             raise ValueError(f"the dark and white lines of {folder.name} are not lines of {session.LINE_PIXELS} pixels")
+        if wide_line != size:
+            dark, white = (np.frombuffer(lines, dtype=np.uint8).reshape(-1, wide_line)[:, :size].tobytes() for lines in (dark, white))
         result = defects.measure(dark, white)
         with self._lock:
             identity = dict(self._status["usb"]) if self._status else {}
-        return defects.save(self.calibration_path(), result, identity, source)
+        return defects.save(self.calibration_path(), result, identity, source, model=None if model is models.OF135 else model.key)
 
     def cancel(self, eject: bool = False) -> None:
         """Stops what runs. A pass: the chip brings the holder home and it stays inside, ready for the next Preview or
         Scan; with `eject` (the Eject button during a pass) it then comes out."""
         with self._lock:  # under the lock of _submit, so a Cancel cannot land on the next job after its reset
             if self._driver is not None and self._busy in ("load", "prepare", "scan", "calibrate"):
-                self._out_after = bool(eject)
+                self._out_after, self._stopping = bool(eject) and not self._by_hand, True
                 self._driver.cancel()  # only sets an event: does not block
+                if self._busy == "scan" and self._key == models.OF135I.key:
+                    self._tell_stop(HOME_FIRST)
+
+    def _tell_stop(self, text: str) -> None:
+        """What the person is told while a pass goes on although Stop was pressed: it cannot be ended where it is. Called
+        with the lock held."""
+        self._stop_text = text
+        if self._activity and self._activity["stage"] in ("pass", "infrared"):
+            self._activity = {**self._activity, "text": text}
 
     # ---- machinery ----
     @staticmethod
@@ -450,7 +587,8 @@ class Station(LivePicture):
             if self._busy:
                 return False
             self._busy, self._error, self._out_after = name, None, False
-            self._moving, self._live_failed = None, False
+            self._moving, self._live_failed, self._notes = None, False, []
+            self._stopping, self._stop_text = False, None
             self._forget_cancel()  # a Cancel from here on belongs to this job, and is kept until a driver call sees it
             if self._worker is None:
                 self._worker = threading.Thread(target=self._work, daemon=True, name="scanner")
@@ -564,31 +702,42 @@ class Station(LivePicture):
             return
         if byte is None:
             return
-        name = BUTTONS.get(byte)
+        by_hand = getattr(driver, "by_hand", False)
+        name = (driver.buttons if by_hand else BUTTONS).get(byte)
         with self._lock:
-            self._button = {"serial": self._button["serial"] + 1, "byte": byte, "name": name}
-        label = name.capitalize() if name else None
-        if name == "negative" and getattr(driver, "by_hand", False):
-            label = "IntelliScan"  # what byte 40 is on an 8200i
+            self._button = {"serial": self._button["serial"] + 1, "byte": byte, "name": name,
+                            "action": editor8200i.BUTTON_ROUND.get(name) if by_hand else None}
+        label = (of8200i.BUTTONS.get(byte, name) if by_hand else name.capitalize()) if name else None
         self._say(f"Button: {label}." if name else f"Byte {byte:02x} from the scanner.")
+
+    def _logged(self, text: str, kind: str | None = None) -> None:
+        """A line into the log of the page and into the program's log file (`note`), an error there with its kind. Not with
+        the lock held: the file may be slow."""
+        with self._lock:
+            self._log.append(f"{time.strftime('%H:%M:%S')} {text}")
+        if self.note is not None:
+            self.note(f"{kind}: {text}" if kind else text)
 
     def _say(self, text: str, error: dict | None = None) -> None:
         with self._lock:
             self._message = text
-            self._log.append(f"{time.strftime('%H:%M:%S')} {text}")
             if error is not None:
                 self._error = error
+        self._logged(text, error["kind"] if error is not None else None)
 
     def _fail(self, kind: str, text: str) -> None:
         self._say(text, {"kind": kind, "text": text})
 
     def _stage(self, stage: str, text: str, keep_clock: bool = False, **more) -> None:
         """What the job is doing now, for the page (snapshot "activity"): `stage` is one of connecting, starting, loading,
-        calibrating, moving, pass, returning, joining, ejecting; `more` has frame, frame_index, frames_total, pass_of_frame,
-        passes_of_frame, exposure. The seconds of a stage run from the call that changed it."""
+        calibrating, moving, pass, infrared (after a preview of a scanner fed by hand), returning, joining, ejecting;
+        `more` has frame, frame_index, frames_total, pass_of_frame, passes_of_frame, exposure. The seconds of a stage run
+        from the call that changed it."""
         now = {"stage": stage, "text": text, "frame": None, "frame_index": None, "frames_total": None, "pass_of_frame": None,
                "passes_of_frame": None, "exposure": None, **more}
         with self._lock:
+            if self._stop_text and stage in ("pass", "infrared"):  # Stop was pressed and waits: that, and not how far the pass is
+                now["text"] = text = self._stop_text
             if self._activity and all(self._activity.get(key) == value for key, value in now.items()):
                 return
             if keep_clock and self._activity and all(self._activity.get(key) == value for key, value in now.items() if key != "text"):
@@ -606,8 +755,7 @@ class Station(LivePicture):
             if not self._live_failed:
                 self._live_failed = True
                 traceback.print_exc()  # into the log file
-                with self._lock:
-                    self._log.append(f"{time.strftime('%H:%M:%S')} The live picture is not complete ({type(e).__name__}: {e}); the scan goes on.")
+                self._logged(f"The live picture is not complete ({type(e).__name__}: {e}); the scan goes on.")
 
     def _report(self, event: dict) -> None:
         step, what = event["step"], event["event"]
@@ -642,9 +790,15 @@ class Station(LivePicture):
             self._stage("joining", "Joining the rows of the sensor")
             self._say("Developing...")
             return
+        said = texts.get((step, what), f"{step}: {what}")
+        if event.get("text") and (step, what) in (("load", "waiting"), ("out", "begin")):
+            # the driver's own words: what is to be done with the holder of a 135i depends on where it stands
+            seconds = event.get("seconds")
+            text = event["text"].rstrip(".") + (f" ({seconds:.0f} s)" if seconds else "")
+            shown, said = ("loading" if step == "load" else "ejecting", text), f"{text}."
         if shown:
             self._stage(*shown)
-        self._say(texts.get((step, what), f"{step}: {what}"))
+        self._say(said)
 
     def _driver_for_job(self):
         if self._driver is None:
@@ -661,8 +815,45 @@ class Station(LivePicture):
         with self._lock:
             self._status = status
 
+    def _way_out(self) -> str:
+        """What the person can do when the scanner is left somewhere on its way, by what its driver can do then: its own
+        word for it (`way_out`: a scanner fed by hand), else the 135's, off and on and Eject."""
+        driver = self._driver
+        told = getattr(driver, "way_out", None)
+        if isinstance(told, str):
+            return told
+        shut = isinstance(driver, Driver135i) and not models.step_allowed(models.OF135I, "out")
+        return WAY_OUT_BY_HAND if shut else WAY_OUT
+
+    def _hand_stopped(self, e: Stopped) -> None:
+        """A pass, or the start, of a scanner fed by hand that ended early. With the carriage at home the next frame can be
+        scanned at once; else its way out is told, and where that is off and on, Connect opens the scanner anew."""
+        self._holder = True if e.home else None
+        if e.cancelled and e.home:
+            if disk_full(e.__cause__):
+                self._fail("stopped", f"The disk is full: the scan stopped. {ROOM}")
+            else:
+                self._say("Stopped. Preview or Scan again.")
+            return
+        how = sentence(e.reason if e.cancelled else f"Stopped: {e.reason}")
+        if e.of_lines:
+            how += f" {e.lines} of {e.of_lines} lines."
+        how += room(e.__cause__)
+        self._stale = self._stale or not e.home and self._way_out() == editor8200i.SWITCH
+        self._fail("stopped", f"{how} " + ("The carriage is home: Scan this frame again." if e.home else self._way_out()))
+
+    def _some_steps(self) -> bool:
+        """Whether this build may send the scanner connected anything at all (models.step_allowed)."""
+        with self._lock:
+            name = self._status["usb"]["model"].removesuffix(" (simulated)") if self._status else None
+        model = next((m for m in {**models.MODELS, **models.TRIAL_MODELS}.values() if m.name == name), models.OF135)
+        return any(models.step_allowed(model, step) for step in models.STEPS)
+
     def _problem(self, e: Exception) -> None:
         """Turns what a driver call raised into the error of the snapshot."""
+        if isinstance(e, Stopped) and getattr(self._driver, "by_hand", False):
+            self._hand_stopped(e)
+            return
         out = self._out_after or EJECT_PRESSED in str(getattr(e, "reason", ""))  # Eject of the page or of the scanner
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False) and not out:
             # Stop: the holder is back at the home sensor and stays inside; the next pass starts from what a pass ended
@@ -671,8 +862,7 @@ class Station(LivePicture):
                 self._fail("stopped", "The disk is full: the scan stopped, the holder is back inside. Make room on the disk, "
                                       "then Scan again, or Eject.")
             else:
-                self._say("Stopped. Preview or Scan again." if getattr(self._driver, "by_hand", False)
-                          else "Stopped. The holder is inside: Preview or Scan again, or Eject.")
+                self._say("Stopped. The holder is inside: Preview or Scan again, or Eject.")
             self._holder, self._inside = True, False
             return
         if isinstance(e, Stopped) and e.cancelled and getattr(e, "home", False):
@@ -683,10 +873,10 @@ class Station(LivePicture):
                     self._driver.reset_cancel()  # the cancel has done its work: it must not stop the way out
                 self._driver.eject()
             except Exception as again:
-                self._fail("stopped", f"Cancelled; holder not out: {str(again).rstrip('.')}. {WAY_OUT}")
+                self._fail("stopped", f"Cancelled; holder not out: {str(again).rstrip('.')}. {self._way_out()}")
                 self._stale = True
             else:
-                self._say("Cancelled. Holder out. Push it in again, or the next strip: it is loaded by itself.")
+                self._say(f"Cancelled. {self._ejected_text()}")
                 self._holder, self._inside, self._ejected = False, False, True
                 self._drop_preview()
             return
@@ -695,11 +885,9 @@ class Station(LivePicture):
             how = (f"Cancelled; {why}." if why else "Cancelled.") if e.cancelled else f"Stopped: {str(e.reason).rstrip('.')}."
             if e.of_lines:
                 how += f" {e.lines} of {e.of_lines} lines."
-            self._fail("stopped", f"{how} {WAY_OUT}")
+            self._fail("stopped", f"{how}{room(e.__cause__)} {self._way_out()}")
             if getattr(e, "status", None):  # the last reads of reg 0x101 into the log only, for what went on in the chip
-                trail = " ".join(f"{v:02x}" for _, v in e.status[-16:])
-                with self._lock:
-                    self._log.append(f"{time.strftime('%H:%M:%S')} reg 0x101 last reads: {trail}")
+                self._logged("reg 0x101 last reads: " + " ".join(f"{v:02x}" for _, v in e.status[-16:]))
             if self._busy == "scan":  # a pass stopped on its way: the holder is inside, and only Eject is to follow
                 self._stale, self._holder, self._inside = True, True, True
             else:
@@ -711,8 +899,18 @@ class Station(LivePicture):
             reason = str(e).rstrip(".")
             if e.kind == "no_signal":
                 self._fail("refused", "No holder pushed in. Press Connect again.")
-            elif e.kind == "model":
-                self._fail("refused", "Reading only: scanning with this model is not supported yet.")
+            elif e.kind == "model":  # a build that may send some steps says which one it may not
+                self._fail("refused", sentence(reason) if self._some_steps() else "Reading only: scanning with this model is not supported yet.")
+            elif e.kind == "disk":  # no room, or a file that cannot be written for another reason
+                full = "room on the disk" in reason or disk_full(e.__cause__)
+                self._fail("refused", sentence(reason) + (f" {ROOM}" if full else ""))
+            elif getattr(self._driver, "by_hand", False):
+                text = sentence(reason)
+                if editor8200i.SWITCH in text or text == editor8200i.STARTED_ELSEWHERE:
+                    self._stale, self._holder = True, None  # switched off and on, it is opened anew by the next Connect
+                elif self._moving == "scan":  # not as a pass needs it: Connect brings it there, or says what can be done
+                    self._holder, text = None, f"{text} Press Connect."
+                self._fail("refused", text)
             else:
                 self._fail("refused", f"{reason}.")
         elif isinstance(e, Busy):
@@ -722,7 +920,8 @@ class Station(LivePicture):
         elif isinstance(e, ScannerNotFound):
             self._fail("not_found", "Scanner not found.")
         elif isinstance(e, NotDeveloped):  # nothing is wrong with the scanner, and where the holder waits is known
-            self._fail("develop", f"Read, but not put together. {fault(e.__cause__ or e)[1]}. Preview or Scan again.")
+            again = "Make room on the disk, then Preview or Scan again." if disk_full(e.__cause__) else "Preview or Scan again."
+            self._fail("develop", f"Read, but not put together. {fault(e.__cause__ or e)[1]}. {again}")
         else:
             self._broken(e)
 
@@ -730,11 +929,20 @@ class Station(LivePicture):
         """A failure that is no answer of the driver: the connection, the disk, the memory or the program itself (fault).
         In the middle of a step of the driver the sequence stopped the motor where it was, as in a Stopped without
         `home`: the holder is inside and the way out is told. So it is when the connection fails while the holder waits
-        away from the home sensor: nothing remembers its place once the scanner is opened anew."""
+        away from the home sensor: nothing remembers its place once the scanner is opened anew. A scanner fed by hand
+        has no holder to bring out, only a carriage: its driver's way out is told."""
         kind, text = fault(e)
         if kind == "fault":
             traceback.print_exception(e)  # into the log file
         step, self._moving = self._moving, None
+        text += f".{room(e)}"
+        if getattr(self._driver, "by_hand", False):
+            if step or kind == "usb":
+                self._holder = None
+                self._stale = self._stale or kind == "usb" or self._way_out() == editor8200i.SWITCH
+                text += f" {self._way_out()}"
+            self._fail(kind, text)
+            return
         inside = step == "scan" or (kind == "usb" and self._strip_open())
         if inside:
             self._holder, self._inside = True, True
@@ -742,7 +950,20 @@ class Station(LivePicture):
             self._holder = None
         if inside or step or kind == "usb":
             self._stale = True  # the handle may be dead (the scanner switched off and on): the next Connect opens it anew
-        self._fail(kind, f"{text}. {WAY_OUT}" if inside or step else f"{text}.")
+        self._fail(kind, f"{text} {self._way_out()}" if inside or step else text)
+
+    def _meet(self, driver) -> None:
+        """What the scanner that has just answered is and can be asked for, for the page (snapshot): kept until another one
+        answers, since the driver of a closed connection knows nothing of it. Another model starts films of its own."""
+        by_hand = bool(getattr(driver, "by_hand", False))
+        key = driver.key if by_hand else station_model(self).key
+        limits, offers = driver.limits() if hasattr(driver, "limits") else {}, None
+        if by_hand:
+            offers = driver.offers()
+        with self._lock:
+            if self._key != key:
+                self._film, self._advice, self._seen, self._picture, self._told_new = {}, None, None, None, set()
+            self._key, self._by_hand, self._limits, self._offers = key, by_hand, limits, offers
 
     def _connect(self) -> None:
         self._stage("connecting", "Connecting to the scanner")
@@ -761,10 +982,12 @@ class Station(LivePicture):
                 self._connected = False
             self._problem(e)
             return
-        # a 135i's or an 8200i's driver logs every step there (optiscan/driver135i.py, optiscan/editor8200i.py)
-        driver.log_dir = self.scans / ("8200i-logs" if getattr(driver, "by_hand", False) else "135i-logs")
+        self._meet(driver)
+        # the driver of a 135i, an 8200i and an 8300i logs every step there (optiscan/driver135i.py, optiscan/editor8200i.py)
+        driver.log_dir = self.scans / f"{self._key}-logs"
         with self._lock:
             self._connected, self._status = True, status
+        self._infrared_dpi()  # closing the connection took the choice from the driver: it stands before the first calibration
         self._say("Connected.")
 
     def _prepare(self) -> None:
@@ -783,20 +1006,30 @@ class Station(LivePicture):
             self._say("Ready: the holder waits inside for the scan.")
             return
         try:
-            stage = driver.stage()["stage"]
+            told = driver.stage()
         except Exception as e:
             self._problem(e)
             return
+        stage, knows = told["stage"], "holder" in told  # a 135i's driver tells whether it sees a holder
         if stage != "ejected":  # switched off and on, or loaded some other way: no holder is loaded by itself
             self._ejected = False
-        if self._inside and stage != "cold_no_holder":
-            self._fail("refused", "The holder is still inside after the stopped pass. " + ("Press Eject." if stage == "cold" else WAY_OUT))
+        if knows and told["holder"] is False and (self._inside or self._holder):  # taken out by hand since
+            self._inside, self._holder = False, False
+            self._drop_preview()
+        if self._inside and knows and stage in ("cold", "started"):
+            self._fail("refused", f"The holder is still inside. Press Eject: {BY_THE_INCH}")
+        elif self._inside and stage != "cold_no_holder":
+            self._fail("refused", "The holder is still inside after the stopped pass. "
+                                  + ("Press Eject." if stage == "cold" else self._way_out()))
         elif stage == "cold_no_holder":
             self._holder, self._inside = False, False
             self._fail("refused", "No holder in the slot.")
         elif stage in ("cold", "started"):
-            if stage == "cold" and self._call("start", lambda d: d.start(), "Started.") is None:
+            started = self._call("start", lambda d: d.start(), "Started.") if stage == "cold" else {}
+            if started is None:
                 return
+            if knows and started.get("beyond_home"):  # deep inside: the load refuses it, and Eject is what comes next
+                self._inside = self._holder = True
             if self._call("load", lambda d: d.load(self.load_seconds), "Ready.") is not None:
                 self._loaded()
         elif stage == "ejected":  # after the eject: the holder pushed in is loaded without a start
@@ -808,58 +1041,51 @@ class Station(LivePicture):
             self._fail("refused", "Not a state to start from. Off 10 s, on, then Connect.")
 
     def _prepare_by_hand(self, driver) -> None:
-        """An 8200i: started once; then it is ready for a frame wherever the holder was pushed to."""
-        try:
-            stage = driver.stage()["stage"]
-        except Exception as e:
-            self._problem(e)
-            return
-        if stage == "cold":
-            self._stage("starting", "Starting the scanner")
-            if self._call("start", lambda d: d.start(), "Started.") is None:
-                return
-            stage = driver.stage()["stage"]
-        if stage == "ready" and not getattr(driver, "started_here", True):
-            self._holder = None
-            self._fail("refused", editor8200i.STARTED_ELSEWHERE)
-        elif stage == "ready":
-            self._holder = True
-            self._say("Ready: push the holder to a frame, then Preview or Scan.")
-        elif stage == "away":
-            self._holder = None
-            self._fail("refused", editor8200i.AWAY)
-        else:
-            self._holder = None
-            self._fail("refused", "Not a state to start from. Off 30 s, on, then Connect.")
+        """A scanner fed by hand, brought to where it is ready for a frame wherever the holder was pushed to: the driver
+        does what the state it finds asks for, or says what the person can do (Driver8200i.prepare)."""
+        def says(text: str) -> None:
+            self._stage("starting", text)
+            self._say(f"{text}.")
 
-    # ---- an 8200i: a frame at a time, wherever the holder was pushed to ----
+        self._stage("starting", "Starting the scanner")
+        ready = self._hand_call("start", lambda d: d.prepare(say=says), "Ready: push the holder to a frame, then Preview or Scan.")
+        self._holder = None if ready is None else True
+
+    # ---- a scanner fed by hand (an 8200i, an 8300i): a frame at a time, wherever the holder was pushed to ----
     def frame(self, options: dict) -> bool:
-        """An 8200i: the frame in the window. {"dpi": 600 (the preview) or 1200, 3600, 7200; "exposure";
-        "mirror"}. The preview is a scan of its own; a frame is added to the scan of this film at that dpi (a new one
-        after New strip or at another dpi). False while a job runs.
+        """The frame in the window. {"dpi": 600 (the preview) or one of the driver's `frame_dpis`; "exposure"; "mirror"}. The
+        preview is a scan of its own; a frame is added to the scan of this film at that dpi (a new one after New strip,
+        or at a dpi not scanned yet). False while a job runs.
 
-        "exposure" is a number from 1 to of8200i.longest_exposure(dpi), or "auto": the longest the frame's film takes, from
+        "exposure" is a number from 1 to the driver's longest_exposure(dpi), or "auto": the longest the frame's film takes, from
         the preview, or from a quick pass made first when there is none of this frame. "colours" true (OptiScan, up to
         3600 dpi): the frame is passed again at the longer exposures green and blue can take, and the passes are joined."""
         with self._lock:
             if self._busy:
                 return False
-        dpi, exposure, mirror = options.get("dpi"), options.get("exposure", 1), options.get("mirror", False)
-        colours, preview = options.get("colours", False), options.get("dpi") == editor8200i.PREVIEW_DPI
-        problem = ("Not an 8200i." if not getattr(self._driver, "by_hand", False) else
-                   f"The resolution must be one of {', '.join(map(str, (editor8200i.PREVIEW_DPI, *editor8200i.FRAME_DPIS)))} dpi."
-                   if dpi != editor8200i.PREVIEW_DPI and dpi not in editor8200i.FRAME_DPIS else
-                   "The preview has exposure 1." if preview and (exposure != 1 or colours) else
-                   f"The exposure must be auto or a number from 1 to {of8200i.longest_exposure(dpi)} at {dpi} dpi."
-                   if exposure != "auto" and not of8200i.exposure_allowed(exposure, dpi) else
-                   "OptiScan must be true or false." if not isinstance(colours, bool) else
-                   "OptiScan goes up to 3600 dpi." if colours and dpi > frames.DPI else
-                   "Film side must be true or false." if not isinstance(mirror, bool) else None)
-        if problem:
-            with self._lock:
-                self._error, self._message = {"kind": "refused", "text": problem}, problem
+        if problem := self._frame_problem(options):
+            self._fail("refused", problem)
             return True
-        return self._submit("scan", lambda: self._frame(dpi, exposure, mirror, colours))
+        dpi, exposure, mirror = options["dpi"], options.get("exposure", 1), options.get("mirror", False)
+        return self._submit("scan", lambda: self._frame(dpi, exposure, mirror, options.get("colours", False)))
+
+    def _frame_problem(self, options: dict) -> str | None:
+        """Why the scanner is not asked for the frame of `options`, a sentence, or None."""
+        driver, dpi, exposure, colours = self._driver, options.get("dpi"), options.get("exposure", 1), options.get("colours", False)
+        if not getattr(driver, "by_hand", False):
+            return ("Not connected: press Connect." if self._by_hand else
+                    "This scanner takes a strip of film: Preview, then Scan these frames.")
+        if isinstance(dpi, bool) or not isinstance(dpi, int):
+            return f"The resolution must be one of {', '.join(map(str, (editor8200i.PREVIEW_DPI, *driver.frame_dpis)))} dpi."
+        if not isinstance(colours, bool):
+            return "OptiScan must be true or false."
+        if not isinstance(options.get("mirror", False), bool):
+            return "Film side must be true or false."
+        if dpi == editor8200i.PREVIEW_DPI and (exposure != 1 or colours):
+            return "The preview has exposure 1."
+        if problem := driver.frame_problem(dpi, 1 if exposure == "auto" else exposure):
+            return sentence(problem)
+        return "OptiScan goes up to 3600 dpi." if colours and dpi > frames.DPI else None
 
     def _new_folder(self, base: Path | None = None) -> Path:
         """A name by the clock not taken yet in `base` (the scans folder when not said); the job makes the folder."""
@@ -870,117 +1096,267 @@ class Station(LivePicture):
             out = base / f"{stamp}-{n}"
         return out
 
-    def _hand_pass(self, dpi: int, exposure, what: str, done: str):
-        """One pass of an 8200i over the frame in the window: its frame, as scanned; None when it was not made."""
-        self._stage("calibrating", "Calibrating before the pass")
+    def _hand_call(self, step: str, fn, done: str):
+        """_call for a step after which, when it fails, nobody knows where the carriage is (_broken)."""
+        self._moving = step
+        try:
+            return self._call(step, fn, done)
+        finally:
+            self._moving = None
+
+    def _hand_says(self, text: str) -> None:
+        """The driver's word that a Stop has to wait (driver8200i.STOPPING), in the middle of a pass."""
+        with self._lock:
+            self._tell_stop(text)
+        self._say(f"{text}.")
+
+    def _hand_pass(self, dpi: int, exposure, what: str, done: str, mirror: bool = False, **more) -> dict | None:
+        """One colour pass over the frame in the window, its picture shown as it comes (HandPicture): the driver's answer
+        ("frame", as scanned, "black", "not_recorded"); None when it was not made. `more`: of the activity (_stage)."""
+        self._stage("calibrating", "Calibrating before the pass", **more)
+        picture = HandPicture(dpi, exposure, self._driver.live_shape(dpi), mirror)
+        with self._lock:
+            self._picture = picture
 
         def progress(part: float) -> None:
-            self._stage("pass", f"{what}: {round(100 * part)} %", keep_clock=True, exposure=exposure)
+            self._stage("pass", f"{what}: {round(100 * part)} %", keep_clock=True, exposure=exposure, **more)
 
-        result = self._call("scan", lambda d: d.frame(dpi, exposure, progress), done)
-        return None if result is None else result["frame"]
+        return self._hand_call("scan", lambda d: d.frame(dpi, exposure, progress, live=lambda first, rows: self._live(picture.add, first, rows),
+                                                         say=self._hand_says), done)
 
-    def _hand_measure(self):
+    def hand_rows(self, number: int = 0, since: int = 0) -> tuple:
+        """(HandPicture or None, first, rows): the rows from `since` on that have come of the picture `number` (its "id"),
+        and all there are of another one when that is no longer the one shown."""
+        with self._lock:
+            picture = self._picture
+        if picture is None:
+            return None, 0, np.zeros((0, 0, 3), dtype="<u2")
+        have = picture.have
+        first = min(max(0, since), have) if number == picture.id else 0
+        return picture, first, picture.picture[first:have].copy()
+
+    def _hand_measure(self, mirror: bool) -> dict | None:
         """The exposures the frame in the window can take, from a quick pass."""
-        quick = self._hand_pass(editor8200i.PREVIEW_DPI, 1, "Measuring the exposure", "Exposure measured.")
-        return None if quick is None else editor8200i.advise(quick, editor8200i.PREVIEW_DPI)
+        quick = self._hand_pass(editor8200i.PREVIEW_DPI, 1, "Measuring the exposure", "Exposure measured.", mirror)
+        return None if quick is None else editor8200i.advise(quick["frame"], editor8200i.PREVIEW_DPI, 1, self._driver.of)
 
-    def _hand_passes(self, dpi: int, exposure, colours: bool):
-        """The passes of a frame: ([(exposure, frame)], what was found of its film), or None when one was not made.
+    def _hand_passes(self, dpi: int, exposure, colours: bool, mirror: bool) -> tuple | None:
+        """The colour passes of a frame: ([(exposure, the driver's answer)], what was found of its film, what of them was not
+        made after a failure or a Stop, in words, or None), or None when not even the first was made.
 
         The first pass tells whether the exposure advised by the preview was for this frame: the holder may have been
         pushed on since. If not, it is measured anew and the pass made again, once. The passes of OptiScan are
         those of the first pass itself."""
-        auto, advice = exposure == "auto", self._advice
+        auto, advice, of = exposure == "auto", self._advice, self._driver.of
         self._advice = None  # the next frame is another one
         if auto and advice is None:
-            advice = self._hand_measure()
+            advice = self._hand_measure(mirror)
             if advice is None:
                 return None
-        longest = of8200i.longest_exposure(dpi)
+        longest = self._driver.longest_exposure(dpi)
         e = min(advice["advised"], longest) if auto else exposure
-        for again in (False, True):
-            first = self._hand_pass(dpi, e, f"Frame at {dpi} dpi, exposure {e:g}", "Frame scanned.")
-            if first is None:
-                return None
-            found = editor8200i.advise(first, dpi, e)
-            if not auto or again or editor8200i.fits(found, e, dpi):
-                break
-            advice = self._hand_measure()
-            if advice is None:
-                return None
-            e = min(advice["advised"], longest)
+
+        def first_pass(e):
+            return self._hand_pass(dpi, e, f"Frame at {dpi} dpi, exposure {e:g}", "Frame scanned.", mirror)
+
+        first = first_pass(e)
+        if first is None:
+            return None
+        found = editor8200i.advise(first["frame"], dpi, e, of)
+        if auto and not editor8200i.fits(found, e, dpi, of):
+            advice = self._hand_measure(mirror)
+            again = first_pass(min(advice["advised"], longest)) if advice is not None else None
+            if again is None:
+                return [(e, first)], found, "the exposure of its own"
+            e, first = min(advice["advised"], longest), again
+            found = editor8200i.advise(first["frame"], dpi, e, of)
         made = [(e, first)]
         more = [s for s in found["sweep"] if s >= meter.APART * e] if colours else []
         for i, s in enumerate(more, 2):
-            one = self._hand_pass(dpi, s, f"OptiScan pass {i} of {len(more) + 1} at exposure {s:g}", "Frame scanned.")
+            one = self._hand_pass(dpi, s, f"OptiScan pass {i} of {len(more) + 1} at exposure {s:g}", "Frame scanned.", mirror,
+                                  pass_of_frame=i, passes_of_frame=len(more) + 1)
             if one is None:
-                return None
+                left = more[i - 2:]
+                return made, found, f"the OptiScan pass{'es' if len(left) > 1 else ''} at {', '.join(f'{x:g}' for x in left)}"
             made.append((s, one))
-        return made, found
+        return made, found, None
 
-    def _hand_infrared(self, after_preview: bool = False):
-        """The infrared pass of the frame in the window, at a resolution of its own (editor8200i.INFRARED_DPI), or None.
-        After a preview it has a stage of its own, by which the page knows that the preview can be opened meanwhile."""
+    def _hand_infrared(self, after_preview: bool = False) -> dict | None:
+        """The infrared pass of the frame in the window, at a resolution of its own (editor8200i.INFRARED_DPI): the driver's
+        answer, or None. After a preview it has a stage of its own, by which the page knows that the preview can be opened
+        meanwhile. It is not shown: the picture of the colour pass stays."""
         def stage(name: str, text: str, **more) -> None:
             self._stage("infrared" if after_preview else name, text, **more)
 
         stage("calibrating", "Calibrating before the infrared pass")
-        got = self._call("scan", lambda d: d.frame(
+        return self._hand_call("scan", lambda d: d.frame(
             editor8200i.INFRARED_DPI, 1, lambda part: stage("pass", f"Infrared of the frame: {round(100 * part)} %",
-                                                            keep_clock=True, exposure=1), infrared=True), "Infrared scanned.")
-        return None if got is None else got["frame"]
+                                                            keep_clock=True, exposure=1), infrared=True, say=self._hand_says), "Infrared scanned.")
+
+    def _first_of_its_kind(self, dpi: int, texts: list) -> str:
+        """The parts of a frame that are on no recording of the model (the driver's "not_recorded"), as one text for its
+        entry; the first time at a resolution the person is told too (`_notes`)."""
+        new = ", ".join(dict.fromkeys(text for text in texts if text))
+        if new and dpi not in self._told_new:
+            self._told_new.add(dpi)
+            self._notes.append(f"No recording of an {self._driver.name} has this yet: {new}. Look at the picture closely.")
+        return new
+
+    def _film_base(self, name: str, block: np.ndarray, window: list) -> dict:
+        """{"base": the ends of the film begun, asked of its preview `name` too (joins.film_base), kept with the film}: the
+        preview is then shown as its film is. {} when no film is begun, or none shows a base."""
+        with self._lock:
+            film = next(reversed(self._film.values()), None)
+        if film is None or not (film / "scan.json").exists():
+            return {}
+        kept = jsonfile.read(film / "scan.json")
+        said = kept if "film" in kept or "bw" in kept else jsonfile.read(self.scans / PREFS_FILE)  # as openscan.Scan._film
+        picture = negative.window(block, *window, editor8200i.PREVIEW_DPI)
+        base = film_base(kept.get("base"), {name: picture}, said.get("film") == "positive")
+        if base is None:
+            return {}
+        jsonfile.change(film / "scan.json", base=base)
+        return {"base": base}
 
     def _frame(self, dpi: int, exposure, mirror: bool, colours: bool = False) -> None:
-        preview = dpi == editor8200i.PREVIEW_DPI
-        said: dict = {}
+        driver, preview = self._driver, dpi == editor8200i.PREVIEW_DPI
+        of, said = driver.of, {}
+        capture = infrared_choice(self.scans, driver.name)["capture"]  # Settings, "Infrared capture"
+        lost, stopped = [], None  # what of the frame a failure or a Stop left out, and what the person was told of that
+        infra, infra_from = None, "scan"
         if preview:
             self._advice = self._seen = None
-            frame = self._hand_pass(dpi, 1, "Preview of the frame", "Preview done.")
-            if frame is None:
+            one = self._hand_pass(dpi, 1, "Preview of the frame", "Preview done.", mirror)
+            if one is None:
                 return
-            self._advice, seen = editor8200i.advise(frame, dpi), frame
-            sweep = [1]
+            frame, sweep, exposure = one["frame"], [1], 1
+            self._advice, seen = editor8200i.advise(frame, dpi, 1, of), frame
+            said["not_recorded"] = self._first_of_its_kind(dpi, [one["not_recorded"]])
         else:
-            got = self._hand_passes(dpi, exposure, colours)
+            got = self._hand_passes(dpi, exposure, colours, mirror)
             if got is None:
-                return
-            made = got[0]
-            exposure, sweep = made[0][0], [e for e, _ in made]
-            said = {"limits": got[1]["limits"], "fill": editor8200i.fill_of([f for _, f in made], sweep)}
-        layer, moved = None, None
-        capture = infrared_choice(self.scans, models.OF8200I.name)["capture"]  # Settings, "Infrared capture"
-        infra, infra_from = None, "scan"
-        if capture and not preview:
-            # the infrared pass made after the preview, when the holder has not been moved since; else one more pass
-            if self._seen is not None and editor8200i.stands(self._seen[0], made[0][1], dpi):
-                infra, infra_from = self._seen[1], "preview"
-            else:
-                infra = self._hand_infrared()
+                return  # not even the first pass: nothing of the frame is kept
+            made, found, missing = got
+            if missing:
+                lost, stopped = [missing], (self._message, self._error)
+            if capture:
+                # the infrared pass made after the preview, when the holder has not been moved since; else one more pass,
+                # which is not asked for after a failure or a Stop
+                if self._seen is not None and editor8200i.stands(self._seen[0], made[0][1]["frame"], dpi, of):
+                    infra, infra_from = self._seen[1], "preview"
+                elif not lost:
+                    infra = self._hand_infrared()
+                    if infra is None:
+                        stopped = self._message, self._error
                 if infra is None:
-                    return  # nothing of the frame is kept: Scan it again
-        if not preview:
+                    lost.append("infrared")
+            exposure, sweep = made[0][0], [e for e, _ in made]
+            passes = [one["frame"] for _, one in made]
+            said = {"limits": found["limits"], "fill": editor8200i.fill_of(passes, sweep), "black": made[0][1]["black"],
+                    "not_recorded": self._first_of_its_kind(dpi, [one["not_recorded"] for _, one in made] + ([infra["not_recorded"]] if infra else []))}
             if len(made) > 1:
                 self._stage("joining", "Joining the passes")
-                frame, joined = join_hand(made, dpi)
+                frame, joined = join_hand(list(zip(sweep, passes)), dpi)
                 said.update(joined)
             else:
-                frame = made[0][1]
-            del made, got
-            frame = editor8200i.at_one(frame, exposure)
+                frame = passes[0]
+            del made, got, passes
+            frame = editor8200i.at_one(frame, exposure, of)
             if infra is not None:
-                layer, moved = editor8200i.infrared_layer(infra, frame, dpi // editor8200i.INFRARED_DPI)
-        block, window = editor8200i.as_pass(frame, dpi)  # turned, as the editor reads a 135's pass
-        pixels = block.shape[1]
+                layer, moved = editor8200i.infrared_layer(infra["frame"], frame)
+                said.update(infrared_moved=list(moved), infrared_dpi=editor8200i.INFRARED_DPI, infrared_from=infra_from)
+            elif capture:
+                said["infrared"] = "missing"
+        if not said["not_recorded"]:
+            del said["not_recorded"]
+        block, window = editor8200i.as_pass(frame, dpi, of)  # turned, as the editor reads a 135's pass
+        if preview:
+            out, count = self._new_folder(), 0
+            out.mkdir(parents=True)
+            self._store(out, dpi, block)
+            atomic.write(out / CUT_FILE, json.dumps({"windows": [window]}))
+            jsonfile.change(out / "scan.json", dpi=dpi, exposure=1, mirror=mirror, model=driver.key, **said, **self._film_base(out.name, block, window))
+        else:
+            out, count = self._add_frame(dpi, block, window, None if infra is None else editor8200i.as_infrared(layer, dpi),
+                                         {"exposure": exposure, "passes": sweep}, said, mirror)
+        if not preview and hasattr(driver, "pushed"):
+            driver.pushed()  # the simulation: the holder stands at the next frame
         with self._lock:
-            film = self._film
-        if preview or film is None or film[1] != dpi or not (film[0] / "pass.raw").exists():
+            if not preview:
+                self._film.pop(dpi, None)
+                self._film[dpi], self._seen = out, None  # the one scanned into last at the end
+            self._folder, self._last_scan, self._last_frames = out, str(out), count
+        if preview:
+            self._hand_done("Preview done: Scan this frame, or push the holder on.")
+        else:
+            at = f"exposure {exposure:g}" if len(sweep) == 1 else "OptiScan " + ", ".join(f"{e:g}" for e in sweep)
+            if said.get("dropped"):
+                at += f" ({said['dropped']} of the passes did not fit and was left out)"
+            self._hand_done(f"Frame {count} scanned at {dpi} dpi, {at}: push the holder to the next frame, then Scan." if not lost else
+                            f"Frame {count} is kept at {dpi} dpi, {at}, without {' and '.join(lost)}.", stopped)
+        if self.on_lines_in:
+            try:
+                self.on_lines_in(out)
+            except Exception:
+                pass  # only a head start: the page opens the scan as before
+        if preview and capture:
+            # last, with the preview stored: the page shows it while this pass runs, and Stop here loses nothing of it
+            infra = self._hand_infrared(after_preview=True)
+            if infra is not None:
+                self._seen = (seen, infra)
+                self._hand_done("Preview and infrared done: Scan this frame, or push the holder on.")
+            else:
+                self._hand_done("The preview is kept, without infrared.", (self._message, self._error))
+
+    def _hand_done(self, text: str, stopped: tuple | None = None) -> None:
+        """The last word of a frame, with the notes of it. `stopped`: (message, error) of the failure or the Stop that ended
+        it early, which stay in front of it: what to do about the scanner comes first."""
+        message, error = stopped or (None, None)
+        if stopped:
+            self._notes.append(text)
+            text = f"{message} {text}"
+        else:
+            text = " ".join([text, *self._notes])
+        self._say(text, {**error, "text": text} if error else None)
+
+    def _store(self, out: Path, dpi: int, block: np.ndarray, infra: np.ndarray | None = None, first: int = 0) -> None:
+        """`block` added to pass.raw of `out` behind its `first` lines, and its infrared `infra` to infrared.raw, which is as
+        long as pass.raw once it is there (picture.infrared.stored): a frame without one is clear film in it. Both files
+        are as they were when that fails."""
+        ir_path, pass_path, pixels = out / infrared.FILE, out / "pass.raw", block.shape[1]
+        sizes = {p: p.stat().st_size if p.exists() else None for p in (ir_path, pass_path)}
+        try:
+            if infra is not None or ir_path.exists():
+                infra = infra if infra is not None else np.full(block.shape[:2], 65535, dtype="<u2")
+                have = ir_path.stat().st_size // (pixels * 2) if ir_path.exists() else 0
+                with open(ir_path, "ab") as f:
+                    if have < first:
+                        f.write(np.full((first - have, pixels), 65535, dtype="<u2").tobytes())
+                    f.write(infra.astype("<u2").tobytes())
+            with open(pass_path, "ab") as f:
+                f.write(block.astype("<u2").tobytes())
+        except BaseException:
+            for path, size in sizes.items():  # both files back to what they were: one without the other turns the infrared off
+                try:
+                    if size is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        os.truncate(path, size)
+                except OSError:
+                    pass
+            raise
+        atomic.write(out / "pass.json", json.dumps({"line_pixels": pixels, "dpi": dpi, "lines": first + len(block)}, indent=1))
+
+    def _add_frame(self, dpi: int, block: np.ndarray, window: list, infra: np.ndarray | None, made: dict, said: dict, mirror: bool) -> tuple:
+        """A frame added to the scan of this film at `dpi`, or to a new one: (its folder, the frames in it now)."""
+        with self._lock:
+            out = self._film.get(dpi)
+        if out is None or not (out / "pass.raw").exists():
             out = self._new_folder()
             out.mkdir(parents=True)
             windows, listed, first = [], [], 0
         else:
-            out = film[0]
-            first = self._heal(out, pixels)
+            first = self._heal(out, block.shape[1])
             listed = jsonfile.read(out / "scan.json").get("frames", [])
             windows = jsonfile.read(out / CUT_FILE).get("windows")
             if not isinstance(windows, list):
@@ -994,61 +1370,13 @@ class Station(LivePicture):
             for f, w in zip(listed, windows if len(windows) == len(listed) else []):
                 if isinstance(f, dict) and "window" not in f:
                     f["window"] = list(w)  # an entry of an older scan: the frame numbers follow the windows (app/openscan.py film_numbers)
-        ir_path, pass_path = out / infrared.FILE, out / "pass.raw"
-        sizes = {p: p.stat().st_size if p.exists() else None for p in (ir_path, pass_path)}
-        try:
-            if layer is not None or ir_path.exists():
-                # infrared.raw as long as pass.raw (picture.infrared.stored): a frame without one is clear film there
-                ir_block = (editor8200i.as_infrared(layer, dpi) if layer is not None
-                            else np.full(block.shape[:2], 65535, dtype="<u2"))
-                have = ir_path.stat().st_size // (pixels * 2) if ir_path.exists() else 0
-                with open(ir_path, "ab") as f:
-                    if have < first:
-                        f.write(np.full((first - have, pixels), 65535, dtype="<u2").tobytes())
-                    f.write(ir_block.astype("<u2").tobytes())
-            with open(pass_path, "ab") as f:
-                f.write(block.astype("<u2").tobytes())
-        except BaseException:
-            for path, size in sizes.items():  # both files back to what they were: one without the other turns the infrared off
-                try:
-                    if size is None:
-                        path.unlink(missing_ok=True)
-                    else:
-                        os.truncate(path, size)
-                except OSError:
-                    pass
-            raise
+        self._store(out, dpi, block, infra, first)
         windows.append([first + window[0], first + window[1], window[2], window[3]])  # lines along, pixels across
-        listed.append({"number": len(listed) + 1, "exposure": exposure, "passes": sweep, "window": list(windows[-1]), **said,
-                       **({"infrared_moved": list(moved), "infrared_dpi": editor8200i.INFRARED_DPI,
-                           "infrared_from": infra_from} if moved is not None else {})})
-        atomic.write(out / "pass.json", json.dumps({"line_pixels": pixels, "dpi": dpi, "lines": first + len(block)}, indent=1))
+        listed.append({"number": len(listed) + 1, **made, "window": list(windows[-1]), **said})
         atomic.write(out / CUT_FILE, json.dumps({"windows": windows}))
-        atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": exposure, "mirror": mirror, "model": "8200i",
-                                                    **({} if preview else {"frames": listed})}, indent=1))
-        if not preview and hasattr(self._driver, "pushed"):
-            self._driver.pushed()  # the simulation: the holder stands at the next frame
-        with self._lock:
-            if not preview:
-                self._film, self._seen = (out, dpi), None
-            self._folder, self._last_scan, self._last_frames = out, str(out), 0 if preview else len(listed)
-            at = f"exposure {exposure:g}" if len(sweep) == 1 else "OptiScan " + ", ".join(f"{e:g}" for e in sweep)
-            if said.get("dropped"):
-                at += f" ({said['dropped']} of the passes did not fit and was left out)"
-            self._message = ("Preview done: Scan this frame, or push the holder on." if preview else
-                             f"Frame {len(listed)} scanned at {dpi} dpi, {at}: push the holder to the next frame, then Scan.")
-        if self.on_lines_in:
-            try:
-                self.on_lines_in(out)
-            except Exception:
-                pass  # only a head start: the page opens the scan as before
-        if preview and capture:
-            # last, with the preview stored: the page shows it while this pass runs, and Stop here loses nothing of it
-            infra = self._hand_infrared(after_preview=True)
-            if infra is not None:
-                self._seen = (seen, infra)
-                with self._lock:
-                    self._message = "Preview and infrared done: Scan this frame, or push the holder on."
+        # what else is in the file stays: the base of the film (openscan.Scan._hand_numbers), what the film is
+        jsonfile.change(out / "scan.json", dpi=dpi, exposure=made["exposure"], mirror=mirror, model=self._driver.key, frames=listed)
+        return out, len(listed)
 
     @staticmethod
     def _heal(out: Path, pixels: int) -> int:
@@ -1143,8 +1471,11 @@ class Station(LivePicture):
         """When the program closes: what settle does (a job stopped, the holder brought home), then the holder out all
         the way, so that it is not left inside (the author, 2026-12-13). Eject as the page's button does it; from the
         state a cold start leaves each move is an inch, so it is made again while the holder is still in (up to
-        start.OUT_MOVES_MOST moves). Nothing when no holder is in or the scanner is not connected."""
+        start.OUT_MOVES_MOST moves). Nothing when no holder is in, when it is one that is pushed by hand, or the scanner is
+        not connected."""
         self.settle(seconds)
+        if self._by_hand:
+            return
         for _ in range(OUT_MOVES):
             with self._lock:
                 go = self._connected and not self._stale and self._holder and self._busy is None
@@ -1168,30 +1499,41 @@ class Station(LivePicture):
         """The holder out. After a pass (or a load) the quit move brings it out. A scanner just switched on has
         no quit move: its cold start moves a holder an inch outwards (optiscan/start.py), which is the way out
         after a pass that stopped with the holder inside; one that was deeper than the home sensor may need the
-        scanner off and on and Eject again."""
+        scanner off and on and Eject again. A driver that sees the holder (a 135i's stage() has "holder") is believed:
+        nothing is sent for one that is out, and one that is deep inside comes out by an inch a press."""
         if self._stale or not self._connected:  # switched off and on since, or the program just opened: the handle is opened (anew)
             self._connect()
         with self._lock:
             driver, connected = self._driver, self._connected
         if not connected:
             return
+        if self._by_hand:
+            self._fail("refused", "The holder of this scanner is pushed by hand: pull it out.")
+            return
         if not self._strip_home():
             return
         self._stage("ejecting", "Bringing the holder out")
-        stage = None
+        told, stage = {}, None
         if hasattr(driver, "stage"):
             try:
-                stage = driver.stage()["stage"]
+                told = driver.stage()
             except Exception as e:
                 self._problem(e)
                 return
-        if stage == "cold":
+            stage = told["stage"]
+        knows, why = "holder" in told, told.get("why")
+        ejected = stage == "ejected" or isinstance(why, dict) and why.get("135i") == "ejected"
+        if knows and (told["holder"] is False or ejected):  # taken out by hand since, or ejected already
+            self._inside, self._holder = False, False
+            self._drop_preview()
+            self._say(self._ejected_text(stage) if ejected else "Holder out. Connect loads it again.")
+        elif stage == "cold":
             r = self._call("start", lambda d: d.start(), "Start-up move done.")
             if r is None:
                 return
             if r.get("beyond_home"):
                 self._inside, self._holder = True, True
-                self._say("The holder was deep inside and came out by an inch. Still inside? " + MORE_OUT)
+                self._say("The holder was deep inside and came out by an inch. Still inside? " + (f"Eject again: {BY_THE_INCH}" if knows else MORE_OUT))
             else:
                 self._inside, self._holder = False, False
                 self._drop_preview()
@@ -1206,7 +1548,8 @@ class Station(LivePicture):
             self._inside = self._holder = bool(r["holder"])
             inches = r.get("moves", 1)
             if r["holder"]:
-                self._say(f"Moved out by {inches} inch{'es' if inches > 1 else ''}. Still inside? {MORE_OUT}")
+                self._say(f"Moved out by {inches} inch{'es' if inches > 1 else ''}. Still inside? "
+                          + (f"Eject again: {BY_THE_INCH}" if knows else MORE_OUT))
             else:
                 self._drop_preview()
                 self._say("Holder out. Connect loads it again.")
@@ -1215,7 +1558,18 @@ class Station(LivePicture):
             with self._lock:
                 self._holder, self._inside, self._ejected = False, False, True
             self._drop_preview()
-            self._say("Holder out. Push it in again, or the next strip: it is loaded by itself.")
+            self._say(self._ejected_text())
+
+    def _ejected_text(self, stage: str | None = None) -> str:
+        """What follows the eject: the next holder is loaded by itself, but on a 135i only where the driver, asked again,
+        says that it stands so ("ejected"; a build may be without that step)."""
+        if stage is None and self._key == models.OF135I.key:
+            try:
+                stage = self._driver.stage()["stage"]
+            except Exception as e:
+                self._logged(f"Status not read: {e}")
+                stage = "not read"
+        return OUT_BY_ITSELF if stage in (None, "ejected") else OUT_BY_CONNECT
 
     # ---- the scan ----
     def _calibrate(self) -> None:
@@ -1240,9 +1594,11 @@ class Station(LivePicture):
         if not back and not self._strip_home():
             return
         self._strip_since = None
+        model = station_model(self)
         if one_way:
             exposure = 1
             self._infrared_dpi()  # the calibration of the preview is that of the frames after it: with the infrared light's white lines if asked
+        made = made_at(model, dpi, exposure)  # the exposure the pass is made with: that of a 135i's preview is longer
         out = self._new_folder(self.scans / CALIBRATION_DIR if calibration else self.scans)
         with self._lock:
             self._folder = out  # the page shows where the files of the pass go
@@ -1252,13 +1608,13 @@ class Station(LivePicture):
             self._only = None
             self._revision, self._changes = 0, {"coarse": [], "fine": []}
             self._pass = {"got": 0, "total": session.pass_lines(dpi), "of_rows": -(-session.pass_lines(dpi) // k),
-                          "dpi": dpi, "exposure": exposure, "start": time.monotonic(),
+                          "dpi": dpi, "exposure": made, "start": time.monotonic(),
                           "line_pixels": self._line_bytes // 6 if ultra or speed == 2 else frames.WIDTH,  # a normal pass is shown 5184 wide
                           "raw": speed == 2 and not calibration}
             self._raw = ({"kind": "plain", "path": out / "pass.raw", "joined": False, "whole": session.pass_lines(dpi),
                           "width": frames.WIDTH, "dpi": dpi, "mirror": mirror} if speed == 2 and not calibration else None)
-            self._hist, self._hist_basis = fill.Histogram(), "converter" if speed == 1 else "film"
-            self._hist_exposure = exposure
+            self._hist, self._hist_basis = fill.Histogram(scale_for(model, out)), "converter" if speed == 1 else "film"
+            self._hist_exposure, self._columns = made, film_columns(model)
             if one_way:  # the driver counts the sensor's lines (both rows); the picture comes when the rows are joined
                 self._line_bytes = 2 * session.LINE_BYTES
                 self._pass["line_pixels"], self._pass["raw"] = frames.WIDTH, False
@@ -1285,7 +1641,7 @@ class Station(LivePicture):
                         self._pass = None
             if (out / "pass.raw").exists() and not calibration:
                 atomic.write(out / "scan.json", json.dumps(
-                    {"dpi": dpi // 2 if halved else dpi, "exposure": exposure, "mirror": mirror,
+                    {"dpi": dpi // 2 if halved else dpi, "exposure": made, "mirror": mirror,
                      **({"sensor_speed": 1, "averaged": not ultra} if speed == 1 else {}), **({"halved": True} if halved else {})}, indent=1))
 
         whole, seen = session.pass_lines(dpi) * self._line_bytes, [0]
@@ -1303,7 +1659,7 @@ class Station(LivePicture):
             # editor starts on the scan now. A pass at sensor speed 1 has its rows to join first.
             if seen[0] >= whole > seen[0] - len(data) and not calibration and speed == 2 and self.on_lines_in:
                 try:
-                    atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": exposure, "mirror": mirror}, indent=1))
+                    atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror}, indent=1))
                     self.on_lines_in(out)
                 except Exception:
                     pass  # only a head start: the scan is opened as before when the pass is over
@@ -1313,7 +1669,7 @@ class Station(LivePicture):
         final = {"average": not ultra} if getattr(self._driver, "writes_final", False) else {}  # the simulation writes pass.raw itself
         if one_way:
             self._progress = lambda got: self._stage("pass", "Preview at 300 dpi" + (", backward from the far end" if back else ""),
-                                                     exposure=exposure)
+                                                     exposure=made)
 
             def rough(data: bytes) -> None:
                 """The sensor's lines as they come (both rows, not corrected): the strip and where the pass is."""
@@ -1333,6 +1689,7 @@ class Station(LivePicture):
                     had = len(self._rows), len(self._fine)
                     self._rows, self._fine, self._back = [], [], None
                     self._line_bytes, self._pending, self._lines = session.LINE_BYTES, bytearray(), 0
+                    self._hist = fill.Histogram(scale_for(model, out))  # with the white line of this pass, which is on the disk now
                 try:
                     self._on_data((out / "pass.raw").read_bytes(), k)
                     with self._lock:
@@ -1344,7 +1701,7 @@ class Station(LivePicture):
                         if self._pass:
                             self._pass["raw"], self._pass["got"] = True, self._pass["total"]
                     if self.on_lines_in:
-                        atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": exposure, "mirror": mirror}, indent=1))
+                        atomic.write(out / "scan.json", json.dumps({"dpi": dpi, "exposure": made, "mirror": mirror}, indent=1))
                         self.on_lines_in(out)
                 except Exception as e:
                     self._say(f"Preview not shown: {type(e).__name__}: {e}")
@@ -1362,7 +1719,7 @@ class Station(LivePicture):
                     (out / "sensor.raw").unlink(missing_ok=True)  # the two rows are in pass.raw, averaged
             except Exception as e:
                 self._fail("develop", f"Rows not joined: {type(e).__name__}: {e}. "
-                                      f"sensor.raw is in {out.name}; tools/wide.py tries again.")
+                                      f"sensor.raw is in {out.name}; tools/wide.py tries again.{room(e)}")
                 result = None
         if result is not None and half:
             self._stage("joining", "Averaging the pairs of lines: half resolution")
@@ -1372,7 +1729,7 @@ class Station(LivePicture):
                 wide.halve(out / "pass.raw", frames.WIDTH, session.pass_lines(dpi // 2))
                 halved = True
             except Exception as e:
-                self._fail("develop", f"Lines not averaged: {type(e).__name__}: {e}. pass.raw in {out.name} is the normal scan.")
+                self._fail("develop", f"Lines not averaged: {type(e).__name__}: {e}. pass.raw in {out.name} is the normal scan.{room(e)}")
                 result = None
         finish()
         if result is not None and calibration:
@@ -1420,6 +1777,16 @@ class Station(LivePicture):
         wanted = choice["capture"] and choice["mode"] == "separate"
         driver.infrared_separate = wanted
         return choice["dpi"] if wanted else None
+
+    def _infrared_for(self, strip: bool) -> tuple:
+        """(the lines per inch of the infrared pass of a scan of frames to come, or None; why there is none although the
+        person has infrared capture on, a sentence, or None). `strip`: the scan goes on in the run a preview opened, which
+        has infrared only when its calibration took the white lines of that light."""
+        dpi, driver = self._infrared_dpi(), self._driver
+        if dpi:
+            return (dpi, None) if not strip or getattr(driver, "strip_infrared", False) else (None, NO_WHITE)
+        asked = hasattr(driver, "infrared_separate") and infrared_choice(self.scans, self.snapshot().get("model") or "")["capture"]
+        return None, NO_TOGGLE if asked else None
 
     def _strip_of(self, name: str) -> str:
         """The preview a scan of frames goes back to: `name`, or the preview its frames were previewed from (scan.json
@@ -1469,13 +1836,13 @@ class Station(LivePicture):
         if not strip and not self._strip_home():
             return
         job = FramesJob(out, chosen, list(every), mirror, preview, ultra, half, strip, name)
-        # A 135i with "separate" chosen in the settings: after the exposures of a run of frames one pass more over
-        # each by the infrared light alone, at the lines along the person chose (framescan.from_where); its lines
-        # become infrared.raw beside pass.raw. Only where the run has the white lines of that light: a run opened
-        # by a preview made before the setting was switched on has none, and the frames are scanned without.
-        infra = self._infrared_dpi() if not (preview or ultra or half) else None
-        if infra and strip and not getattr(self._driver, "strip_infrared", False):
-            infra = None
+        # A 135i: after the exposures of a run of frames one pass more over each by the infrared light alone, at the
+        # lines along the person chose (framescan.from_where); its lines become infrared.raw beside pass.raw. Only
+        # where the run has the white lines of that light: a run opened by a preview made before the setting was
+        # switched on has none, and the frames are scanned without, which the person is told.
+        infra, without = self._infrared_for(strip) if not (preview or ultra) else (None, None)
+        if without:
+            job.notes.append(without)
         try:
             job.plan(position, infra, getattr(self._driver, "strip_passes", []))
         except ValueError as e:  # nothing sent: a holder waiting stays waiting, and goes home in time
@@ -1492,6 +1859,8 @@ class Station(LivePicture):
         job.name = name
         job.lay_over(self._preview_base(name, job.out_dpi, job.width) if name else None)
         result = self._run_frames(job)
+        job.notes += (result or {}).get("notes") or []  # what the driver made otherwise than it was asked
+        self._notes = list(job.notes)
         waits = self._strip_open()  # the holder stays where the last pass stopped (or nothing was sent) and waits there
         if waits:
             self._strip_since = time.monotonic()
@@ -1530,8 +1899,7 @@ class Station(LivePicture):
             if job.ahead:
                 driver.ahead = None
                 if job.ahead.problem:  # the frames it did not make are made now, as without it
-                    with self._lock:
-                        self._log.append(f"{time.strftime('%H:%M:%S')} Frames were not joined during the scan: {job.ahead.problem}")
+                    self._logged(f"Frames were not joined during the scan: {job.ahead.problem}")
                 if result is None:
                     job.ahead.drop()
                     job.ahead = None
@@ -1562,8 +1930,7 @@ class Station(LivePicture):
                         self._raw["got"] = lines_in
         except Exception as e:
             less = None
-            with self._lock:
-                self._log.append(f"{time.strftime('%H:%M:%S')} The frames read whole were not kept: {type(e).__name__}: {e}")
+            self._logged(f"The frames read whole were not kept: {type(e).__name__}: {e}{room(e)}")
         if less is None:
             return None, None
         asked, short = [f["number"] for f in job.chosen], None
@@ -1597,7 +1964,7 @@ class Station(LivePicture):
                                  [{**p, "at_line": p["at_line"] // 2, "lines": p["lines"] // 2} for p in job.passes])
             elif job.speed == 1:  # nothing came live: the strip is made from the pass now (the frames left out as they were)
                 self._strip_from(out / "pass.raw", job.whole, job.width, job.k, job.kf, job.passes)
-            atomic.write(out / "scan.json", json.dumps({**made["about"], "frames": made["frames"]}, indent=1))
+            atomic.write(out / "scan.json", json.dumps({**made["about"], **({"notes": job.notes} if job.notes else {}), "frames": made["frames"]}, indent=1))
             numbers = [f["number"] for f in made["frames"]]
             with self._lock:  # from here on the folder is whole, and the next frames may be laid over it
                 if name and (laid_over or not job.preview):
@@ -1615,12 +1982,13 @@ class Station(LivePicture):
                         self._pass["raw"] = True
                     self._raw["dpi"], self._raw["whole"] = job.out_dpi, job.out_whole
         except Exception as e:
-            self._fail("develop", f"Frames not put together: {type(e).__name__}: {e}. The frame-N.raw files are in {out.name}.")
+            self._fail("develop", f"Frames not put together: {type(e).__name__}: {e}. The frame-N.raw files are in {out.name}.{room(e)}")
             return False
         return True
 
     def _frames_done(self, job: FramesJob, made: bool, short: tuple | None, waits: bool) -> None:
         """What the page is told at the end of the job. `made`: its pass.raw is there; `short`: of _keep_whole."""
+        more = None
         with self._lock:
             if self._pass:
                 self._pass["end"] = time.monotonic()
@@ -1630,21 +1998,23 @@ class Station(LivePicture):
             self._last_scan = str(job.out)
             if short is not None:  # what the stop said stays, with what became of the frames
                 (message, error), kept, lost = short
-                more = f"{frames_text(kept)} kept" + (f", {frames_text(lost, False)} not scanned." if lost else ".")
+                more = " ".join([f"{frames_text(kept)} kept" + (f", {frames_text(lost, False)} not scanned." if lost else "."), *job.notes])
                 self._message = f"{message} {more}"
-                self._log.append(f"{time.strftime('%H:%M:%S')} {more}")
                 if error is not None:
                     self._error = {**error, "text": f"{error['text']} {more}"}
-                return
-            laid_over = job.kept is not None
-            if job.half:
-                self._message = "Scan done: half resolution (1800 dpi), " + (
-                    "added to the earlier half resolution scan of this film." if laid_over else "a new half resolution scan of the strip.")
-            elif job.ultra:
-                self._message = "Scan done: ultra resolution, " + (
-                    "added to the earlier ultra scan of this film." if laid_over else
-                    "a new ultra scan of the strip (no earlier ultra frames of this film to add to).")
             else:
-                self._message = "Scan done."
-            if waits:
-                self._message += " The holder waits where it stopped for the next scan."
+                laid_over = job.kept is not None
+                if job.half:
+                    self._message = "Scan done: half resolution (1800 dpi), " + (
+                        "added to the earlier half resolution scan of this film." if laid_over else "a new half resolution scan of the strip.")
+                elif job.ultra:
+                    self._message = "Scan done: ultra resolution, " + (
+                        "added to the earlier ultra scan of this film." if laid_over else
+                        "a new ultra scan of the strip (no earlier ultra frames of this film to add to).")
+                else:
+                    self._message = "Scan done."
+                if waits:
+                    self._message += " The holder waits where it stopped for the next scan."
+                self._message = " ".join([self._message, *job.notes])
+        for line in [more] if more else job.notes:
+            self._logged(line)

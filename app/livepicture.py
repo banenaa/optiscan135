@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from optiscan import frames, session  # noqa: E402
+from optiscan import frames, models, session  # noqa: E402
 from optiscan.picture import fill, wide  # noqa: E402
 
 STRIP_PIXELS = 43  # every 43rd pixel of the sensor, as app/openscan.py's strip
@@ -38,9 +38,22 @@ def fine_step(dpi: int) -> int:
     return max(1, strip_step(dpi) // FINE)
 
 
-# Strip columns that lie within the film across the holder (frames.ACROSS, an edge of fill.MARGIN pixels left out).
-FILM_COLUMNS = np.array([j for j in range(STRIP_WIDTH)
-                         if frames.ACROSS[0] + 120 <= j * STRIP_PIXELS <= frames.ACROSS[1] - 120])
+def film_columns(model=models.OF135) -> np.ndarray:
+    """Strip columns that lie within the film across the holder (models.Profile.across, an edge of fill.MARGIN pixels
+    left out)."""
+    first, last = model.profile.across
+    return np.array([j for j in range(STRIP_WIDTH) if first + 120 <= j * STRIP_PIXELS <= last - 120])
+
+
+FILM_COLUMNS = film_columns()
+
+
+def rows_apart(model, dpi: int) -> int:
+    """Lines of a pass at `dpi` between the two rows of the sensor in the lines the driver writes while it runs: a
+    135i gives the rows as one, and driver135i.widened writes each of its pixels twice. Brought together over the
+    135's distance the two halves of a pixel came from lines that far apart (a frame of an owner's, 2026-12-21, off by
+    4877 counts on the average; by none at 0)."""
+    return 0 if model.product_id == models.OF135I.product_id else wide.row_distance(dpi)
 
 
 def film_rows(dpi: int, first_row: int, count: int, k: int, found=None) -> np.ndarray:
@@ -110,6 +123,7 @@ class LivePicture:
         self._raw = None  # where the raw lines of the pass under way (or made last) are on the disk (Station.raw_lines)
         self._hist = fill.Histogram()
         self._hist_basis, self._hist_exposure = "film", None
+        self._columns = FILM_COLUMNS  # of the strip, where the film of the scanner lies: the fill is measured there
         self._revision = 0  # of the strip: +1 on every batch of rows rewritten after they were shown (_over, _strip_from)
         self._changes: dict = {"coarse": [], "fine": []}  # per rewrite batch: (revision, first row, end row)
     def raw_pass(self) -> dict | None:
@@ -219,7 +233,7 @@ class LivePicture:
                 sensor = np.memmap(raw["out"] / f"frame-{number + 1}-sensor.raw", dtype="<u2", mode="r", shape=(n, pixels, 3))
                 lines = index[a:b][mine]
                 at = p["at_line"] + p["lines"] - 1 - lines if p.get("reverse") else lines - p["at_line"]
-                distance = wide.row_distance(p.get("dpi", raw["dpi"])) * (-1 if p.get("reverse") else 1)
+                distance = rows_apart(raw.get("model", models.OF135), p.get("dpi", raw["dpi"])) * (-1 if p.get("reverse") else 1)
                 result[mine] = wide.picked(sensor, at, dark, gain, distance, pixels != width)
         except (OSError, ValueError):
             return None, max(0, first), True, whole  # the sensor files are gone: the passes are being joined
@@ -291,7 +305,7 @@ class LivePicture:
                         self._changes[kind].append((self._revision, differ[0], differ[-1] + 1))
                 if not any(r == self._revision for kind in self._changes.values() for r, _, _ in kind):
                     self._revision -= 1  # nothing was rewritten
-                self._hist = fill.Histogram()
+                self._hist = fill.Histogram(self._hist.scale)
             else:
                 self._rows.extend(rows)
                 self._fine.extend(fine)
@@ -301,7 +315,7 @@ class LivePicture:
                 a, b = -(-p["at_line"] // k), -(-(p["at_line"] + p["lines"]) // k)
                 keep = film_rows(self._pass["dpi"] if self._pass else 3600, a, len(rows[a:b]), k, self._found_spans())
                 if keep.any():
-                    self._hist.add(np.stack(rows[a:b])[keep][:, FILM_COLUMNS], p["exposure"], self._hist_basis)
+                    self._hist.add(np.stack(rows[a:b])[keep][:, self._columns], p["exposure"], self._hist_basis)
 
     def _split(self, data: bytes) -> tuple | None:
         """Chunks of any size in; the whole lines they complete out as (block, first): an array (lines, pixels, 3) and the
@@ -350,7 +364,7 @@ class LivePicture:
                 self._rows.extend(rows)
                 keep = film_rows(self._pass["dpi"] if self._pass else 3600, first_row, len(rows), k, self._found_spans())
                 if count and keep.any():
-                    self._hist.add(np.stack(rows)[keep][:, FILM_COLUMNS], self._hist_exposure, self._hist_basis)
+                    self._hist.add(np.stack(rows)[keep][:, self._columns], self._hist_exposure, self._hist_basis)
 
     def _over(self, data: bytes, k: int) -> None:
         """The data of a later pass of a frame, whose rows are in the strip already: its rows take their place, as the

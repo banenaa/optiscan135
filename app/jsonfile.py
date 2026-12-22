@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from optiscan import atomic  # noqa: E402
+
+
+_changing = threading.Lock()  # the station writes a frame's entry while the page has the same file's other names changed
 
 
 def read(path: Path) -> dict:
@@ -23,5 +27,6 @@ def read(path: Path) -> dict:
 
 def change(path: Path, *drop: str, **values) -> None:
     """`values` written into the file, the names in `drop` taken out, everything else in it kept; whole or not at all."""
-    kept = {k: v for k, v in read(path).items() if k not in drop}
-    atomic.write(path, json.dumps({**kept, **values}, indent=1))
+    with _changing:
+        kept = {k: v for k, v in read(path).items() if k not in drop}
+        atomic.write(path, json.dumps({**kept, **values}, indent=1))

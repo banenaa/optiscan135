@@ -41,12 +41,12 @@
       <div class="row"><button id="sc-frames-go" class="big" title="Scan the chosen frames, each with its exposure, from where the holder stands: one calibration, quick crossings at 300 dpi over what is not scanned, the exposures of frames next to each other back and forth over them. They are added to the last scan of frames of this film; the frames scanned before stay. The holder then waits where it stopped for the next Scan (home after 10 minutes, on Eject or on closing)">Scan</button></div>
     </section>
     <section id="sc-hand">
-      <h3 class="step" title="An OpticFilm 8200i: the holder is pushed by hand. Push it until a frame stands in the window, then Preview or Scan it; each Scan adds the frame to the scan of this film">Frame</h3>
+      <h3 class="step" title="The holder of this scanner is pushed by hand. Push it until a frame stands in the window, then Preview or Scan it; each Scan adds the frame to the scan of this film">Frame</h3>
       <div class="note">Push the holder until the frame stands in the window.</div>
-      <div id="sc-hand-options"><label title="The resolution of the frame. 7200 takes about three times as long as 3600"><span>Resolution (dpi)</span><select id="sc-hand-dpi"><option value="7200">7200</option><option value="3600" selected>3600</option><option value="1200">1200</option></select></label><label title="How long each line is read, 1 to 8 (4.6 at 7200 dpi), tenths allowed. Empty: Auto, the longest the film of this frame takes in all three colours, from its preview, or from a quick pass of 11 seconds made first"><span>Exposure</span><input type="number" id="sc-hand-exp" min="1" max="8" step="0.1" placeholder="Auto"></label></div>
+      <div id="sc-hand-options"><label title="The resolution of the frame"><span>Resolution (dpi)</span><select id="sc-hand-dpi"><option value="3600" selected>3600</option></select></label><label title="How long each line is read. Empty: Auto, the longest the film of this frame takes in all three colours"><span>Exposure</span><input type="number" id="sc-hand-exp" min="1" max="8" step="0.1" placeholder="Auto"></label></div>
       <label id="sc-hand-os" title="OptiScan: after the first pass the frame is passed again at the longer exposures green and blue can take, and the passes are joined: less noise in the dense places. Up to 3600 dpi. Do not move the holder until the frame is scanned"><input type="checkbox" id="sc-hand-colours"> OptiScan</label>
       <div id="sc-hand-note" class="note"></div>
-      <div class="row"><button id="sc-hand-preview" title="A quick look at the frame in the window, 600 dpi, about 11 seconds; it finds the exposure the film of this frame takes. Then the infrared pass for the dust, about 14 seconds more (Settings, Infrared capture): the scan uses it if the holder has not been moved. Stop during it keeps the preview">Preview</button><button id="sc-hand-scan" class="big" title="Scan the frame in the window and add it to the scan of this film (New strip starts another)">Scan frame</button></div>
+      <div class="row"><button id="sc-hand-preview" title="A quick look at the frame in the window, 600 dpi, some ten seconds; it finds the exposure the film of this frame takes. Then the infrared pass for the dust, about as long again (Settings, Infrared capture): the scan uses it if the holder has not been moved. Stop during it keeps the preview">Preview</button><button id="sc-hand-scan" class="big" title="Scan the frame in the window and add it to the scan of this film (New strip starts another)">Scan frame</button></div>
     </section>
     <!-- 2026-12-11: the section stays in the DOM, hidden, because scanner.js binds its controls (#scan-list, #open-scan, #open-folder, #scan-folder) without checking they exist. -->
     <section id="scans" hidden>
@@ -110,6 +110,7 @@
       <div id="ex-project"><button id="ex-delete" hidden title="The strip just scanned is temporary: delete its folder (the raw pass and the files beside it) for good. Exported files are never touched. Asks first">Delete project…</button></div>
     </section>
     <div class="spacer"></div>
+    <div id="base-note" class="note" title="A film scanned frame by frame shows its base and its darkest places only as its frames come: a new frame can change how the ones before it are developed" hidden></div>
     <footer>
       <span id="saved" title="Corrections are saved as you make them">Saved</span>
     </footer>
@@ -164,8 +165,8 @@
     <label class="field" title="The correction step the program starts with">Start step <select id="set-step"><option>2.5</option><option>5</option><option>10</option><option>20</option></select></label>
     <label class="field" title="How the program looks: as a Mac program, or black with yellow and strong contrast">Look <select id="set-look"><option value="mac">Mac</option><option value="contrast">High Contrast</option></select></label>
     <label class="field" title="Frames nobody has turned yet are put upright when a scan is opened or new frames come in. A frame you turned yourself is never turned again; a frame the program is not sure about stays as it lies">Turn frames upright <input type="checkbox" id="set-autoturn"></label>
-    <label class="field" id="set-infrared-row" hidden title="OpticFilm 135i: an infrared picture is taken with every scan, and the Dust window marks what it shows as dust when a frame is first opened there. Off: no infrared picture is taken, and none is used for marks">Infrared capture <input type="checkbox" id="set-infrared"></label>
-    <label class="field" id="set-infrared-mode-row" hidden title="How the infrared picture is taken. One pass: infrared and colour lines alternate, as in the vendor's program; it takes about twice as long as a plain pass. Separate pass: one more pass over every frame by the infrared light alone, at its own resolution and the shortest exposure, whatever the exposure of the colour; not tried on a scanner yet">Infrared is taken in <select id="set-infrared-mode"><option value="toggle">One pass (lines alternate)</option><option value="separate">Separate pass</option></select></label>
+    <label class="field" id="set-infrared-row" hidden title="An infrared picture is taken with every scan, and the Dust window marks what it shows as dust when a frame is first opened there. Off: no infrared picture is taken, and none is used for marks">Infrared capture <input type="checkbox" id="set-infrared"></label>
+    <label class="field" id="set-infrared-mode-row" hidden title="How the infrared picture is taken. One pass: infrared and colour lines alternate, as in the vendor's program; it takes about twice as long as a plain pass. Separate pass: one more pass over every frame by the infrared light alone, at its own resolution and the shortest exposure, whatever the exposure of the colour">Infrared is taken in <select id="set-infrared-mode"><option value="toggle">One pass (lines alternate)</option><option value="separate">Separate pass</option></select></label>
     <label class="field" id="set-infrared-dpi-row" hidden title="Lines per inch along the film of the separate infrared pass. 3600 finds the finest dust and takes about 22 s a frame; 1800 takes half of that and misses the smallest faint specks. Across, the line is always whole">Infrared resolution <select id="set-infrared-dpi"><option value="3600">3600 (finest dust)</option><option value="1800">1800 (faster, larger dust)</option></select></label>
     <!-- put away on 2026-12-22: no pass takes its exposure from here, the preview sets it per frame; settings.js still keeps it -->
     <label class="field off" title="The exposure a pass starts with, in units of the vendor's exposure (1 to 3). Kept as the default; no pass takes it from here yet">Start exposure <select id="set-exposure"><option>1</option><option>2</option><option>3</option></select></label>
@@ -182,11 +183,34 @@
     <h3 title="The version of the program, newer versions and where to say that something went wrong">About</h3>
     <div id="set-version" class="note" title="The version of this program and, once looked for, the newest one on GitHub"></div>
     <label class="field" title="At every start the program asks GitHub once which version is the newest and says so in the top bar when it is newer than this one. Nothing about you or your scans is sent. Off: it never asks by itself">Look for a new version at start <input type="checkbox" id="set-updates"></label>
-    <div class="row"><button id="set-update-check" title="Ask GitHub now which version is the newest">Check for updates</button><button id="set-report" title="Writes a zip with the program's log, its version and the scanner's last state (no pictures) and shows it in the Finder, then opens the page where a problem is reported: attach the zip there. Nothing is sent by itself">Report a problem…</button></div>
+    <div class="row"><button id="set-update-check" title="Ask GitHub now which version is the newest">Check for updates</button><button id="set-report" title="Shows what a report holds and asks first. Then writes a zip with the program's log, its version, the scanner's last state and, of an OpticFilm 135i, 8200i or 8300i, the logs of the steps sent to it (no pictures), shows it in the Finder and opens the page where a problem is reported: attach the zip there. Nothing is sent by itself">Report a problem…</button></div>
     <div class="note">OptiScan is open source, made by NordicLab and paid for by its community. <a href="#" id="set-support" title="ko-fi.com/nordiclab: opens in the browser">Support it on Ko-fi</a> · <a href="#" id="set-repo" title="The source and the releases on GitHub: opens in the browser">GitHub</a></div>
     <div class="row"><button id="set-reset" title="Keys, panels, folded sections, the options of the scanner and of the export: all as at the first start">Reset all settings</button></div>
   </div>
 </dialog>
+<script>
+// An error of the page goes into the program's log (POST /api/page-error), where a report of a problem takes it from.
+// Before the modules and in none of them, so that one that does not load is told too; six a minute at most.
+(() => {
+  const times = [];
+  const tell = (message, where, stack) => {
+    try {
+      const now = Date.now();
+      while (times.length && now - times[0] > 60000) times.shift();
+      if (times.length >= 6) return;
+      times.push(now);
+      const body = JSON.stringify({ message: String(message).slice(0, 500), where: String(where).slice(0, 500), stack: String(stack || "").slice(0, 3000) });
+      fetch("/api/page-error", { method: "POST", body }).catch(() => {});
+    } catch (e) { /* telling of an error makes no other */ }
+  };
+  window.addEventListener("error", (e) => {
+    const what = e.target;
+    if (what && what !== window && what.tagName === "SCRIPT") tell("a script did not load", what.src);
+    else if (e.message) tell(e.message, `${e.filename}:${e.lineno}:${e.colno}`, e.error && e.error.stack);
+  }, true);
+  window.addEventListener("unhandledrejection", (e) => tell((e.reason && e.reason.message) || e.reason, "promise", e.reason && e.reason.stack));
+})();
+</script>
 <script type="module" src="main.js"></script>
 <script type="module" src="scanner.js"></script>
 <script type="module" src="fold.js"></script>
@@ -204,6 +228,13 @@
   <div id="project-ask-text" class="note"></div>
   <div class="row"><button id="project-delete" title="Delete the scan folder for good. This cannot be undone">Delete</button><button id="project-keep" title="Keep the project as it is" autofocus>Keep</button></div>
   <div id="project-ask-error" class="note err" hidden></div>
+</dialog>
+<dialog id="report-ask" aria-labelledby="report-ask-title">
+  <h3 id="report-ask-title">Report a problem</h3>
+  <div class="note">A zip is written on this computer and shown in its folder. It holds:</div>
+  <ul id="report-ask-text"></ul>
+  <div class="note">Nothing is sent by itself: you attach the zip to the report that opens in the browser.</div>
+  <div class="row"><button id="report-go" title="Write the zip, show it, and open the page where a problem is reported">Make the report</button><button id="report-keep" title="Write nothing" autofocus>Cancel</button></div>
 </dialog>
 <dialog id="closing-ask" aria-labelledby="closing-ask-title">
   <h3 id="closing-ask-title">Close OptiScan?</h3>
