@@ -106,8 +106,8 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
     `infrared` of the gate), and so were the two ways an owner tries all of it: Scanner Tester 0.6.0 with the
     driver's commands one at a time (`tools/tester/drive.py`) and a trial build of the app
     (`TRIAL=... zsh packaging/macos/build.sh`; `packaging/build.py --trial ...` on Linux and Windows).
-    Order for an owner: the tester first, the app after its archive is read. The trial build `trial-2` (2026-12-21, for the 135i
-    and the 8200i) is out; what was written on 2026-12-22 is not in it, and nobody has reported on the app from a real 135i.
+    Order for an owner: the tester first, the app after its archive is read. The trial build `trial-4` (2026-12-22, for the 135i
+    and the 8200i) has what was written up to that day. The app of `trial-3` previewed and scanned on schabert68's 135i on 2026-12-22, but showed nothing: `await` at the top of `prefs.js` on macOS 26 (docs/editor.md). To see: the same with the repaired page.
   - **To write, in this order** (each tried on recordings standing in for the scanner):
     1. A profile per model in `optiscan/models.py` for the sequence modules (registers, clock and its time limits,
        32 shading banks, `MAXWD` and `BUFSEL`, motor curve and ticks, front end, levels, row shift); the model

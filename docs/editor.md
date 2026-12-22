@@ -279,6 +279,10 @@ the infrared light.
   the button to press next) and `contrast` (High Contrast: black and yellow, square corners). The picture lies on a
   middle grey without a tint in both. The choice is "Look" in the settings window and two items of the Mac app's
   Settings menu; it is kept in editor.json (`look`) and the server writes it into `<html data-look>` of the page.
+- The person's choices (editor.json) come inside the page (`#prefs`), and no module of the page may have an `await`
+  outside a function: WebKit before Safari 27 (bug 242740) starts some of the scripts that import such a module before it
+  is ready. Up to 0.1.3 and `trial-3` `prefs.js` had one; on an owner's macOS 26.7 the page stayed at "Loading..." and
+  showed neither the preview nor the scan (issue 3, 2026-12-22). It does not happen on macOS 27, where this was looked for.
 - A line over the top bar (`#busy`) says when the page or a scan is loading. After a change of the cut the other
   windows read the frames again in place; so they do when a scan ends or the side of the film is changed, unless Cut or
   Dust is on the screen. The page still loads anew when another scan is opened from the list.

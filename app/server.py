@@ -198,6 +198,9 @@ class Handler(BaseHTTPRequestHandler):
         body = path.read_bytes()
         if path.suffix == ".html":  # the look the person chose is in the page from its first paint
             body = body.replace(b'data-look="mac"', f'data-look="{look_chosen()}"'.encode(), 1)
+            # and so are the person's choices, for prefs.js; "<" is escaped so that no value can end the script element
+            chosen = json.dumps(jsonfile.read(scanner.SCANS / scanner.PREFS_FILE)).replace("<", "\\u003c")
+            body = body.replace(b'id="prefs">{}<', b'id="prefs">' + chosen.encode() + b"<", 1)
         return self.send(body, TYPES.get(path.suffix, "application/octet-stream"))
 
     # ---- what the page asks whether a scan is open or not (PROGRAM) ----

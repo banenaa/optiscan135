@@ -115,6 +115,13 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.ask("PUT", "/api/prefs", body=json.dumps({"a": 1}).encode())[0], 200)
         self.assertEqual(json.loads(self.ask("GET", "/api/prefs")[1]), {"a": 1})
 
+    def test_prefs_come_inside_the_page(self):
+        chosen = {"film": "bw", "note": "</script><b>"}
+        self.assertEqual(self.ask("PUT", "/api/prefs", body=json.dumps(chosen).encode())[0], 200)
+        page = self.ask("GET", "/")[1].decode()
+        inside = page.split('id="prefs">', 1)[1].split("</script>", 1)[0]
+        self.assertEqual(json.loads(inside), chosen)
+
     def test_infrared_is_a_setting_of_the_135i_only(self):
         """"Infrared capture" and how it is taken: on by default for an OpticFilm 135i, as a pass of its own at 1800, the
         one way the editor has there; never offered for a 135; kept with the other choices (editor.json) and read by
