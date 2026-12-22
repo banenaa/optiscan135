@@ -116,9 +116,10 @@ NOT_WRITABLE = (
 # "again": passes from the state a pass leaves, without a new load; "reload": the load after an eject, without the
 # scanner switched off; "ultra": 7200 dpi, both rows of the sensor.
 # The 8200i's and the 8300i's have names of their own, so that a trial of one model opens nothing on another.
-# "restart": the start sent to a scanner that was started before; "home": the carriage brought home by the start-up block
+# "restart": the start sent to a scanner that was started before; "home": the carriage brought home by the start-up block;
+# "fine": a pass in eighth steps of the motor, where the vendor's makes quarter ones (of8200i.image_pass)
 STEPS = ("start", "load", "calibrate", "scan", "infrared", "eject", "quit", "out", "preview", "frames", "again", "reload", "ultra",
-         "8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home",
+         "8200i-start", "8200i-scan", "8200i-infrared", "8200i-restart", "8200i-home", "8200i-fine",
          "8300i-start", "8300i-scan", "8300i-infrared")
 PROVEN: dict = {0x1436: frozenset()}
 TRIAL_VARIABLE = "OPTISCAN_TRIAL"

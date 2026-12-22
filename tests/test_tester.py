@@ -1088,7 +1088,8 @@ class TestThe8200i(TesterCase):
     def test_the_trials(self):
         self.run_.choose_program(plan.OWN_PROGRAM["path"])
         steps = [s for s in self.run_.steps() if s.kind == "drive"]
-        self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared", "restart", "middle", "longer", "home", "infraredlow"])
+        self.assertEqual([s.id for s in steps], ["state", "preview", "low", "cancel", "plain", "infrared", "restart", "middle", "longer", "home", "infraredlow", "quiet", "top"])
+        self.assertEqual([s.id for s in steps if s.usual], ["state", "quiet", "top"])
         for s in steps:
             for c in s.commands:
                 self.assertTrue(c == "stage" or ("8200" in c and c in drive.NAMES and drive.GATE[c] in models.STEPS), c)
@@ -1103,6 +1104,14 @@ class TestThe8200i(TesterCase):
         result = self.drive("plain", "scan8200:3600")
         self.assertEqual((result["status"], result["stage"]["stage"]), ("check", "away"))
         self.assertIn("Scan at 3600 dpi, scan8200:3600: stopped", self.run_.report())
+
+    def test_a_carriage_that_came_home_by_itself_is_sent_out_again(self):
+        self.run_.choose_program(plan.OWN_PROGRAM["path"])
+        commands = self.run_.step("home").commands
+        done = ["start8200", "scan8200:halt"]
+        self.assertEqual(drive.due(commands, done, "ready"), "scan8200:halt")
+        self.assertEqual(drive.due(commands, done, "away"), "home8200")
+        self.assertEqual(drive.due(commands, [*done, "home8200"], "ready"), "scan8200:1200")
 
     def test_the_recordings_still_wanted(self):
         self.run_.choose_program("/Pretend/VueScan.app")

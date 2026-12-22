@@ -112,8 +112,9 @@ _QUIET = "Press {} and do not touch the holder until it is done."
 
 def _trials_8200i() -> list[Step]:
     """The 8200i: the holder is pushed by hand, a carriage moves inside. First what has run on two owners' scanners, from
-    reading to a whole scan, then what never has: what is on a recording before what is on none."""
+    reading to a whole scan, then what has run on one, last what never has."""
     ran = "It has gone through on two 8200i: skip it if yours has done it. "
+    once = "It has gone through on one 8200i: skip it if that was yours. "
     return [
         Step("state", "Read the scanner's state", "drive", "Reads a few registers and writes nothing: it tells where the scanner stands.",
              ("Do not open VueScan.", "Press Read the state."), commands=("stage",)),
@@ -127,26 +128,36 @@ def _trials_8200i() -> list[Step]:
              (_HOLDER, _START, _QUIET.format("Scan at 3600 dpi"), "Leave the holder where it is for the next step.", _WATCH), usual=False, commands=("start8200", "scan8200:3600")),
         Step("infrared", "Scan with infrared", "drive", ran + "The same frame by infrared light, which dust removal needs. It shows how exactly the two scans lie on each other.",
              ("Leave the holder as it was in the scan at 3600 dpi.", _START, _QUIET.format("Scan with infrared"), _WATCH), usual=False, commands=("start8200", "scan8200:infrared")),
-        Step("restart", "Start a scanner that is started already", "drive", "What OptiScan does when it is closed and opened again. VueScan does it every time it opens; our driver has never done it on a real scanner.",
+        Step("restart", "Start a scanner that is started already", "drive", once + "What OptiScan does when it is closed and opened again. VueScan does it every time it opens.",
              (_HOLDER, _START, "Press Start again. Nothing should move. The scanner then reads as ready.",
               _QUIET.format("Scan at 1200 dpi") + " It should sound as it always does, about 15 seconds.",
               "If Start again stops, or the motor runs in it, switch the scanner off, wait 30 seconds, switch it on, and write so in the note.", _WATCH),
-             commands=("start8200", "restart8200", "scan8200:1200")),
-        Step("middle", "Scan at 1800 dpi", "drive", "A resolution VueScan has, and our driver has never made. The carriage goes at a speed between those of 1200 and 3600 dpi, about 20 seconds.",
-             (_HOLDER, _START, _QUIET.format("Scan at 1800 dpi"), "If it stops half-way, press the button that is highlighted then.", _WATCH), commands=("start8200", "scan8200:1800")),
-        Step("longer", "Scan with twice the light", "drive", "The frame at 1200 dpi with every line exposed twice as long: the carriage goes at half its speed, about 20 seconds. An ordinary scan follows at once, because a scan after a long one is where a scanner of this kind has hung.",
+             usual=False, commands=("start8200", "restart8200", "scan8200:1200")),
+        Step("middle", "Scan at 1800 dpi", "drive", once + "A resolution VueScan has. The carriage goes at a speed between those of 1200 and 3600 dpi, about 20 seconds.",
+             (_HOLDER, _START, _QUIET.format("Scan at 1800 dpi"), "If it stops half-way, press the button that is highlighted then.", _WATCH), usual=False, commands=("start8200", "scan8200:1800")),
+        Step("longer", "Scan with twice the light", "drive", once + "The frame at 1200 dpi with every line exposed twice as long: the carriage goes at half its speed, about 20 seconds. An ordinary scan follows at once, because a scan after a long one is where a scanner of this kind has hung.",
              (_HOLDER, _START, _QUIET.format("Scan with twice the light"), "Then press Scan at 1200 dpi. It should sound as it always does.",
               "If the second scan stands still and says nothing for half a minute, switch the scanner off, and write so in the note.", _WATCH),
-             commands=("start8200", "scan8200:exposure2", "scan8200:1200")),
-        Step("home", "Bring the carriage home", "drive", "Sometimes a scan ends with the carriage away from home, and until now only switching off helped. Here the driver gives a scan up on purpose before its pass, which leaves the carriage a little way out, and then brings it home. VueScan did it once in a recording.",
+             usual=False, commands=("start8200", "scan8200:exposure2", "scan8200:1200")),
+        Step("home", "Bring the carriage home", "drive", once + "Sometimes a scan ends with the carriage away from home, and before only switching off helped. Here the driver gives a scan up on purpose before its pass, which leaves the carriage a little way out, and then brings it home. About every third time the carriage stays out; else it comes home by itself, and Stop before the pass is highlighted again.",
              ("Only if the scans before went well.", _HOLDER, _START, "Press Stop before the pass. The scan ends by itself after a few seconds.",
               "Press Bring the carriage home when it is highlighted. The motor runs for some seconds and stops. If the scanner reads as ready already, nothing has to be brought home: press Stop before the pass once more, or skip this step.",
               "Press Scan at 1200 dpi at once. It should sound as it always does, and the frame should lie where it did before.",
               "If the motor runs for more than ten seconds, or it knocks at the end, switch the scanner off with its button, wait 30 seconds and switch it on.", _WATCH),
-             commands=("start8200", "scan8200:halt", "home8200", "scan8200:1200")),
-        Step("infraredlow", "Infrared at 1200 dpi", "drive", "By infrared light the scanner is on record at 600 and 3600 dpi. At 1200 our driver works its numbers out from those two, so this one is on no recording. About 15 seconds.",
+             usual=False, commands=("start8200", "scan8200:halt", "home8200", "scan8200:1200")),
+        Step("infraredlow", "Infrared at 1200 dpi", "drive", once + "The infrared scan the OptiScan app makes for dust removal. About 15 seconds.",
              ("Only if Scan with infrared went well on your scanner.", _HOLDER, _START, _QUIET.format("Infrared at 1200 dpi"),
-              "If it stops half-way, press the button that is highlighted then, and write in the note what you heard.", _WATCH), commands=("start8200", "scan8200:infrared1200")),
+              "If it stops half-way, press the button that is highlighted then, and write in the note what you heard.", _WATCH), usual=False, commands=("start8200", "scan8200:infrared1200")),
+        Step("quiet", "A slow scan with a quieter motor", "drive", "OptiScan's longer passes move the carriage very slowly, and the motor is loud in them. Here is such a pass twice: as it is, then with the motor in steps of half the size, which made the OpticFilm 135 quiet. No program has done that on an 8200i. About three minutes.",
+             ("Only if Scan with twice the light went well on your scanner. Stay beside the scanner, with a hand near its switch.", _HOLDER, _START,
+              _QUIET.format("The slow scan as it is") + " Listen to it: this is the sound to compare with.",
+              _QUIET.format("The slow scan in smaller steps") + " The carriage should go as fast as before.",
+              "Then press Scan at 1200 dpi. It should sound as it always does.",
+              "Write in the note which of the two slow scans was quieter.",
+              "If the carriage stands still, or the motor howls or rattles, switch the scanner off with its button, wait 30 seconds and switch it on. Leave the scan in smaller steps out then."),
+             commands=("start8200", "scan8200:slow", "scan8200:fine", "scan8200:1200")),
+        Step("top", "Scan at 7200 dpi", "drive", "The whole frame at 7200 dpi, about a minute and a half. On an 8200i Ai no scan of ours at 7200 has gone to its end yet.",
+             (_HOLDER, _START, _QUIET.format("Scan at 7200 dpi"), "Write in the note whether it is louder than the scan at 3600 dpi.", _WATCH), commands=("start8200", "scan8200:7200")),
     ]
 
 

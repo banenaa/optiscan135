@@ -248,6 +248,20 @@ class OnAMadeUpScanner(unittest.TestCase):
         period = int.from_bytes(bytes(io.regs[x] for x in (0x7D, 0x7E, 0x7F)), "big")
         self.assertEqual((period, period % 16), (25200, 0))
 
+    def test_a_pass_in_eighth_steps_is_a_trial_of_its_own(self):
+        io = FakeScanner(started=True)
+        with self.assertRaises(Refused):
+            d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-scan")).scan(600, exposure=3.7, fine=True)
+        for kwargs in ({"exposure": 1}, {"exposure": 3.7, "infrared": True}):
+            with self.assertRaises(Refused):
+                self.drive(io).scan(600, fine=True, **kwargs)
+        self.assertEqual(io.sent, [])
+        r = d.Run(io, self.out, io.sleep, io.clock, self.only("8200i-fine")).scan(600, exposure=3.7, fine=True)
+        self.assertEqual((r["step"], r["lines"], r["stage_after"], io.regs[0xA0]), ("8200i-fine", FRAME, "ready", 0x13))
+        self.assertTrue(json.loads((self.out / "pass.json").read_text())["fine"])
+        self.assertEqual(self.drive(io).scan(600)["lines"], FRAME)   # the next one has the steps of the recordings again
+        self.assertEqual(io.regs[0xA0], 0x12)
+
     def test_exposures_out_of_reach_are_refused(self):
         self.assertEqual([m.longest_exposure(d) for d in (600, 1200, 3600, 7200)], [8, 8, 8, 4.6])
         for dpi, window in d.WINDOWS.items():  # every step period fits a motor table

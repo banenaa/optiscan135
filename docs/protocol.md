@@ -5537,9 +5537,28 @@ against -0.08 to 0.13 with no shift. At 3600 and 1200 they lie on the same lines
 the 135 has between its two rows (`wide.row_distance`). Until that day a frame at 7200 was stored with the shift in it. An
 8300i is taken to have the same (3.95 lines by pyopticfilm's notes; no log has its pass at 7200).
 
-**Missing.** On a real 8200i have not run: the editor (`Station.frame`; on the simulated scanner only), `8200i-restart`,
-`8200i-home`, 1800 and 2400, infrared at any resolution but 3600, exposure 2 on the Ai, any other exposure. Unknown: the travel
-outside the recorded windows and exposures other than 1, 2 and 4, and how full the pixel's well is.
+**Run by our driver on the Ai** (2026-12-22, issue 15, Scanner Tester 0.10.0 and `trial-3`): `8200i-restart` (16 ms, nothing moves);
+`8200i-home` in 0.3 s from beside the home sensor (`0x101` d0, d9, d8; not from farther away) and a whole infrared pass after it;
+1800 (1720 lines), exposure 2 (levels 2.0 times those of 1), infrared at 1200 (nine passes whole), the editor from Connect to Export
+with passes at exposure 1.7, 3.7 and 6.8 at 3600. A line took 9.52, 20.73 and 38.09 ms, as reckoned. A pass at 7200 and exposure 1.7 was
+stopped by hand at line 4075 of 6881 and ended clean. The start sent to a cold and to a started scanner is the same to the byte.
+
+**Which way round.** A pass laid as the scanner gives it shows a film that lies emulsion down as its mirror image (the owner's film with
+writing on its edge), and one that lies emulsion up the right way: the reverse of the 135. The editor turned it over for the wrong side
+until that day. Told by one owner; the 8300i is taken to do the same.
+
+**The sound of the slow passes.** The owner heard the motor loud at exposure 3.7 and 6.8. The pass makes 14400 steps an inch, quarter
+steps (reg 0xa0 = 12: bits 0-2 for the pass, 3-5 for the fast moves), 714 a second at 3600 and exposure 1, 420 at 1.7, 193 at 3.7
+and 105 at 6.8, and as few at 7200 and 1.7. VueScan's recordings go no lower than exposure 2. Eighth steps made the slow passes of the
+135 quiet (reg 0xa0 there). `of8200i.image_pass(fine=True)` writes 0xa0 = 13 before the pass, with a table of half the periods, so the
+carriage goes as fast; the next scan writes 12 again. It has the step `8200i-fine`, is in the Scanner Tester only and has **not run on
+a scanner**. That the sound does no harm is not proved either.
+
+**Asleep.** After two to five minutes without use the light turns orange and the scanner leaves the USB: a command then ends in
+"Other error", a Connect finds no scanner. A button on it wakes it (the owner's words; no log holds the moment).
+
+**Missing.** On a real 8200i have not run: a whole pass at 7200 on the Ai (6878 lines on the SE), 2400, the way home from farther than
+beside the sensor, eighth steps. Unknown: the travel outside the recorded windows, and how full the pixel's well is.
 
 ## The OpticFilm 8300i
 

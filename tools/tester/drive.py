@@ -30,6 +30,7 @@ class Command(NamedTuple):
 
 STOP_AT = 0.25           # the part of the pass after which "Scan and stop early" ends it
 BACK = ("frames",)
+SLOW = 3.7               # the exposure at which an owner heard the motor of an 8200i loud (issue 15): OptiScan's second pass
 COMMANDS = {
     "start": Command("Start the scanner", "start"),
     "load": Command("Take the holder in", "load"),
@@ -61,6 +62,9 @@ COMMANDS = {
     "scan8200:cancel": Command("Scan and stop early", "8200i-scan", 0.2, scan={"dpi": 3600, "stop_at": STOP_AT}),
     "scan8200:halt": Command("Stop before the pass", "8200i-scan", 0.1, scan={"dpi": 1200}),
     "scan8200:exposure2": Command("Scan with twice the light", "8200i-scan", 0.1, scan={"dpi": 1200, "exposure": 2}),
+    "scan8200:slow": Command("The slow scan as it is", "8200i-scan", 0.2, scan={"dpi": 3600, "exposure": SLOW}),
+    "scan8200:fine": Command("The slow scan in smaller steps", "8200i-fine", 0.2, scan={"dpi": 3600, "exposure": SLOW, "fine": True}),
+    "scan8200:7200": Command("Scan at 7200 dpi", "8200i-scan", 0.6, scan={"dpi": 7200}, dpi=7200),
     "scan8200:infrared": Command("Scan with infrared", "8200i-infrared", 0.2, scan={"dpi": 3600, "infrared": True}),
     "scan8200:infrared1200": Command("Infrared at 1200 dpi", "8200i-infrared", 0.1, scan={"dpi": 1200, "infrared": True}),
     "start8300": Command("Start the scanner", "8300i-start"),
@@ -92,7 +96,7 @@ STARTS_FROM = {"start": ("cold", "warm", "warm, holder"), "load": ("started", "s
                "quit": ("started", "started, holder", "loaded", "after scan", "scan stopped", "ejected", "started, holder out"),
                "out": ("cold, holder", "brought out", "started, holder"), "preview": ("loaded",),
                "8200i-start": ("not started",), "8200i-restart": ("ready",), "8200i-home": ("away", "moving"),
-               "8200i-scan": ("ready",), "8200i-infrared": ("ready",),
+               "8200i-scan": ("ready",), "8200i-infrared": ("ready",), "8200i-fine": ("ready",),
                "8300i-start": ("not started",), "8300i-scan": ("ready",), "8300i-infrared": ("ready",)}
 STARTS_ALSO_FROM = {**{step: {"after scan": "again", "scan stopped": "again"} for step in ("scan", "infrared", "preview", "frames")},
                     "load": {"ejected": "reload"}}
@@ -155,6 +159,8 @@ def due(commands: tuple, done: list, stage: str | None) -> str:
     scanner stands."""
     if stage == "moving":   # nobody goes on with a motor that runs: the state is read again first
         return ""
+    if done and done[-1] == "scan8200:halt" and stage == "ready" and "home8200" in commands:   # it came home by itself (two of three on a real 8200i): nothing to bring home yet
+        return done[-1]
     at = 0
     for command in done:
         if command in commands:

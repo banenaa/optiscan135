@@ -293,21 +293,21 @@ Walked through by the author on a real strip, start to export; each point is "as
 
 - **The OpticFilm 8200i** (banenaa's Ai, issue 15, and AlLaguna's SE, issue 16; no scanner at hand): `optiscan/of8200i.py`,
   `optiscan/driver8200i.py`; `docs/protocol.md`, "The OpticFilm 8200i Ai". Scanner Tester's trials through 0.7.2 ran on the Ai,
-  a checkout on Windows on the SE. The trial builds of the app `trial-8200i-1` and `trial-2` (the exposure from the preview,
-  OptiScan, infrared at 1200) are out since 2026-12-21, an answer awaited; the rows "no" with a step of their own, and 1800,
-  need a newer one or the next Scanner Tester.
+  a checkout on Windows on the SE. The trial builds of the app went to banenaa from 2026-12-21 on;
+  `trial-3` and Scanner Tester 0.10.0 ran on the Ai on 2026-12-22 (`docs/protocol.md`, "Run by our driver on the Ai").
 
   | Step of an 8200i | `OPTISCAN_TRIAL` | Written from | Ran on a real one | To try next, and what it tells |
   |---|---|---|---|---|
   | Start | `8200i-start` | VueScan on the Ai, 11 recordings | both | |
   | Scan at 600, 1200, 3600, a stop | `8200i-scan` | the same | both | The app: Connect, Preview, a film of three frames, Export |
-  | Scan at 7200 | `8200i-scan` | the same | the SE, 6878 lines | The window of 6881 lines; the comb of the sensor's columns laid right |
-  | Exposure 2 | `8200i-scan` | the same | the SE | On the Ai, a plain scan after it. Longer ones are the editor's Auto and OptiScan |
-  | Scan at 1800 | `8200i-scan` | one recording | no | The editor offers it |
+  | Scan at 7200 | `8200i-scan` | the same | the SE, 6878 lines; the Ai to line 4075, stopped by hand | A whole one on the Ai. The window of 6881 lines; the comb of the sensor's columns laid right |
+  | Exposure 2; 1.7, 3.7, 6.8 | `8200i-scan` | the same; worked out | 2 on both, the others on the Ai | The slow ones are loud: the row below |
+  | A slow pass in eighth steps | `8200i-fine` | the 135 | no (Scanner Tester 0.11.0) | Exposure 3.7 as it is, then so: which is quieter. Into the editor only after that |
+  | Scan at 1800 | `8200i-scan` | one recording | the Ai | |
   | Infrared at 3600 | `8200i-infrared` | the same | both | |
-  | Infrared at 1200 | `8200i-infrared` | worked out from 600 and 3600 | no (in `trial-2`) | The editor makes every infrared pass so: does the dust show as reckoned |
-  | The start of a scanner that is started | `8200i-restart` | the 11 recordings open so | no | Start, start again, a scan: the app opened again without the switch |
-  | The way home | `8200i-home` | one recording, VueScan on a Mac | no | A scan given up before its pass, the way home, a scan at once: no recording has that scan |
+  | Infrared at 1200 | `8200i-infrared` | worked out from 600 and 3600 | the Ai | |
+  | The start of a scanner that is started | `8200i-restart` | the 11 recordings open so | the Ai | |
+  | The way home | `8200i-home` | one recording, VueScan on a Mac | the Ai, from beside the sensor | From farther away, after a pass that was cut |
 
   Not written for it: the infrared pass on the way back (on no recording; the reference is read before the carriage leaves
   it), 2400 in the editor (it cannot store it), a crop, and the holder for slides.
