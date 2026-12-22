@@ -37,9 +37,11 @@ scanner 2026-12-08, docs/protocol.md, "Every move in eighth steps"). Bits 3-5
 of reg 0xa0, the step of the fast moves, are `moves.select`'s: the pass writes
 reg 0xa0 with both and writes `moves.reg_a0()` back after the return.
 
-Given a 135i (io.model): the vendor's scan only (half steps, exposure 1, its own levels; 3600 or 1200 dpi), on that model's
-line, tables and registers (session.shape), with its own end of the pass (`_return_135i`). Replayed against an
-owner's two recordings of a scan (tests/test_135i.py), sent to no scanner.
+Given a 135i (io.model): the vendor's scan (half steps, exposure 1, its own levels; 600, 1200, 1800, 2400, 3600 or
+7200 dpi) on that model's line, tables and registers (session.shape), with its own end of the pass (`_return_135i`), as
+the first scan of a session or a later one (`after_pass`, `loaded_again`). Replayed against its owners' recordings
+(tests/test_135i.py, tests/test_135i_second.py); at 1200 and 3600 it has run on an owner's scanner (2026-12-20). A pass of
+our own on a 135i is `Scan.own`.
 """
 
 from __future__ import annotations
@@ -260,8 +262,7 @@ class Scan(FrontEnd):
         super().__init__(io, sleep, clock, lamp_on, after_pass)
         # Another model than the 135 (`vendor_only`: its calibration is the vendor's): the vendor's scan as its
         # recordings have it, or `own`: the 135's passes (finer steps, longer exposures, parts of the holder, both
-        # directions) by the vendor's arithmetic on that model's tick, curve and registers, with our levels. Own
-        # passes have not run on a 135i.
+        # directions) by the vendor's arithmetic on that model's tick, curve and registers, with our levels.
         vendors = step_select == HALF and levels is None and exposure == 1
         self.own = self.vendor_only and not vendors
         if self.own and (levels is None or dpi > 3600):
@@ -280,10 +281,11 @@ class Scan(FrontEnd):
         # Not the vendor's: line periods, in units of the vendor's, at which
         # dark lines are taken besides the vendor's own (_dark_lines).
         self.dark_exposures = {exposure} - {1}
-        self.pass_lines = session.pass_lines(dpi)
+        vendors_135i = self.vendor_only and not self.own
+        self.pass_lines = self.shape.lines if vendors_135i else session.pass_lines(dpi)
         if dpi < 3600 and step_select != HALF:
             raise ValueError("below 3600 dpi the pass is made in half steps")
-        if dpi > 3600 and step_select == HALF:
+        if dpi > 3600 and step_select == HALF and not vendors_135i:
             raise ValueError("above 3600 dpi the pass is not made in half steps")
         self.dpi = dpi
         # The vendor raises the black level by PIXELDARK after the dark lines.

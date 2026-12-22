@@ -133,12 +133,14 @@ def _edges(level, first: int, last: int, reach: int) -> tuple[int, int]:
     return start, end
 
 
-def find_windows(samples, dpi: int = DPI, width: int = WIDTH) -> list[tuple[int, int, int, int]]:
+def find_windows(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None = None) -> list[tuple[int, int, int, int]]:
     """(first line, line after the last, first pixel, pixel after the last) of
-    each window that lies within the data, lines counted after the colour shift."""
+    each window that lies within the data, lines counted after the colour shift.
+    `film`: the pixels between which the film lies in the holder of the model
+    that made the pass (models.Profile.across); the 135's when not said."""
     lines = line_count(samples, width)
     k = _across(width)
-    a, b = ACROSS[0] * k, ACROSS[1] * k
+    a, b = (v * k for v in film or ACROSS)
     lag, reach = shift(dpi), SEARCH_LINES * dpi // DPI
     inset, step = 300 * dpi // DPI, max(1, 64 * dpi // DPI)
 

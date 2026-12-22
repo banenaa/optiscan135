@@ -18,7 +18,8 @@ It leaves reg 0x01 = 02, 0x02 = 00, 0x03 = 20, which is not the state `scan`
 or a second run starts from.
 
 Given a 135i (io.model), the same sequence on that model's values (session.shape, LINEGAIN_135I) and with its
-reads; replayed against an owner's two recordings of a scan (tests/test_135i.py), sent to no scanner.
+reads; replayed against its owners' recordings of a first scan (tests/test_135i.py) and of the scans after it in the
+same session (tests/test_135i_second.py). A first one has run on an owner's scanner (2026-12-20).
 """
 
 from __future__ import annotations
@@ -198,16 +199,17 @@ class FrontEnd(Sequence):
         Motor power is off as in every calibration scan. For the calibration
         alone, not for a scan (scan.Scan does not take it).
         `after_pass`: the run starts from the state a whole pass leaves
-        (after_pass_problem), not from the holder load. No recording has a
-        second scan; it has run on the scanner (the editor's passes one after the other): the transfers are those of a first
+        (after_pass_problem), not from the holder load. No recording of a 135 has
+        a second scan; it has run on the scanner (the editor's passes one after the other): the transfers are those of a first
         scan, and reg 0x101 may read with the feed-finished bit set or clear
         wherever a first scan reads it clear, because it is not known which
-        transfer clears it. The status trail of the run shows it."""
+        transfer clears it. The status trail of the run shows it. A 135i's recordings have it (the bit is clear from the
+        front end's reset on), and it is sent what they show (session.later)."""
         super().__init__(io, sleep, clock)
         self.shape = session.shape(self.model)
-        # A 135i is sent the vendor's scan and nothing else: only that is in an owner's recordings.
+        # A 135i is sent the vendor's calibration and nothing else: only that is in its owners' recordings.
         self.vendor_only = self.profile.vendor_only
-        if self.vendor_only and (after_pass or sensor_speed != 2 or channel_exposure):
+        if self.vendor_only and (sensor_speed != 2 or channel_exposure):
             raise ValueError(f"the {self.model.name} is sent the vendor's calibration only")
         self.after_pass = after_pass
         if sensor_speed not in (1, 2):
@@ -224,11 +226,16 @@ class FrontEnd(Sequence):
     # transfers
 
     no_holder = False  # set by the caller: the slot is empty, no load has run
+    # Set by the caller, a 135i only: a scan was made in this session, and the holder has been ejected and loaded again
+    # since (load.Reload135i): the calibration of a later scan with the first one's register table (session.later). Reg
+    # 0x101 has no "scan finished" bit there when that scan was stopped (c8).
+    loaded_again = False
 
     def expect(self, reg: int, *known: int) -> int:
         if reg == REG_STATUS and self.after_pass:
             known += tuple(k | FEEDFSH for k in known)
-            known += tuple(k & ~SCANFSH for k in known)  # after a pass ended early: it is not known which transfer sets the bit again
+        if reg == REG_STATUS and (self.after_pass or self.loaded_again):
+            known += tuple(k & ~SCANFSH for k in known)  # after a pass ended early: a 135i's front-end reset sets the bit again, on a 135 it is not known what does
         if self.no_holder:
             # an empty slot: no loader bit in 0x101, holder bits of 0x31 (0x08)
             # and 0x32 (0x04, and 0x02 as start leaves it) read the other way
@@ -328,6 +335,8 @@ class FrontEnd(Sequence):
         return {**result, "lines": self.lines, "status": self.status}
 
     def _setup(self) -> None:
+        if self.vendor_only and (self.after_pass or self.loaded_again):
+            self.shape = session.later(self.shape, self.after_pass)
         if self.no_holder:
             self.where = "in place of the load"
             self.write(*LOAD_LIGHTS)
@@ -386,7 +395,7 @@ class FrontEnd(Sequence):
         self.expect(REG_STATUS, self.lit)
         self.expect(REG_STATUS, self.lit)
 
-        line, length = self.shape.cal_line, session.LINE_BYTES
+        line, length = self.shape.cal_line, self.shape.cal_line_pixels * 6
         if self.sensor_speed == 1:
             line, length = session.swapped(line, session.SPEED1_LINE), session.SPEED1_LINE_PIXELS * 6
         self.text(*self.shape.clock_block, *line)

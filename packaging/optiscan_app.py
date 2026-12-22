@@ -317,8 +317,8 @@ def smoke(url: str) -> int:
 
 
 def trial() -> str:
-    """The steps a trial build may send to a scanner the driver is not proven on (packaging/macos/build.sh: TRIAL), put
-    where the driver looks for them unless the run names its own. "" in a usual build."""
+    """The steps a trial build may send to a scanner the driver is not proven on (TRIAL of packaging/macos/build.sh and
+    packaging/build.py), put where the driver looks for them unless the run names its own. "" in a usual build."""
     from optiscan import models
     try:
         named = (BUNDLE / "trial.txt").read_text().strip() if getattr(sys, "frozen", False) else ""

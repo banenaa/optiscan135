@@ -202,7 +202,12 @@ class ScanOptions(NamedTuple):
     sensor_speed: int = 2  # 1: optiscan/widescan.py, lines of 10368 pixels in sensor.raw
 
 
-EJECT_BYTE = 0x44            # the Eject button, on the interrupt endpoint (docs/protocol.md, "Interrupt bytes and the eject")
+# The buttons of the scanners, by the byte each sends on the interrupt endpoint (docs/protocol.md, "Interrupt bytes and
+# the eject"): 44, 20, 40 and 04 on the 135 and on the first owner's 135i. A third owner's 135i sends 48 for Eject and 28
+# for the last (2026-12-20, "buttons": its program moved the holder out half a second after the 48). They are bytes of
+# their own and not the others with the holder's bit 08 set: without it 48 would be Negative.
+BUTTONS = {0x44: "eject", 0x20: "positive", 0x40: "negative", 0x04: "custom", 0x48: "eject", 0x28: "custom"}
+EJECT_BYTES = frozenset(byte for byte, name in BUTTONS.items() if name == "eject")
 BUTTON_LOOK_SECONDS = 0.3
 EJECT_PRESSED = "cancelled; Eject pressed on the scanner"
 ROOM_SPARE = 512 * 2**20  # bytes free on the disk after a pass's files, for what the editor writes beside them
@@ -311,6 +316,8 @@ class Driver:
     joins_ahead = True  # its frames may be made while the next ones are read (`ahead`)
     ahead = None        # app/ahead.py Ahead, for one run of frames: told when the calibration is over, asked which passes are made already
     _widened = False  # the lines of a pass are kept as the scanner's own two rows (a 135i's are made as wide: driver135i.py)
+    _adopted = None  # what `_connected` changed in making this the driver of another model (`close` puts it back)
+    longest_exposure = max(framescan.ChannelPasses.exposures)  # of a pass of a scan of frames
 
     def __init__(self, report=None, open_io=UsbIo.open, app_running=scan_app_running, sleep=time.sleep,
                  clock=time.monotonic):
@@ -354,25 +361,38 @@ class Driver:
         return self._connected()
 
     def _connected(self) -> dict:
+        made = None
         if self._model() is models.OF135I and type(self) is Driver:
             # the same calls with a 135i's sequences, its gate and its log: the editor keeps the driver it made
-            from .driver135i import Driver135i
-
-            self.__class__ = Driver135i
-            self._adopt()
-        elif self._model() is models.OF8200I and type(self) is Driver:
-            # opened only where the caller looks for it (editor8200i.known_models): the editor's frame by frame calls
-            from .editor8200i import Driver8200i
-
-            self.__class__ = Driver8200i
+            from .driver135i import Driver135i as made
+        elif self._model().key in models.BY_HAND and type(self) is Driver:
+            # an 8200i or 8300i, opened only where the caller looks for one (editor8200i.known_models): the editor's frame by frame calls
+            from .editor8200i import Driver8200i as made
+        if made:
+            self._adopted = {"_frames_class": self._frames_class, "_wide_frames_class": self._wide_frames_class}
+            self.__class__ = made
             self._adopt()
         return self.status()
 
     def close(self) -> None:
-        if self.io is not None and self._owns:
-            self.io.close()
-        self.io, self._owns = None, False
+        io, self.io, owned, self._owns = self.io, None, self._owns, False
         self._strip = None  # a new connection reads the holder's state afresh
+        if self._adopted:  # and the scanner it finds may be of another model: a 135 is not sent a 135i's sequences
+            self.__dict__.update(self._adopted)
+            self.__class__, self._adopted = Driver, None
+        if io is not None and owned:
+            io.close()
+
+    def limits(self) -> dict:
+        """What a scan of frames may ask of this scanner, so that the application offers nothing that would be refused.
+        "dpis": the lines per inch along the holder (1800 is made of a scan at 3600); "longest_exposure" of a pass;
+        "whole_pass": whether `scan` makes a pass over the whole holder. {} for a model scanned a frame at a time by hand
+        (editor8200i.py has its own). Nothing is read from the scanner."""
+        profile = models.PROFILES.get(self._model().product_id)
+        if profile is None:
+            return {}
+        return {"dpis": sorted({1800} | {dpi for dpi in profile.pass_dpis if dpi >= 3600}), "longest_exposure": self.longest_exposure,
+                "whole_pass": not profile.vendor_only}
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -389,14 +409,19 @@ class Driver:
     def _eject_pressed(self) -> bool:
         """While a pass delivers its lines, with `eject_button` set: one look at the interrupt endpoint every
         BUTTON_LOOK_SECONDS (a read that waits 1 ms; nothing is written). True when the Eject button of the scanner
-        (byte 44) was pressed: the pass is then ended as a cancel ends it, and the chip brings the holder home. Other
+        (EJECT_BYTES) was pressed: the pass is then ended as a cancel ends it, and the chip brings the holder home. Other
         bytes are dropped. Not the vendor's (its driver drops every byte that comes during a scan); run on the
         scanner 2026-12-10 (a whole pass)."""
         look = getattr(self.io, "read_interrupt", None)
         if not self.eject_button or look is None or self._clock() - self._looked < BUTTON_LOOK_SECONDS:
             return False
         self._looked = self._clock()
-        return look(1) == EJECT_BYTE
+        return look(1) in EJECT_BYTES
+
+    def _may_stop(self, run, number: int, lines: int) -> bool:
+        """Whether pass `number` of `run` may be ended here, `lines` of it read, when the person asks for it: anywhere on
+        a 135. Where it may not, the wish is kept until it may (_recorded)."""
+        return True
 
     # helpers
 
@@ -591,25 +616,28 @@ class Driver:
         calibration in `out`. `on_data(number, data)`: the data as it comes (it is in the file already). Returns
         (the run's result, the lines got). Raises Refused before anything is sent (no room, a file that cannot be
         opened), Stopped when the sequence stopped or the person cancelled, and whatever else went wrong as it is."""
-        total, got = of_lines * line_bytes, 0
+        total, got, wish = of_lines * line_bytes, 0, None  # `wish`: why the pass is to be ended
         reason = room_problem(out, total * 3 // 2 if line_bytes == widescan.LINE_BYTES else total)  # both rows: the averaged pass is written beside
         if reason:
             raise Refused(reason, "disk")
-        files = open_all(captured)
+        files, of_pass = open_all(captured), [0] * len(captured)
 
         def sink(number: int, data: bytes) -> None:
-            nonlocal got
+            nonlocal got, wish
             if self.ahead and not got:  # the calibration is over
                 self.ahead.began(lambda folder: self._known_rows(folder, run))
             written(files[number - first], data)
             got += len(data)
+            of_pass[number - first] += len(data)
             if on_data:
                 on_data(number, data)
             self._emit("scan", "data", got=got, total=total)
-            if self._cancel.is_set():
-                raise Cancelled("cancelled")
-            if self._eject_pressed():
-                raise Cancelled(EJECT_PRESSED)
+            if wish is None and self._cancel.is_set():
+                wish = "cancelled"
+            elif self._eject_pressed():
+                wish = EJECT_PRESSED
+            if wish and self._may_stop(run, number, of_pass[number - first] // line_bytes):
+                raise Cancelled(wish)
 
         if hasattr(run, "frame_sink"):
             run.frame_sink = sink
@@ -624,12 +652,13 @@ class Driver:
         finally:
             close_all(files)
         still_lines(out, run)
-        if stopped is not None:
+        kept = stopped is None and wish and not getattr(run, "open", False)  # to the last line, and the holder is home
+        if stopped is not None or kept:
             after = self._after()
             self._emit("scan", "stopped")
-            cancelled = isinstance(stopped, Cancelled)
-            raise Stopped(str(stopped), run.status, after, cancelled, captured[0], got // line_bytes, of_lines,
-                          home=cancelled and getattr(run, "home", False)) from stopped
+            cancelled = kept or isinstance(stopped, Cancelled)
+            raise Stopped(wish if kept else str(stopped), run.status, after, bool(cancelled), captured[0], got // line_bytes, of_lines,
+                          home=bool(kept or cancelled and getattr(run, "home", False))) from stopped
         return r, got // line_bytes
 
     def scan(self, out: Path, options: ScanOptions = ScanOptions(), on_data=None) -> dict:

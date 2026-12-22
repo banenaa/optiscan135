@@ -36,6 +36,9 @@ also needs a holder at the slot. `load` writes nothing unless the scanner is as
 `start` leaves it with a holder in, `calibrate` and `scan` unless it is as `load`
 leaves it. All but `frames` refuse to run while the vendor application has the
 scanner.
+
+With a 135i on USB the commands are those of optiscan/of135i.py, with an 8200i or an 8300i `stage`, `start` and `scan` of
+optiscan/driver8200i.py: every one a trial, sent only by a build made for it (OPTISCAN_TRIAL, models.step_allowed).
 """
 
 from __future__ import annotations
@@ -322,7 +325,9 @@ def _table_level(path: Path) -> list | None:
 
 
 def _measured(samples, out: Path | None, white_line: Path | None = None, level=None) -> int:
-    result = meter.measure(samples, white_line=white_line, level=level)
+    # a 135i's table has a level of its own: by it the pass says which scanner made it (its line is shorter, the film lies elsewhere)
+    model = next((m for m in models.MODELS.values() if level == list(scan.flat(m)[1])), models.OF135)
+    result = meter.measure(samples, white_line=white_line, level=level, model=model)
     meter.report(result)
     if not result["frames"]:
         return 6
@@ -894,6 +899,7 @@ def half_step_moves_problem(reg_a0: int) -> str | None:
             "off and on and use --half-step-moves from the start" % (reg_a0, fast))
 
 
+SCAN_DPIS = tuple(sorted({*session.PASS_DPIS, 2400}))  # of a whole pass; 2400 is of the 135i and the 8200i (_command refuses it on a 135)
 SPEED_HELP = ("sensor speed of the pass. Default 1: both rows of the sensor are read (10368 pixels a line, no chip shading table; "
               "picture/wide.py does the flat field and brings the rows together) and averaged into lines of 5184 pixels. "
               "A whole pass and a scan frame by frame with a return after every frame ran on the scanner at speed 1 (2026-12-08); "
@@ -975,7 +981,7 @@ def _parser() -> argparse.ArgumentParser:
     ir = sub.add_parser("infrared", help="a 135i only, never run on one: a preview of the holder to its far end, then one pass back over it by the infrared light alone (lamp off) at exposure 1; infrared.raw of the holder, one value a pixel")
     ir.add_argument("--dpi", type=int, default=1800, choices=(400, 600, 900, 1200, 1800, 3600), help="lines per inch along the holder (default 1800: 67 s for the holder; 3600: 135 s). Across the line is always whole")
     ir.add_argument("--out", type=Path, help="directory for the preview, the pass and the logs (default local/scans/<time>-135i)")
-    sub.add_parser("stage", help="a 135i only: where it stands, from reads alone (which of start, load, scan, eject, quit can follow)")
+    sub.add_parser("stage", help="a 135i, 8200i or 8300i only: where it stands, from reads alone (which of the other commands can follow)")
     sub.add_parser("init", help="write the start-up registers (no motion)")
     sub.add_parser("start", help="the vendor's cold start (moves the holder if one is in)")
     sub.add_parser(
@@ -993,10 +999,10 @@ def _parser() -> argparse.ArgumentParser:
     sc.add_argument("--out", type=Path, help="directory for pass.raw and the pictures (default local/scans/<time>)")
     sc.add_argument("--half-steps", action="store_true", help="the pass in half steps as the vendor makes it (default: eighth steps, a quieter motor)")
     sc.add_argument("--keep", action="store_true", help="leave the holder inside: do not send the quit move after the scan")
-    sc.add_argument("--infrared", action="store_true", help="a 135i only: the vendor's scan with infrared lines in turn (Toggle, 3600 dpi, 270 s): pass.raw and infrared.raw")
+    sc.add_argument("--infrared", action="store_true", help="a 135i: the vendor's scan with infrared lines in turn (Toggle, 3600 dpi, 270 s): pass.raw and infrared.raw. An 8200i or 8300i: the frame by the infrared light alone (it takes --dpi, --exposure and --out besides, and is at exposure 1 unless told otherwise)")
     sc.add_argument("--vendor-levels", action="store_true", help="calibration levels as the vendor has them (default: white lines kept below full scale, so that the scanner evens out the light across the film)")
     sc.add_argument("--exposure", type=_exposure, help="exposure of a line in the pass, in units of the vendor's, 1 to 8, also in between as 2.5 (a number in between has not been run on the scanner) (default 2: less noise in dense film, a pass of 7 minutes; 1 is the vendor's, 3.5 minutes; above 1 for negatives only)")
-    sc.add_argument("--dpi", type=int, choices=session.PASS_DPIS, default=3600, help="lines per inch along the holder (default 3600). Below it the pass is made in half steps, faster: 300 dpi is a pass of 17 s at exposure 1. 7200: twice the lines, twice the time, the pictures average two lines. Not a setting seen in a recording of the vendor's program")
+    sc.add_argument("--dpi", type=int, choices=SCAN_DPIS, default=3600, help="lines per inch along the holder (default 3600). Below it the pass is made in half steps, faster: 300 dpi is a pass of 17 s at exposure 1. 7200: twice the lines, twice the time, the pictures average two lines; on a 135 not a setting seen in a recording of the vendor's program. 2400: a 135i and an 8200i only")
     sc.add_argument("--sensor-speed", type=int, choices=(1, 2), default=None, help=SPEED_HELP)
     sc.add_argument("--ultra-resolution", action="store_true", help=ULTRA_RES_HELP)
     sc.add_argument("--open-light", action="store_true", help="for a pass over an empty holder: open light brought to 3/4 of full scale instead of above it (not a vendor setting)")
@@ -1030,7 +1036,7 @@ def _parser() -> argparse.ArgumentParser:
     se.add_argument("--vendor-levels", action="store_true", help="calibration levels as the vendor has them")
     se.add_argument("--exposure", type=_exposure, help="exposure of a line in the pass, in units of the vendor's, 1 to 8, also in between as 2.5 (a number in between has not been run on the scanner) (default 2: less noise in dense film, a pass of 7 minutes; 1 is the vendor's, 3.5 minutes; above 1 for negatives only)")
     se.add_argument("--mirror", action="store_true", help="mirror the pictures across the film, for a film that lies in the holder the other side up (the .raw files stay as scanned)")
-    se.add_argument("--dpi", type=int, choices=session.PASS_DPIS, default=3600, help="resolution of the pictures (default 3600); below it the pass is made in half steps, faster")
+    se.add_argument("--dpi", type=int, choices=SCAN_DPIS, default=3600, help="resolution of the pictures (default 3600); below it the pass is made in half steps, faster")
     se.add_argument("--infrared", action="store_true", help="a 135i only: the scan with infrared lines in turn (Toggle)")
     se.add_argument("--ultra-resolution", action="store_true", help=ULTRA_RES_HELP)
     sub.add_parser("quit", help="the vendor's quit after a scan (one holder move, standby)")
@@ -1140,6 +1146,9 @@ def _main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     moves.select = moves.HALF if args.half_step_moves else moves.DEFAULT
     moves.percent = moves.VENDOR_PERCENT if args.half_step_moves or args.vendor_speed_moves else moves.FAST_PERCENT
+    if args.cmd == "scan":  # what was asked for, before _check fills in the 135's values (driver8200i.command has its own)
+        plain = vars(parser.parse_args(["scan"]))
+        args.given = {name: value for name, value in vars(args).items() if value != plain[name]}
     _check(args, parser)
     if args.cmd == "frames":
         return run_frames(args.raw, args.out or args.raw.parent, args.offset, args.dpi, args.mirror, args.strip)
@@ -1150,7 +1159,7 @@ def _main(argv: list[str] | None = None) -> int:
         print("QuickScan Plus is running; quit it first.", file=sys.stderr)
         return 3
     try:
-        io = UsbIo.open()
+        io = UsbIo.open({**models.MODELS, **models.TRIAL_MODELS})
     except (ScannerNotFound, LibusbNotFound) as e:
         print(e, file=sys.stderr)
         return 2
@@ -1176,9 +1185,16 @@ def _command(io: UsbIo, args) -> int:
         from . import of135i  # its own steps, each behind models.step_allowed
 
         return of135i.command(io, args)
+    if model.key in models.BY_HAND:
+        from . import driver8200i  # the same, of an 8200i or an 8300i
+
+        return driver8200i.command(io, args)
     if not model.writable:
         print(models.NOT_WRITABLE % model.name, file=sys.stderr)
         return 5
+    if args.cmd in ("scan", "session") and args.dpi not in session.PASS_DPIS:
+        print(f"nothing sent: {args.dpi} dpi is not a resolution of an {model.name}", file=sys.stderr)
+        return 7
     if args.half_step_moves and args.cmd not in COLD_COMMANDS:
         reason = half_step_moves_problem(io.read_reg(0xA0, start.BREQUEST))
         if reason:
@@ -1286,12 +1302,10 @@ def _say_status(io: UsbIo, report: dict, as_json: bool) -> int:
         print(json.dumps(report, indent=2))
         return 0
     print(f"{report['usb']['model']}  {report['usb']['id']}  firmware {report['usb']['bcdDevice']}")
-    if io.model is models.OF135I:
-        steps = sorted(models.PROVEN[io.model.product_id] | models.trial_steps())
+    if not io.model.writable:
+        steps = sorted(step for step in models.STEPS if models.step_allowed(io.model, step))
         print("an %s: steps this build may send: %s (docs/plan.md, item 3; `stage` says which can follow)"
               % (io.model.name, ", ".join(steps) or "none"))
-    elif not io.model.writable:
-        print("read only: " + models.NOT_WRITABLE % io.model.name)
     print(f"gpio  0x{report['gpio']:02x}")
     for name, value in report["regs"].items():
         print(f"reg {name} = 0x{value:02x}")
