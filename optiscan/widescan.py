@@ -20,7 +20,7 @@ same way: one calibration, the dark lines once for every exposure of the plan,
 the open light once, then per frame the fast move, the pass and the chip's
 return, and the registers of speed 2 at the end. Ran on the scanner with a
 return after every frame (2026-12-08). It takes the exposures of
-framescan.ChannelPasses and the forward chains of framescan.chain_sweeps
+framescan.ChannelPasses and chains of passes
 (neighbouring frames in one run, "stay" and "here", no return between them:
 written 2026-12-11, not run on the scanner at speed 1). Forward passes only:
 a pass backwards would see the two rows in the other order.

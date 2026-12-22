@@ -1937,6 +1937,9 @@ film in a pass and is not to be trusted.
 
 #### There and back in the editor (written 2026-12-12, not run on the scanner)
 
+Replaced on 2026-12-13 by the plan from wherever the holder stands (`framescan.from_where`); `there_and_back` and
+`chain_sweeps` were removed from the code on 2026-12-22. What follows is the record of the first way.
+
 The author's choice of 2026-12-12, against the consequence above: in the editor the later passes of a frame
 (OptiScan) run back and forth, so that the holder no longer comes out to the home sensor and in again between
 them. `framescan.there_and_back` (3600 dpi only; Ultra 7200 and the preview keep `chain_sweeps`): the first
@@ -3268,7 +3271,10 @@ are compared; not written yet. Not written: an infrared pass in our driver (ever
 picture side is prepared for a file `infrared.raw` beside `pass.raw` (`optiscan/picture/infrared.py`, `tools/irdust.py`:
 the infrared pass laid on the visible one, a mask of the defects and their places), tried on made-up data only.
 
-### A recording sent again (written 2026-12-13)
+### A recording sent again (written 2026-12-13, removed 2026-12-22)
+
+Removed with the owner's kit `tools/collect135i` once the 135i had sequences of its own and the Scanner Tester
+(`tools/tester/`); the code is in git history. What it did:
 
 `optiscan/replay.py` sends a scanner what a `tools/usbtrace` recording of the vendor's program sent it and writes
 what comes back into a log of the same format. It is the way to try the 135i from this driver before any sequence

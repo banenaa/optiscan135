@@ -1631,7 +1631,7 @@ class Station:
         # scanned), then run by run of neighbours the exposures back and forth (framescan.from_where); the holder then
         # stays where the last pass stopped, for the next scan, until STRIP_WAIT_SECONDS. From the home sensor the same
         # plan after one fast move, in a run of its own that is left open the same way (Driver.scan_frames with `stay`;
-        # 2026-12-13, before: framescan.there_and_back, home between frames apart and after every scan). Ultra
+        # 2026-12-13; before, the holder came home between frames apart and after every scan). Ultra
         # resolution the same way with passes at 7200 dpi, every one forward, the holder going back by crossings at 300
         # dpi (framescan.ultra_weave; from the home sensor a run of 7200 that ends there). A preview of the frames goes
         # on from where the holder stands (framescan.preview_weave: forward first past the last frame when one lies

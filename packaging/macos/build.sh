@@ -8,7 +8,7 @@
 #   python3 -m venv local/appbuild/venv
 #   local/appbuild/venv/bin/pip install numpy Pillow pyusb pyinstaller pywebview onnxruntime libusb-package
 # libusb's dylib is copied into the application (see LIBUSB below) and the models in local/models (the dust repair
-# lama_fp32.onnx, the dust finder dust-finder.onnx, the turn upright orientation_model_*.onnx): without them, or
+# lama_fp32.onnx, the turn upright orientation_model_*.onnx): without them, or
 # without onnxruntime, the application has no dust repair and no turning upright.
 set -e
 cd "${0:A:h}/../.."
@@ -57,7 +57,7 @@ LIBUSB_ARCHS=$(/usr/bin/lipo -archs "$LIBUSB")
 echo "libusb: $LIBUSB"
 VERSION=$($PY -c "import optiscan; print(optiscan.__version__)")
 $PY -c "import onnxruntime" || { echo "onnxruntime is missing: $PY -m pip install onnxruntime"; exit 1; }
-ls local/models/lama_fp32.onnx local/models/dust-finder.onnx local/models/orientation_model_*.onnx >/dev/null
+ls local/models/lama_fp32.onnx local/models/orientation_model_*.onnx >/dev/null
 # the licences of everything the application carries (Help > Open Source Licences)
 mkdir -p local/appbuild
 $PY packaging/notices.py local/appbuild/THIRD-PARTY-NOTICES.txt

@@ -5,8 +5,7 @@ eye. Nothing is repaired.
     .venv/bin/python tools/dust.py local/scans/<time>/pass.raw [--out DIR] [--black R,G,B]
 
 Needs numpy, scipy and Pillow. Nothing here talks to the scanner. For passes
-of 5184-pixel lines at 3600 dpi (not the wide ones of sensor speed 1); the
-editor's own finder is app/dustfind.py.
+of 5184-pixel lines at 3600 dpi (not the wide ones of sensor speed 1).
 
 Dust keeps light back, so on a negative it is dark. Measured on the pass of
 2026-12-07 13:25: dust is not black, a speck of 100 pixels and more still

@@ -298,7 +298,7 @@ class PerChannel(unittest.TestCase):
         result = framescan.ChannelPasses(io, sink, passes, sleep=io.sleep, clock=io.clock).run()
         return io, result, got, passes
 
-    def test_groups_of_there_and_back_passes(self):
+    def test_groups_of_passes_per_frame(self):
         io, result, got, passes = self.run_frames()
         self.assertEqual(io.reg02, [0x10, 0x14, 0x30, 0x10, 0x34])
         # a fast move only before the first pass of each frame
@@ -388,107 +388,6 @@ class ExposureInBetween(unittest.TestCase):
         self.assertEqual(got, {0: 400 * session.LINE_BYTES, 1: 400 * session.LINE_BYTES})
         self.assertEqual(sorted(result["dark_by_exposure"]), [1, 2.5, 3])
 
-
-
-class ThereAndBack(unittest.TestCase):
-    """framescan.there_and_back: the later passes of the frames of a run back and forth, the holder home only at the end."""
-
-    FRAMES = [{"number": 2, "first_line": 9000, "lines": 5500, "sweep": [3, 6, 8]},
-              {"number": 3, "first_line": 14600, "lines": 5500, "sweep": [2, 4, 8]},
-              {"number": 5, "first_line": 26000, "lines": 5500, "sweep": [2, 5]}]
-
-    @staticmethod
-    def said(p):
-        return (p["frame"], p["pass_of_frame"], p["exposure"], p["first_line"], p["at_line"], p["lines"],
-                "".join(k[0] for k in ("reverse", "here", "stay") if p.get(k)))
-
-    def test_a_run_goes_forward_back_and_forward_and_home_once(self):
-        passes = framescan.there_and_back(self.FRAMES)
-        self.assertEqual([self.said(p) for p in passes], [
-            (1, 0, 3, 9000, 9000, 5550, "s"), (2, 0, 2, 14550, 14550, 5550, "hs"),      # forward over frames 2 and 3
-            (2, 1, 4, 20100, 14550, 5550, "rhs"), (1, 1, 6, 14550, 9000, 5550, "rhs"),  # back from the far end
-            (1, 2, 8, 9000, 9000, 5550, "hs"), (2, 2, 8, 14550, 14550, 5550, "h"),      # forward again, then home
-            (3, 0, 2, 26000, 26000, 5500, "s"), (3, 1, 5, 31500, 26000, 5500, "rh")])   # frame 5 alone: there and back
-        framescan.FramePasses(None, None, passes)  # the order the driver takes: every "here" after a "stay", home at the end
-
-    def test_a_frame_without_the_next_exposure_sends_the_holder_home(self):
-        frames = [dict(self.FRAMES[0]), dict(self.FRAMES[1], sweep=[2])]
-        passes = framescan.there_and_back(frames)
-        self.assertEqual([self.said(p) for p in passes], [
-            (1, 0, 3, 9000, 9000, 5550, "s"), (2, 0, 2, 14550, 14550, 5550, "h"),  # home after the run
-            (1, 1, 6, 9000, 9000, 5500, "s"), (1, 2, 8, 14500, 9000, 5500, "rh")])  # frame 2 alone: forward after a move, then back
-        self.assertEqual(framescan.there_and_back([dict(f, sweep=f["sweep"][:1]) for f in self.FRAMES]),
-                         framescan.chain_sweeps([dict(f, sweep=f["sweep"][:1]) for f in self.FRAMES]))  # no OptiScan: the chain as it was
-
-class ChainForward(unittest.TestCase):
-    """framescan.chain_sweeps: frames next to each other in one go forward, no return between them."""
-
-    FRAMES = [{"number": 1, "first_line": 3338, "lines": 5549, "sweep": [3]},
-              {"number": 2, "first_line": 8714, "lines": 5537, "sweep": [3, 8]},
-              {"number": 3, "first_line": 14090, "lines": 5525, "sweep": [2]},
-              {"number": 5, "first_line": 24842, "lines": 5500, "sweep": [3]}]
-
-    def test_the_shape(self):
-        passes = framescan.chain_sweeps(self.FRAMES)
-        chain = [p for p in passes if p["pass_of_frame"] == 0]
-        self.assertEqual([(p.get("here", False), p.get("stay", False)) for p in chain],
-                         [(False, True), (True, True), (True, False), (False, False)])  # frame 4 left out: a run of its own
-        for a, b in zip(chain[:2], chain[1:3]):  # no gap and no overlap within the run
-            self.assertEqual(a["at_line"] + a["lines"], b["at_line"])
-        self.assertEqual(chain[0]["at_line"], 3338)
-        self.assertEqual(chain[2]["at_line"] + chain[2]["lines"], 14090 + 5525)
-        self.assertEqual((chain[3]["at_line"], chain[3]["lines"]), (24842, 5500))
-        extra = passes[len(chain):]
-        self.assertEqual([(p["frame"], p["pass_of_frame"], p["exposure"], p["at_line"], p["lines"]) for p in extra],
-                         [(2, 1, 8, chain[1]["at_line"], chain[1]["lines"])])
-        self.assertNotIn("here", extra[0])
-        self.assertNotIn("stay", extra[0])
-
-    def test_the_second_exposures_of_frames_next_to_each_other_go_in_one_run_too(self):
-        frames = [{**f, "sweep": [3, 6]} for f in self.FRAMES[:3]]
-        passes = framescan.chain_sweeps(frames)
-        second = [p for p in passes if p["pass_of_frame"] == 1]
-        self.assertEqual([(p.get("here", False), p.get("stay", False)) for p in second], [(False, True), (True, True), (True, False)])
-        first = [p for p in passes if p["pass_of_frame"] == 0]
-        self.assertEqual([(p["at_line"], p["lines"]) for p in second], [(p["at_line"], p["lines"]) for p in first])
-
-    def test_on_the_model_one_move_for_the_run_and_home_at_the_end(self):
-        passes = framescan.chain_sweeps(self.FRAMES[:3])
-        io, result, got = run(passes)
-        self.assertEqual(len(io.moves), 2)  # to the first frame, and for the extra pass of frame 2
-        self.assertEqual([p["lines"] for p in io.passes], [p["lines"] for p in passes])
-        self.assertEqual([p["place"] for p in io.passes[1:3]], [io.passes[0]["place"] + 2 * passes[0]["lines"],
-                                                                io.passes[0]["place"] + 2 * (passes[0]["lines"] + passes[1]["lines"])])
-        self.assertEqual((io.place, io.status() & 0xF8), (0, 0xF8))
-        self.assertEqual(got, {n: p["lines"] * session.LINE_BYTES for n, p in enumerate(passes)})
-
-    def test_a_preview_in_one_go(self):
-        frames = [{"number": n, "window": [w, w + 5112, 940, 4430], "sweep": [3.3]} for n, w in enumerate((3648, 9012, 14388), 1)]
-        passes = framescan.chain_sweeps(frames, framescan.PREVIEW_DPI)
-        self.assertEqual([p.get("here", False) for p in passes], [False, True, True])
-        self.assertEqual(passes[0]["first_line"], framescan.preview_start(passes[0]["at_line"], 3.3))
-        io = Model()
-        bulk_in = io.bulk_in
-        io.bulk_in = lambda length, timeout_ms=None: bulk_in(length, timeout_ms) if io.image_data and len(io.image_data[0]) == length else (io.image_data.clear(), bulk_in(length, timeout_ms))[1]
-        framescan.scan_frames(io, lambda n, d: None, passes, sleep=io.sleep, clock=io.clock, dpi=300)
-        self.assertEqual(len(io.moves), 1)
-        self.assertEqual((io.place, io.status() & 0xF8), (0, 0xF8))
-
-
-class ChainAt7200(unittest.TestCase):
-    """chain_sweeps at 7200: the frames' lines at 7200, each move to a whole line of 3600."""
-
-    def test_moves_go_to_lines_of_3600_and_the_chain_runs_on(self):
-        frames = [{"number": 1, "first_line": 6677, "lines": 11098, "sweep": [3]},
-                  {"number": 2, "first_line": 17428, "lines": 11074, "sweep": [3, 8]}]
-        passes = framescan.chain_sweeps(frames, 7200)
-        first, second, extra = passes[0], passes[1], passes[2]
-        self.assertEqual((first["first_line"], first["at_line"]), (3338, 6676))
-        self.assertTrue(first["stay"] and second["here"])
-        self.assertEqual(second["first_line"], second["at_line"] // 2)
-        self.assertEqual(first["at_line"] + first["lines"], second["at_line"])  # no gap between the frames
-        self.assertEqual((extra["pass_of_frame"], extra["first_line"], extra["at_line"] % 2), (1, extra["at_line"] // 2, 0))
-        framescan.FramePasses(None, None, passes, dpi=7200)  # within the whole pass
 
 
 class Model135i(Model):

@@ -376,18 +376,6 @@ class Changed(Bed):
         entry = self.kept_file()["frames"]["1"]
         self.assertEqual((entry["mirror"], entry["rotation"], entry["marks"][0]["points"]), (True, 90, [list(want)]))
         self.assertLess(int(got[int(want[1]), int(want[0])].max()), 20000)
-        mask = np.asarray(self.marks.mask(1))
-        self.assertEqual(mask.shape, got.shape[:2])
-        self.assertEqual(int(mask[int(want[1]), int(want[0])]), 255)
-
-    def test_what_the_finder_found_is_of_the_frame_as_it_was(self):
-        self.marks.out.mkdir()
-        self.marks.found_file(1).write_text(json.dumps({"found": [{"x": 5, "y": 6, "r": 4, "score": 3}], "of": self.marks.geometry(1)}))
-        self.assertEqual(len(self.marks.found_places(1)["found"]), 1)
-        self.scan.put_settings(1, {"rotation": 90})
-        self.assertIsNone(self.marks.found_places(1))
-        self.marks.found_file(1).write_text(json.dumps({"found": []}))  # from before the frame was kept with it
-        self.assertIsNone(self.marks.found_places(1))
 
 
 class CutAnew(Bed):
@@ -416,7 +404,6 @@ class CutAnew(Bed):
         kept = self.marks.kept(1)
         self.assertEqual((kept["marks"], kept["checked"], kept["review"], kept["repaired"]), ([], [], [], None))
         self.assertIn("the 1 mark no longer fit", kept["misfit"])
-        self.assertIsNone(self.marks.mask(1))
         self.assertEqual(self.marks.file.read_bytes(), was)  # looking at it changes nothing
         h = Handler()
         dust.route(h, "POST", ["repair", "1"], s)

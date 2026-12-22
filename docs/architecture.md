@@ -228,7 +228,7 @@ places `app/desktop.py` names for each system.
 | the colour of a negative | `optiscan/picture/develop.py`, `negative.py`, `chain.py`; the shader `app/static/gl.js` must give the same |
 | a control of Edit | `app/static/main.js`, `ring.js`, `curves.js`; the layout is described by `tests/test_page.py` |
 | the Cut table | `app/static/cut.js`, `cutview.js` → `Handler.cut_route` → `Scan.put_cut` |
-| dust | `app/static/dust.html`, `app/dust.py`, `app/dustfind.py` |
+| dust | `app/static/dust.html`, `app/dust.py` |
 | an export format | `app/static/export.js` → `Scan.export_many`; `optiscan/tiff.py`, `optiscan/dng.py`, `optiscan/picture/colour.py` |
 | settings and keys | `app/static/settings.js`, `prefs.js` → `Handler.prefs` |
 | dialogs, the file manager, where files live | `app/desktop.py` |

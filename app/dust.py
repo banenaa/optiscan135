@@ -1,6 +1,5 @@
 """Dust and scratches of a frame: marked by hand in the Dust tab of the editor,
-repaired, and the repair judged. The marks and the verdicts are the truth a
-dust finder and the repair are checked against. The export of the editor puts
+repaired, and the repair judged. The export of the editor puts
 the same repair into the files it writes.
 
 The frames are developed as the editor exports them now (the saved settings of
@@ -11,8 +10,7 @@ frame-N.json with the key of what the frame was developed from
 Everything marked goes to <scan>/dust-marks/marks.json after every change:
 
     {"frames": {"1": {"size": [w, h], "mirror": true, "rotation": 0, "window": [x0, x1, y0, y1],
-                      "marks": [{"kind": "dust", "r": 6, "points": [[x, y], ...]}],  # a taken proposal also "auto": true, "score": s;
-                                                                                    # one found from infrared "ir": true
+                      "marks": [{"kind": "dust", "r": 6, "points": [[x, y], ...]}],  # one found from infrared also "ir": true
                       "infrared": {"places": 722, "window": [x0, x1, y0, y1]},  # the infrared marks were put in for this cut (below)
                       "checked": [[x0, y0, x1, y1], ...],
                       "review": [{"box": [x0, y0, x1, y1], "verdict": "good"}],
@@ -20,9 +18,7 @@ Everything marked goes to <scan>/dust-marks/marks.json after every change:
      "aside": [{"frame": 1, ...}]}
 
 in pixels of the exported frame; a mark is a dot (one point) or a stroke, `r`
-is half its width. A checked area is a box in which everything was marked:
-whatever a finder finds there outside the marks is not dust. Outside the
-boxes an unmarked place says nothing.
+is half its width. A checked area is a box in which everything was marked.
 
 The marks belong to the frame as it was when they were made: its size, the
 side of the film, its turn and its window in the pass. Turned or seen from the
@@ -42,19 +38,12 @@ the export take the same patch: made once, it is laid into every file of the
 frame (for a ProPhoto file through develop.reburned). The page also writes
 repaired-N.tif (16 bit, sRGB) and repaired-N.jpg.
 
-Find dust (app/dustfind.py, a small network taught on what people marked) writes the
-places it takes for dust to found-N.json: {"found": [{"x", "y", "r", "score"}], "model": {...},
-"of": {the size, side, turn and window of the frame}}.
-The page shows them as rings; the ones taken become marks of the same kind as
-the hand marks, with "auto": true and the "score". Samples for teaching leave
-those out: they say nothing about what a person judged.
-
 A scan of an OpticFilm 135i or 8200i has an infrared picture beside its pass (infrared.raw: optiscan/picture/infrared.py).
 The first time the page asks for the marks of a frame of such a scan, what the infrared shows as dust is put in
 as marks (`Marks.infrared_once`): a speck as a Dust dot, a hair or a scratch as a Scratch stroke along it, each
 with "ir": true. They are marks like the hand ones from then on: shown, rubbed out, repaired, kept. "Redo from
 infrared" of the page (POST infrared/N, then GET infrared/N) finds them anew and the page puts them in the place
-of the infrared marks that are left; the hand marks stay. Like taken proposals they give no samples. Off in
+of the infrared marks that are left; the hand marks stay. Off in
 the settings ("Infrared capture", scanner.infrared_choice), nothing is put in by itself. A scan without
 infrared.raw (every scan of an OpticFilm 135) never comes near any of this.
 
@@ -72,9 +61,6 @@ the picture itself would be marked. Chromogenic black and white film (developed 
 infrared like colour film, but the editor cannot tell the two apart yet: for such a film "Redo from infrared"
 puts the marks in on request.
 
-A file found-N.png in that folder (any mask of the frame's size, from a
-finder) is shown over the frame in yellow.
-
 The locks, one set for a folder whatever scan the editor has made of it (Marks.__init__). Held in this order when
 more than one is: mending, making(n), lock.
   mending       one repair at a time (the model takes all the processor): `patch`, for the page and for the export.
@@ -89,8 +75,6 @@ and so is the question whether infrared marks are still to be put in (`infrared_
 The page asks for one frame at a time and gives up the one before: the frame asked for last is the one wanted
 (`want`). A develop that still waits for a place when another frame is wanted is not begun (Overtaken, the page
 gets 409); one that has begun is finished and kept, in its own place, beside the develop of the frame wanted now.
-The samples of a repaired frame are kept after the job of the page says it has ended (`_run`), one at a time
-(`sampling`, which the export of the samples takes too): they take seconds and nothing the page shows waits for them.
 
 The repair of the page says how far it is piece by piece (`job`: "step", "pieces", "of", "boxes"; GET piece/N.K.png
 is what piece K put into the frame, 8 bit, for the page to show until the whole repair is there). What the model
@@ -113,8 +97,6 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-import dustfind
-import samples
 import scanner
 from optiscan import frames, tiff
 from optiscan.picture import develop, infrared, negative
@@ -296,11 +278,6 @@ def repair_picture(picture: np.ndarray, marks: list, fill, seed: int = 0, progre
     return mask
 
 
-def machine(m: dict) -> bool:
-    """A mark no person put: a proposal of the finder that was taken, or a place found from infrared."""
-    return bool(m.get("auto") or m.get("ir"))
-
-
 def infrared_marks(shapes: list, window, dpi: int, width: int, mirror: bool, rotation: int) -> list:
     """Defects found in the infrared of a frame window (infrared.shapes: points as [pixel, line] from the window's
     first pixel and line) as marks of the frame as it is exported: mirrored, turned, in its pixels. One point: a
@@ -339,7 +316,7 @@ class Marks:
         self.count = len(scan.windows)
         if earlier is not None:
             self.lock, self.makings, self.mending = earlier.lock, earlier.makings, earlier.mending
-            self.rooms, self.sampling = earlier.rooms, earlier.sampling
+            self.rooms = earlier.rooms
             self.job, self.data, self.shared = earlier.job, earlier.data, earlier.shared
             self.shared["latest"] = self
             with self.lock:
@@ -347,7 +324,7 @@ class Marks:
             return
         # held in this order when more than one is: mending, making(n), lock (the module's docstring says what each is for)
         self.lock, self.makings, self.mending = threading.Lock(), {}, threading.Lock()
-        self.rooms, self.sampling = threading.BoundedSemaphore(DEVELOPING), threading.Lock()
+        self.rooms = threading.BoundedSemaphore(DEVELOPING)
         self.job = {"what": "repair", "frame": 0, "running": False, "done": 0, "total": 0, "error": None, **IDLE}  # never another dict: shared
         # of the folder: the Marks of the scan made last (a scan keeps its own Marks itself, marks_of), the frame the page
         # asked for last (`want`) and what the pieces of the running repair put in (`crops`: piece -> PNG)
@@ -733,10 +710,6 @@ class Marks:
         def one(m):
             out = {"kind": m["kind"], "r": round(float(m.get("r", 4)), 1),
                    "points": [[round(float(x), 1), round(float(y), 1)] for x, y in m["points"]]}
-            if m.get("auto"):
-                out["auto"] = True
-                if "score" in m:
-                    out["score"] = round(float(m["score"]), 2)
             if m.get("ir"):
                 out["ir"] = True
             return out
@@ -757,74 +730,11 @@ class Marks:
                 entry["review"] = review
             self.save()
 
-    def mask(self, n: int, auto: bool | None = None) -> Image.Image | None:
-        """The marks as a picture (255 dust, 128 scratch) of the frame as it is developed now; `auto`: only the
-        proposals taken and the infrared marks (True) or only the hand marks (False). None when there is no record, or its marks are of
-        another cut."""
-        try:
-            self.fit(n)
-        except Misfit:
-            return None
-        entry = self.entry(n)
-        if "size" not in entry:
-            return None
-        w, h = entry["size"]
-        picture = np.zeros((h, w), dtype=np.uint8)
-        take = [m for m in entry.get("marks", []) if auto is None or machine(m) == auto]
-        for m in sorted(take, key=lambda m: KINDS[m["kind"]]):  # dust over scratches
-            picture[brushed(m, 0, 0, w, h)] = KINDS[m["kind"]]
-        return Image.fromarray(picture)
-
-    def found(self, n: int) -> bytes | None:
-        """A finder's mask of the frame as a see-through yellow PNG, when there is one."""
-        path = self.out / f"found-{n}.png"
-        if not path.exists():
-            return None
-        a = np.asarray(Image.open(path).convert("L")) > 0
-        rgba = np.zeros(a.shape + (4,), dtype=np.uint8)
-        rgba[a] = (255, 220, 0, 150)
-        out = io.BytesIO()
-        Image.fromarray(rgba).save(out, "PNG")
-        return out.getvalue()
-
     # ---- the negative of a frame, turned as the frame is now ----
     def negative(self, n: int) -> np.ndarray:
         x0, x1, y0, y1 = self.scan.windows[n - 1]
         picture = self.scan.with_pass(lambda _, data: negative.window(data, x0, x1, y0, y1, self.scan.dpi, False, self.scan.gains))
         return np.ascontiguousarray(develop.orient(picture, self.scan.mirror, self.geometry(n)["rotation"]))
-
-    # ---- samples for teaching a finder (app/samples.py) ----
-    @property
-    def samples_dir(self) -> Path:
-        return self.dir.parent / "dust-samples"  # next to the scans, for all of them
-
-    def collect(self, n: int) -> int:
-        """Keeps the samples of a frame: what was marked, and what was left unmarked in the checked areas.
-        Misfit when the marks are of another cut of the frame."""
-        self.fit(n)
-        entry = self.entry(n)
-        marks, checked = entry.get("marks", []), entry.get("checked", [])
-        path = self.samples_dir / samples.name_of(self.samples_dir, self.dir.name, n)
-        if not any(not machine(m) for m in marks) and not checked:
-            path.unlink(missing_ok=True)
-            return 0
-        picture = self.negative(n)
-        kinds = np.asarray(self.mask(n, auto=False))
-        autos = np.asarray(self.mask(n, auto=True)) > 0
-        kinds = np.where(kinds == KINDS["dust"], samples.DUST, np.where(kinds == KINDS["scratch"], samples.SCRATCH, 0)).astype(np.uint8)
-        if kinds.shape != picture.shape[:2]:
-            raise ValueError(f"the marks are of a frame of {kinds.shape}, the negative is {picture.shape[:2]}")
-        found = samples.collect(picture, kinds, [m for m in marks if not machine(m)], checked, seed=n, auto=autos)
-        samples.write(path, found, samples.meta("OpticFilm 135", self.scan.dpi, self.scan.width, self.scan.bw))
-        return int(len(found["labels"]))
-
-    def collect_all(self) -> None:
-        for n in range(1, self.count + 1):
-            if self.entry(n).get("marks") or self.entry(n).get("checked"):
-                try:
-                    self.collect(n)
-                except Misfit:  # marks of another cut say nothing about this frame
-                    pass
 
     # ---- the jobs: one at a time, the page polls `job` ----
     def start(self, what: str, n: int) -> bool:
@@ -842,54 +752,19 @@ class Marks:
 
     def _run(self, what: str, n: int) -> None:
         import traceback
-        repaired = False
         try:
             if what == "repair":
-                self.repair(n, samples=False)
-                repaired = True
+                self.repair(n)
             else:
-                {"infrared": self.infrared_redo}.get(what, self.find)(n)
+                self.infrared_redo(n)
         except Exception as e:  # shown by the page
             traceback.print_exc()
             self.job["error"] = f"{type(e).__name__}: {e}"
         self.job["running"] = False
-        if repaired:  # the samples of the frame, after the page was told that the repair is there: they take seconds
-            try:
-                with self.sampling:
-                    self.collect(n)
-            except Exception:  # nothing the page shows hangs on them; "samples/export" collects them all again
-                traceback.print_exc()
 
     def step(self, name: str) -> None:
         """What the running job is at, for the page."""
         self.job["step"], self.job["at"] = name, time.monotonic()
-
-    # ---- the dust finder ----
-    def found_file(self, n: int) -> Path:
-        return self.out / f"found-{n}.json"
-
-    def found_places(self, n: int) -> dict | None:
-        """What the finder found in the frame as it is now; None when nothing was found yet, or it was found in the
-        frame turned or cut another way."""
-        try:
-            body = json.loads(self.found_file(n).read_text())
-        except (OSError, ValueError):
-            return None
-        return body if isinstance(body, dict) and body.get("of") == self.geometry(n) else None
-
-    def find(self, n: int, score=None) -> list:
-        """Looks for dust in the frame, keeps the places in found-N.json and returns them."""
-        if int(self.scan.dpi) != 3600:
-            raise ValueError(f"the finder was taught on scans of 3600 dpi, this one is {self.scan.dpi} dpi")
-        path = dustfind.MODEL
-        if score is None and not path.exists():
-            raise FileNotFoundError(f"no dust finder at {path}: teach one with tools/dusttrain.py (it writes dust-finder.onnx)")
-        of = self.geometry(n)
-        found = dustfind.find(self.negative(n), path, score)
-        about = {"size": path.stat().st_size, "mtime": int(path.stat().st_mtime)} if path.exists() else {}
-        self.out.mkdir(exist_ok=True)
-        scanner.write_atomic(self.found_file(n), json.dumps({"found": found, "model": about, "of": of}))
-        return found
 
     # ---- the repair ----
     def patch_key(self, n: int, s: dict) -> tuple[list, str]:
@@ -1003,9 +878,9 @@ class Marks:
         words[p["rows"], p["cols"]] = develop.reburned(p["words"], space)
         return True
 
-    def repair(self, n: int, samples: bool = True) -> None:
+    def repair(self, n: int) -> None:
         """The Repair of the page: the frame as it is developed now with its patch laid in, as repaired-N.tif and
-        repaired-N.jpg, and the samples of the frame (`samples` False: whoever calls keeps them after, `_run`).
+        repaired-N.jpg.
         `job` says what it is at ("step": developing, model, mending, writing) and how far, piece by piece."""
         s = self.settings(n)
         self.step("developing")
@@ -1050,8 +925,6 @@ class Marks:
             entry["repaired"] = {"marks": p["marks"], "pixels": int(len(p["rows"])), "frame": self.scan.frame_key(n, s)}
             entry["review"] = [v for v in entry.get("review", []) if v["verdict"] == "good"]  # what was bad is to be looked at again
             self.save()
-        if samples:
-            self.collect(n)
 
 
 _open: dict | None = None  # the folder of a scan -> the Marks of the scan the editor made of it last
@@ -1102,12 +975,6 @@ def route(h, method: str, parts: list, scan) -> None:
         job = dict(m.job)
         job["since"] = round(max(0.0, time.monotonic() - job.pop("at")), 2)  # in the step or the piece it is at
         return h.json(job)
-    if method == "GET" and parts == ["samples"]:
-        return h.json(samples.counts(m.samples_dir))
-    if method == "POST" and parts == ["samples", "export"]:
-        with m.sampling:  # not beside the samples a repair that has just ended is still keeping (`_run`): one file, written twice at once
-            m.collect_all()
-            return h.json(samples.export(m.samples_dir, m.dir.parent / "dust-samples-export.npz"))
     if len(parts) != 2:
         return h.json({"error": "not found"}, 404)
     what, n = parts[0], number(parts[1].split(".")[0])
@@ -1125,16 +992,6 @@ def route(h, method: str, parts: list, scan) -> None:
     if method == "GET" and what == "repaired":
         path = m.out / f"repaired-{n}.jpg"
         return h.send(path.read_bytes(), "image/jpeg") if path.exists() else h.json({"error": "not repaired yet"}, 404)
-    if method == "GET" and what == "found" and parts[1].endswith(".json"):
-        body = m.found_places(n)
-        return h.json(body) if body else h.json({"error": "nothing found yet"}, 404)
-    if method == "POST" and what == "find":
-        if not m.start("find", n):
-            return h.json({"error": "a repair or a search is running"}, 409)
-        return h.json({"started": n})
-    if method == "GET" and what == "found":
-        body = m.found(n)
-        return h.send(body, "image/png") if body else h.json({"error": "nothing found yet"}, 404)
     if what == "infrared" and method in ("GET", "POST"):
         if not m.has_infrared():
             return h.json({"error": "this scan has no infrared picture"}, 404)
@@ -1146,13 +1003,6 @@ def route(h, method: str, parts: list, scan) -> None:
         if of != m.geometry(n):
             return h.json({"error": "nothing found yet"}, 404)
         return h.json({"marks": found})
-    if method == "GET" and what == "mask":
-        picture = m.mask(n)
-        if picture is None:
-            return h.json({"error": "nothing is marked in this frame as it is cut now"}, 404)
-        out = io.BytesIO()
-        picture.save(out, "PNG")
-        return h.send(out.getvalue(), "image/png")
     if method == "GET" and what == "marks":
         return h.json(m.kept(n))
     if method == "PUT" and what == "marks":

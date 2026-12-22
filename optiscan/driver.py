@@ -169,7 +169,6 @@ class ScanOptions(NamedTuple):
     dpi: int = 3600
     after_pass: bool = False
     sensor_speed: int = 2  # 1: optiscan/widescan.py, lines of 10368 pixels in sensor.raw
-    motor_current: int | None = None  # a trial: Scan.pass_current
 
 
 EJECT_BYTE = 0x44            # the Eject button, on the interrupt endpoint (docs/protocol.md, "Interrupt bytes and the eject")
@@ -549,7 +548,6 @@ class Driver:
                                        exposure=options.exposure, dpi=options.dpi, after_pass=options.after_pass)
             except ValueError as e:
                 raise Refused(str(e)) from e
-            run.pass_current = options.motor_current
             io.join()
             out.mkdir(parents=True, exist_ok=True)
             raw = out / ("sensor.raw" if wide else "pass.raw")

@@ -264,7 +264,7 @@ class FramePasses(unittest.TestCase):
 
 class FramePassesRefused(unittest.TestCase):
     def test_a_pass_backwards_is_taken_at_3600_only(self):
-        # there and back over a frame (framescan.there_and_back): forward, then backward from where it stopped
+        # there and back over a frame: forward, then backward from where it stopped
         back = [dict(PASSES[0], stay=True), dict(PASSES[0], first_line=PASSES[0]["first_line"] + 40, reverse=True, here=True)]
         self.assertEqual(len(widescan.WideFramePasses(None, None, back).passes), 2)
         with self.assertRaises(ValueError):
@@ -591,7 +591,7 @@ class StripWithoutIdleMoves(unittest.TestCase):
             if position is not None:
                 self.check_chain(passes, position)
             self.assertEqual("stay" in passes[-1], position is not None)
-        self.assertEqual(passes[0]["first_line"], frame6["first_line"])  # the fast move to the frame, as chain_sweeps had it
+        self.assertEqual(passes[0]["first_line"], frame6["first_line"])  # the fast move to the frame
         # passes at 7200 are allowed in the strip's run of 3600 with both rows, not in a run of one row
         model, run, result, got = self.open_run()
         passes = framescan.ultra_weave([{**frame6, "first_line": 1000, "lines": 400}], run.position, stay=True)

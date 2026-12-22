@@ -8,7 +8,7 @@ go to `docs/protocol.md` once they are measured; this file only lists the work.
 Everything here was written and tested on the model scanner or in the simulation only. Each trial needs the author's
 agreement at the scanner, as every scanner command does.
 
-- **OptiScan there and back** (`framescan.there_and_back`, "There and back in the editor" in `docs/protocol.md`).
+- **OptiScan there and back** (`framescan.from_where`; the history in "There and back in the editor", `docs/protocol.md`).
   First trial: one frame with two passes at 3600. Done when: the backward pass gives data, the holder ends at the
   home sensor (reg 0x101 = f8), the join uses the backward pass, and edges show no comb of two lines (the order of
   the two sensor rows on the way back was worked out, not seen). Then: three passes, then a run of several frames.
@@ -37,10 +37,9 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
 
 ## 3. Dust removal
 
-- **Without infrared** (what there is: marks by hand, Find dust with the trained scorer, the LaMa repair laid into
-  every export). The Dust window is shown again for trials. Done when: on frames of more than one film the finder's
-  hits and misses are counted against marks made by hand, the repair is judged frame by frame, and the window
-  either stays or is put away again with the reason written down.
+- **Without infrared** (what there is: marks by hand and the LaMa repair laid into every export; the automatic
+  finder was taken off the page 2026-12-13 and out of the code 2026-12-22, it took gaps in foliage for dust).
+  Done when: the repair is judged frame by frame on frames of more than one film.
 - **With infrared** (the 135i only; no 135i at hand; two owners' recordings since 2026-12-18: the Mac driver from
   a cold start without infrared, VueScan on Windows with infrared in Toggle; `docs/protocol.md` from "The first
   recordings of a 135i" to "Infrared lines of a 135i read for dust"). The author's decisions (2026-12-18): the
@@ -138,7 +137,7 @@ exported file (TIFF, JPEG, Instagram), and what is wrong is listed with the fram
 - **Tracking errors**: a log file of the editor and of the Mac app (what was asked of the scanner, what stopped and
   why, tracebacks), a way to send it (a button that shows the file, an issue template that asks for it), the
   version and the commit in the log and in the page. Nothing is sent anywhere without the person doing it.
-- **The models**: the turn model, the dust finder and LaMa lie in `local/models`, which is not in the repository,
+- **The models**: the turn model and LaMa lie in `local/models`, which is not in the repository,
   and the Mac app is built without them and without onnxruntime, so there the frames are turned by the guess from
   the sky only and nothing is repaired. Decide where the models come from (their licences, a download at first
   use or files in the app) and build the app with them.

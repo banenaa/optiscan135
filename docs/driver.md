@@ -82,8 +82,7 @@ instead of the vendor's half steps: the motor is quieter. Plustek's driver
 does not do this. Run on the scanner: a whole pass (with half-step moves),
 and the moves and the passes frame by frame (`scan --plan`), all gave the same
 frames at the same places; a whole pass with the return in eighth steps, the
-passes backwards and the load with the lamp on have not been run this way. `scan --half-steps` makes the pass as the vendor does,
-`scan --quarter-steps` is the default of before, and the global
+passes backwards and the load with the lamp on have not been run this way. `scan --half-steps` makes the pass as the vendor does, and the global
 `--half-step-moves` (before the command, e.g. `python -m optiscan
 --half-step-moves load`) makes the moves as the vendor does. Steps finer than
 an eighth do not work on this scanner, and the motor current registers make no

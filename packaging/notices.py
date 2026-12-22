@@ -108,7 +108,6 @@ def main(out: Path) -> None:
                 "https://github.com/duartebarbosadev/deep-image-orientation-detection\n"
                 "https://huggingface.co/DuarteBarbosa/deep-image-orientation-detection\nUsed unchanged, to turn frames upright.",
                 (TEXTS / "orientation-model-MIT.txt").read_text(encoding="utf-8")),
-        section("The dust finder, file models/dust-finder.onnx\nLicence: MIT (part of OptiScan, trained by the project)", "See the first section."),
         section("PyInstaller bootloader\nLicence: GPL-2.0-or-later with the PyInstaller bootloader exception\nhttps://pyinstaller.org",
                 "The application is started by PyInstaller's bootloader. Its licence allows it to be distributed with\n"
                 "programs under any licence: \"In addition to the permissions in the GNU General Public License, the authors\n"

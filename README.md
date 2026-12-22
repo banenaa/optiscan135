@@ -144,10 +144,9 @@ your own risk.** The project is not affiliated with Plustek.
 
 - Works: the OpticFilm 135 (USB `07b3:1422`) with the film strip holder.
 - Not tested: the slide holder.
-- Not yet: the **OpticFilm 135i** (`07b3:1436`). The program recognises it and refuses, because nobody
-  who writes it has one. **If you own a 135i and a Mac you can make it possible:**
-  [tools/collect135i](tools/collect135i/README.md) is a kit that records how Plustek's program drives
-  your scanner.
+- Being tried: the **OpticFilm 135i** (`07b3:1436`). Its steps are written from owners' recordings and
+  sent to a 135i only by trial builds, step by step. **If you own one:** the Scanner Tester (release
+  `tester-latest`, sources in [tools/tester](tools/tester)) runs them one at a time and packs what it saw.
 - macOS is where it is made and used. Linux and Windows builds are made automatically and start, but
   have not met a scanner yet ([docs/linux-windows.md](docs/linux-windows.md)).
 

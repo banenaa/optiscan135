@@ -194,8 +194,6 @@ function draw() {
   marks.concat(stroke && stroke.points ? [stroke] : []).forEach((m, i) => {
     if (mode == 'check' ? (i < old) != hDown : hDown) return;
     if (pieced.length && done(m)) return;  // repaired a moment ago: the place is shown, not the mark over it
-    if (m.auto) { g.beginPath(); g.arc(m.points[0][0], m.points[0][1], m.r, 0, 7); g.fillStyle = 'rgba(255,200,40,.3)'; g.fill();
-      g.lineWidth = 2 / zoom; g.setLineDash([4 / zoom, 3 / zoom]); g.strokeStyle = 'rgba(255,214,64,.95)'; g.stroke(); g.setLineDash([]); return; }
     path(m); g.lineWidth = 2 * m.r; g.strokeStyle = `rgba(${COLOUR[m.kind]},.55)`; g.stroke(); });
   if (b) { const W = d[0], far = 1e5; g.fillStyle = 'rgba(30,30,30,.86)';
     g.fillRect(-far, -far, 2 * far + W, far + b[1]); g.fillRect(-far, b[3], 2 * far + W, far);

@@ -1,6 +1,6 @@
 """The Dust tab does not make anybody wait for what they did not ask for (app/dust.py, app/static/dust.html): a frame
 that is being developed holds up neither the marks nor another frame, a frame the page has left is not developed, the
-repair says how far it is piece by piece and is there before its samples are, and the model is not asked twice for the
+repair says how far it is piece by piece and is there at the end, and the model is not asked twice for the
 same piece. None of it changes a picture: the repair is compared with the loop it was before. On the made-up 300 dpi
 pass of tests/test_dustexport.py, with a fill that is not the model."""
 
@@ -284,22 +284,11 @@ class Job(bed.Bed):
             time.sleep(0.01)
         self.assertFalse(m.job["running"])
 
-    def test_the_repair_is_there_before_its_samples_and_says_how_far_it_went(self):
+    def test_the_repair_says_how_far_it_went(self):
         m = self.marks
         m.put(1, {"marks": [bed.MARK, bed.FAR]})
-        go, began, collected = threading.Event(), threading.Event(), []
-        self.addCleanup(go.set)
-
-        def collect(n):
-            began.set()
-            go.wait(WAIT)
-            collected.append(n)
-
-        m.collect = collect
         self.assertTrue(m.start_repair(1))
         self.wait(m)
-        self.assertTrue(began.wait(WAIT))
-        self.assertEqual(collected, [])  # the page has its answer while the samples are still made
         self.assertIsNone(m.job["error"])
         self.assertTrue(m.is_repaired(1))
         self.assertTrue((m.out / "repaired-1.tif").exists())
@@ -320,29 +309,6 @@ class Job(bed.Bed):
             h = bed.Handler()
             dust.route(h, "GET", ["piece", name], self.scan)
             self.assertEqual(h.sent[0], 404)
-        go.set()
-        until = time.time() + WAIT
-        while not collected and time.time() < until:
-            time.sleep(0.01)
-        self.assertEqual(collected, [1])
-
-    def test_a_repair_called_by_hand_keeps_its_samples_itself(self):
-        m = self.marks
-        m.put(1, {"marks": [bed.MARK]})
-        m.collect = mock.Mock()
-        m.repair(1)
-        m.collect.assert_called_once_with(1)
-
-    def test_a_failed_repair_keeps_no_samples(self):
-        m = self.marks
-        m.put(1, {"marks": [bed.MARK]})
-        m.collect = mock.Mock()
-        m.fill = mock.Mock(side_effect=ValueError("no"))
-        with mock.patch("traceback.print_exc"):
-            self.assertTrue(m.start_repair(1))
-            self.wait(m)
-        self.assertIn("ValueError", m.job["error"])
-        m.collect.assert_not_called()
 
     def test_the_page_is_told_the_size_of_every_frame_and_a_key_of_what_it_is_developed_from(self):
         h = bed.Handler()

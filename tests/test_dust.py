@@ -1,4 +1,4 @@
-"""The dust marks of a frame: what is replaced under a mark, and the samples kept for teaching a finder."""
+"""The dust marks of a frame: what is replaced under a mark."""
 
 import json
 import sys
@@ -11,8 +11,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 import dust  # noqa: E402
-import dustfind  # noqa: E402
-import samples  # noqa: E402
 
 
 def film(h=200, w=260, seed=1):
@@ -141,144 +139,21 @@ class RepairPicture(unittest.TestCase):
                 dust.lama()
 
 
-class Samples(unittest.TestCase):
-    def collect(self, checked):
-        kinds = np.zeros((200, 260), dtype=np.uint8)
-        kinds[94:107, 114:127] = samples.DUST
-        return samples.collect(film(), kinds, [{"kind": "dust", "r": 6, "points": [[120, 100]]}], checked)
-
-    def test_a_marked_speck_is_a_sample_of_dust(self):
-        found = self.collect([])
-        self.assertEqual(found["patches"].shape[1:], (3, samples.PATCH, samples.PATCH))
-        self.assertEqual(found["patches"].dtype, np.int8)
-        self.assertGreaterEqual(int((found["labels"] == samples.DUST).sum()), 1)
-        self.assertEqual(int((found["labels"] == samples.NOT_DUST).sum()), 0)  # nothing was checked: nothing is known to be clean
-        middle = found["patches"][0][:, 12:20, 12:20].max(axis=(1, 2))
-        self.assertTrue((middle > 0.1 * samples.SCALE).all())  # the speck, as density above the film around, in every colour
-
-    def test_unmarked_places_count_only_inside_a_checked_area(self):
-        picture = film()
-        picture[40:44, 40:44] *= 0.7  # a second speck, left unmarked
-        kinds = np.zeros((200, 260), dtype=np.uint8)
-        kinds[94:107, 114:127] = samples.DUST
-        marks = [{"kind": "dust", "r": 6, "points": [[120, 100]]}]
-        self.assertEqual(int((samples.collect(picture, kinds, marks, [])["labels"] == samples.NOT_DUST).sum()), 0)
-        self.assertGreaterEqual(int((samples.collect(picture, kinds, marks, [[20, 20, 80, 80]])["labels"] == samples.NOT_DUST).sum()), 1)
-
-    def test_a_file_of_samples_says_nothing_of_the_scan(self):
-        with tempfile.TemporaryDirectory() as d:
-            folder = Path(d) / "dust-samples"
-            name = samples.name_of(folder, "20261209-102611", 1)
-            self.assertNotIn("2026", name)
-            self.assertEqual(name, samples.name_of(folder, "20261209-102611", 1))  # marking again replaces
-            self.assertNotEqual(name, samples.name_of(folder, "20261209-102611", 2))
-            samples.write(folder / name, self.collect([]), samples.meta("OpticFilm 135", 3600, 5184, False))
-            kept, about = samples.read(folder / name)
-            self.assertEqual(set(about), {"version", "patch", "scale", "scanner", "dpi", "width", "bw"})
-            self.assertEqual(samples.counts(folder)["files"], 1)
-            out = samples.export(folder, Path(d) / "export.npz")
-            self.assertEqual(out["samples"], len(kept["labels"]))
-            with np.load(Path(d) / "export.npz") as z:
-                self.assertEqual(set(z.files), {"patches", "labels", "levels", "group", "meta"})
-                self.assertNotIn("2026", str(z["meta"]))
-                json.loads(str(z["meta"]))
-
-
-class Finder(unittest.TestCase):
-    def two_specks(self):
-        picture = film(h=220, w=300)
-        picture[148:153, 218:223] *= 0.6
-        return picture
-
-    def test_planes_have_the_shape_and_numbers_of_the_teaching(self):
-        found = samples.collect(film(), np.zeros((200, 260), dtype=np.uint8), [], [])
-        patches = np.full((2, 3, samples.PATCH, samples.PATCH), 40, dtype=np.int8)
-        levels = np.array([[0.1, 0.2, 0.3], [0, 0, 0]], dtype=np.float16)
-        x = dustfind.planes(patches, levels)
-        self.assertEqual(x.shape, (2, 6, 32, 32))
-        self.assertEqual(x.dtype, np.float32)
-        self.assertAlmostEqual(float(x[0, 0, 5, 5]), 40 * 5 / samples.SCALE, places=5)
-        self.assertAlmostEqual(float(x[0, 5, 9, 9]), 0.6, places=3)
-        self.assertEqual(found["patches"].shape[1:], (3, 32, 32))
-
-    def test_planes_are_those_of_dusttrain(self):
-        try:
-            import torch  # noqa: F401
-        except ImportError:
-            self.skipTest("no torch")
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
-        import dusttrain
-        rng = np.random.default_rng(3)
-        patches = rng.integers(-100, 100, size=(4, 3, 32, 32)).astype(np.int8)
-        levels = rng.normal(size=(4, 3)).astype(np.float16)
-        want = dusttrain.inputs({"patches": patches, "levels": levels}).numpy()
-        np.testing.assert_allclose(dustfind.planes(patches, levels), want, rtol=1e-6, atol=1e-6)
-
-    def test_find_gives_both_specks_once_with_a_size(self):
-        seen = []
-
-        def score(patches, levels):
-            seen.append(len(patches))
-            return patches[:, :, 13:19, 13:19].astype(np.float32).max(axis=(1, 2, 3)) / 10 - 1  # darker middles score higher
-        found = dustfind.find(self.two_specks(), score=score)
-        self.assertEqual(len(found), 2, found)
-        self.assertEqual(sorted((round(f["x"], -1), round(f["y"], -1)) for f in found), [(120, 100), (220, 150)])
-        for f in found:
-            self.assertTrue(4 <= f["r"] <= 12)
-            self.assertGreater(f["score"], 0)
-        self.assertGreater(found[0]["score"], found[1]["score"])  # best first
-
-    def test_near_places_keep_the_best_only(self):
-        picture = film()
-        picture[98:103, 118:123] *= 0.9
-        picture[98:103, 124:127] *= 0.9  # a second dip 3 to 5 pixels from the first
-        found = dustfind.find(picture, score=lambda p, l: np.full(len(p), 1.0))
-        for a in found:
-            for b in found:
-                if a is not b:
-                    self.assertGreaterEqual(max(abs(a["x"] - b["x"]), abs(a["y"] - b["y"])), 4)
-
-    def test_no_model_says_so(self):
-        with self.assertRaises(FileNotFoundError):
-            dustfind.find(film(), model_path="/nonexistent/dust-finder.onnx")
-
-
-class AutoMarks(unittest.TestCase):
+class Records(unittest.TestCase):
     class Scan(MarksFile.Scan):
         pass
 
-    def test_put_keeps_auto_and_score_only_for_auto(self):
+    def test_a_new_record_says_which_frame_its_marks_are_of(self):
         with tempfile.TemporaryDirectory() as t:
             marks = dust.Marks(self.Scan(t))
             marks.put(1, {"marks": [
-                {"kind": "dust", "r": 5, "points": [[10, 10]], "auto": True, "score": 4.567},
-                {"kind": "dust", "r": 5, "points": [[30, 10]], "score": 9}]})
+                {"kind": "dust", "r": 5, "points": [[10, 10]]},
+                {"kind": "dust", "r": 5, "points": [[30, 10]], "ir": True}]})
             kept = marks.entry(1)["marks"]
-            self.assertEqual(kept[0]["auto"], True)
-            self.assertEqual(kept[0]["score"], 4.57)
-            self.assertNotIn("auto", kept[1])
-            self.assertNotIn("score", kept[1])
+            self.assertNotIn("ir", kept[0])
+            self.assertEqual(kept[1]["ir"], True)
             # a new record says at once which frame its marks are of
             self.assertEqual({k: marks.entry(1)[k] for k in dust.GEOMETRY}, {"size": [300, 200], "mirror": False, "rotation": 0, "window": [0, 300, 0, 200]})
-
-    def test_auto_marks_give_no_samples_and_keep_clear_places_away(self):
-        picture = film()
-        picture[40:44, 40:44] *= 0.7  # a speck under an auto mark, inside the checked area
-        kinds = np.zeros((200, 260), dtype=np.uint8)
-        auto = np.zeros((200, 260), dtype=bool)
-        auto[36:48, 36:48] = True
-        checked = [[20, 20, 80, 80]]
-        without = samples.collect(picture, kinds, [], checked)
-        with_auto = samples.collect(picture, kinds, [], checked, auto=auto)
-        self.assertGreaterEqual(int((without["labels"] == samples.NOT_DUST).sum()), 1)
-        self.assertEqual(len(with_auto["labels"]), 0)  # neither dust nor not dust
-        self.assertEqual(int((with_auto["labels"] == samples.DUST).sum()), 0)
-
-    def test_a_job_refuses_a_second_one(self):
-        with tempfile.TemporaryDirectory() as t:
-            marks = dust.Marks(self.Scan(t))
-            marks.job["running"] = True
-            self.assertFalse(marks.start("find", 1))
 
 
 class InfraredMarks(unittest.TestCase):
@@ -488,11 +363,6 @@ class InfraredMarks(unittest.TestCase):
             scan.rotation = 90  # turned since: those marks are of another frame
             dust.route(reply, "GET", ["infrared", "1"], scan)
             self.assertEqual(reply.got[0], 404)
-
-    def test_infrared_marks_give_no_samples(self):
-        self.assertTrue(dust.machine({"ir": True}))
-        self.assertTrue(dust.machine({"auto": True}))
-        self.assertFalse(dust.machine({"kind": "dust"}))
 
 
 if __name__ == "__main__":

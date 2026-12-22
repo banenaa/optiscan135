@@ -13,9 +13,9 @@ If the holder is stuck: switch the scanner off, wait 30 seconds, switch it on an
 
 ## Owning a 135i
 
-The driver cannot run the OpticFilm 135i yet because nobody who writes it has one. If you have a 135i and a Mac,
-`tools/collect135i/README.md` describes a kit that records how Plustek's program drives your scanner; that
-recording is what a 135i driver would be written from.
+Nobody who writes the driver has a 135i: its sequences are written from owners' recordings and tried step by step
+on owners' scanners. If you have one, the Scanner Tester (the `tester-latest` release, sources in `tools/tester/`)
+runs those steps one at a time and packs what it saw.
 
 ## Changing the code
 

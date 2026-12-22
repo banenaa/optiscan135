@@ -66,16 +66,3 @@ class WhatIsSent(unittest.TestCase):
             movetest.move_test(model, 150, sleep=model.sleep, clock=model.clock)
         self.assertIn("reg 0x101 is f8", str(raised.exception))
         self.assertEqual(model.sent.count(sequence.START), 1)
-
-
-class FullStep(unittest.TestCase):
-    """Step select 0 of the short step trial: half the steps at twice the period, the same move in time."""
-
-    def test_numbers(self):
-        from optiscan import motor_tables, steptest
-        self.assertEqual(steptest.REG_A0[steptest.FULL], 0x01)
-        self.assertEqual(steptest.feed_steps(steptest.FULL), 900 - 2 * 255)
-        self.assertEqual(steptest.feed_steps(steptest.HALF), 1800 - 2 * 255)
-        periods = steptest.table(steptest.FULL)
-        self.assertEqual(periods[-1], 2 * steptest.table(steptest.HALF)[-1])
-        self.assertEqual(len(motor_tables.pack(periods)), 512)  # every period fits 16 bits

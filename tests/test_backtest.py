@@ -167,7 +167,7 @@ class Checks(unittest.TestCase):
 
     def test_the_rules(self):
         self.make({"stay": True}, {"here": True, "reverse": True})
-        self.make({"stay": True}, {"here": True})  # on in the same direction: framescan.chain_sweeps
+        self.make({"stay": True}, {"here": True})  # on in the same direction, as framescan.from_where chains them
         for plan in (
             [{"here": True}],                                                  # first pass is "here"
             [{}, {"here": True, "reverse": True}],                             # "here" after a pass that goes home

@@ -9,7 +9,7 @@ Every pass of a frame is shown by itself as it comes: the rows of a later pass t
 pass before (`Station._over` in `app/scanner.py`, fetched by the page through `strip_changes`), as the sensor gave
 them and not scaled by the exposure. The line of the sensor follows the pass that runs; in a backward pass it
 goes from the far end of the frame down. At 3600 dpi the later passes run back and forth
-(`framescan.there_and_back`), see "There and back in the editor" in `docs/protocol.md`. Tried in the simulation.
+as `framescan.from_where` plans them (since 2026-12-13). Tried in the simulation.
 
 ## Scan: the holder waits where the last pass stopped
 

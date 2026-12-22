@@ -62,7 +62,6 @@ RETURN_LIMIT_QUARTER_SECONDS = 17.0
 HALF, QUARTER, EIGHTH = 1, 2, 3  # step select of the pass (reg 0xa0 bits 0-2)
 DEFAULT_STEPS = EIGHTH  # of every pass at 3600 and 7200 dpi; the finest the scanner does
 REG_A0 = {HALF: 0x09, QUARTER: 0x0A, EIGHTH: 0x0B}  # bits 0-2 only (bits 3-5, the step of fast moves, are moves.select)
-REG_CURRENT, CURRENT_FULL = 0x3B, 0xFF  # bits 6-7: VRSCAN, the motor's reference voltage in a scan
 # Not the vendor's: (level the gain codes bring open light to, level the
 # shading table brings it to), per channel. The vendor's are both above full
 # scale (0x14000; 0x15000 for blue in the table), which cuts the white lines
@@ -226,7 +225,6 @@ class Scan(FrontEnd):
     # A trial, not run: the motor's reference voltage during the pass, 0 to 3
     # (reg 0x3b bits 6-7; the vendor's is 3, which end is less current is not
     # known). Written right before the pass, ff written back after it.
-    pass_current: int | None = None
 
     @property
     def motor_reverse(self) -> bool:
@@ -442,9 +440,6 @@ class Scan(FrontEnd):
         if self.model is models.OF135I:  # the vendor's program reads the line period back before it starts a 135i
             for reg, value in zip((0x7D, 0x7E, 0x7F), exposure_ticks(self.exposure).to_bytes(3, "big")):
                 self.expect(reg, value)
-        if self.pass_current is not None:
-            self.expect(REG_CURRENT, CURRENT_FULL)
-            self.write((REG_CURRENT, CURRENT_FULL & ~0xC0 | self.pass_current << 6))
         t0 = self.start_scan("pass", self.pass_mode, motor_power=True)
         try:
             self.wait_data("pass", t0, 3)
@@ -472,8 +467,6 @@ class Scan(FrontEnd):
 
     def _end_pass(self, cut: bool = False) -> None:
         """The end of the read, the lamp off, the scan bit cleared. `cut`: sent early, whatever the read answers."""
-        if self.pass_current is not None:
-            self.write((REG_CURRENT, CURRENT_FULL))
         self.text(*self.shape.pass_end)
         self.send([Write(0x8D, 0, b"\x00")])
         reply = self.io.control_in(0x8E, 0x0018, 1)
