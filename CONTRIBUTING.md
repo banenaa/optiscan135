@@ -21,7 +21,8 @@ runs those steps one at a time and packs what it saw.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[editor,picture]"
-.venv/bin/python -m unittest discover -s tests        # about six minutes; no scanner needed
+.venv/bin/python tests/run.py                         # every test, in several processes: about three minutes; no scanner needed
+.venv/bin/python tests/run.py test_page.py            # one file
 .venv/bin/python app/server.py --port 8137 --simulate <pass.raw> --scans <folder>   # the editor without a scanner
 ```
 

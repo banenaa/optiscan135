@@ -166,7 +166,7 @@ Other commands:
 .venv/bin/python -m optiscan calibrate  # after load: front-end calibration only, nothing moves; no scan can follow it
 .venv/bin/python -m optiscan frames local/scans/<time>/pass.raw   # cut a stored pass again, no scanner
 .venv/bin/python -m optiscan meter local/scans/<time>/pass.raw    # frames of a stored pass and the exposure they can take, no scanner
-.venv/bin/python -m unittest discover -s tests   # needs the editor extra: pip install -e '.[editor]'
+.venv/bin/python tests/run.py                    # needs the editor extra: pip install -e '.[editor]'
 ```
 
 If a command stops with a message, read it, look at the scanner, and switch the

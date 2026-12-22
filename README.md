@@ -194,7 +194,7 @@ git clone https://github.com/sasha-nordiclab/optiscan135 && cd optiscan135
 python3 -m venv .venv && .venv/bin/pip install -e ".[editor,picture]"
 brew install libusb
 .venv/bin/python -m optiscan status          # read-only, safe at any time
-.venv/bin/python -m unittest discover -s tests
+.venv/bin/python tests/run.py
 ```
 
 ## Related work
