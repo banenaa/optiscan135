@@ -484,11 +484,20 @@ def page_picture(rgb8, kind: str = "JPEG", **how) -> bytes:
     return out.getvalue()
 
 
-def save_jpeg(rgb8: np.ndarray, path, quality: int) -> int:
-    """A JPEG with 4:4:4 chroma and the sRGB profile, there whole or not at all; returns the size in bytes."""
+def save_jpeg(rgb8: np.ndarray, path, quality: int, dpi: int | None = None, scanner: str | None = None) -> int:
+    """A JPEG with 4:4:4 chroma and the sRGB profile, there whole or not at all; returns the size in bytes. `dpi`: of
+    the picture on the film. `scanner`: the model that made it, for the EXIF, which names this program as well."""
     from PIL import Image
+    exif = Image.Exif()
+    exif[0x0131] = "NordicLab OptiScan 135"  # Software
+    if scanner:
+        exif[0x010F], exif[0x0110] = "Plustek", scanner  # Make, Model: as in a DNG (optiscan/dng.py)
+    if dpi:
+        exif[0x011A] = exif[0x011B] = float(dpi)  # XResolution, YResolution, which some programs read and not the JFIF ones
+        exif[0x0128] = 2  # in inches
     with atomic.writing(path) as f:
-        Image.fromarray(rgb8).save(f, "JPEG", quality=quality, subsampling=0, optimize=True, icc_profile=srgb_profile())
+        Image.fromarray(rgb8).save(f, "JPEG", quality=quality, subsampling=0, optimize=True, icc_profile=srgb_profile(), exif=exif,
+                                   **({"dpi": (dpi, dpi)} if dpi else {}))
     return Path(path).stat().st_size
 
 

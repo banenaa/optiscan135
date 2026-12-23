@@ -15,6 +15,12 @@ From what owners of an OpticFilm 8200i and a 135i sent. Nothing of this has run 
 - Frames cut beside the picture when the holder lay more than 0.85 mm off its usual place along the film.
 - Cmd+Q with a holder in the scanner and no scan open left the holder inside; the window now closes when it is out.
 - A picture too large for a TIFF (4 GB) is refused in words.
+- **A Mac that goes to sleep during a scan** (the lid closed, Sleep chosen) stops the scan first, as Stop does. A pass of
+  a 135i cannot be ended where it is and goes on.
+- Frames added to a scan or a preview: a full disk or a crash in the middle left a scan that looked whole and was not.
+- A program killed in a run of frames leaves beside the passes already read what they are developed with. The app does
+  not put them together by itself yet.
+- JPEG files name their resolution, the scanner and this program.
 
 ## 0.2.1 (2026-12-23)
 

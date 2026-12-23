@@ -364,6 +364,7 @@ def main() -> int:
     window.events.closing += on_closing
     window.events.loaded += no_toolbar_items  # the window's own menu bar is set once it is shown: tidied after that
     desktop.CHOOSER = lambda prompt: choose_in(window, prompt)
+    asleep = desktop.on_sleep(server.Handler.station.falls_asleep)  # noqa: F841  (kept until the program ends)
     storage = desktop.web_storage_dir()
     storage.mkdir(parents=True, exist_ok=True)
     if os.environ.get("OPTISCAN_SELFTEST"):

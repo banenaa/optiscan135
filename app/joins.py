@@ -340,11 +340,10 @@ def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int =
     parts = {n: out / (INFRARED_PART % n) for n in range(1, len(at) + 1) if (out / (INFRARED_PART % n)).exists()}
     whole, size = session.pass_lines(dpi), width * 2
     before = base / infrared.FILE if base is not None else None
-    if before is not None and before.exists() and before.stat().st_size == whole * size:
-        copy(before, out / infrared.FILE)
-    elif not parts:
+    there = before is not None and before.exists() and before.stat().st_size == whole * size
+    if not there and not parts:
         return False
-    with open(out / infrared.FILE, "r+b" if (out / infrared.FILE).exists() else "wb") as dst:
+    with atomic.changing(before, out / infrared.FILE, copy) if there else atomic.writing(out / infrared.FILE) as dst:
         dst.truncate(whole * size)
         for n, first in enumerate(at, 1):
             one = np.fromfile(parts[n], dtype="<u2").reshape(-1, width) if n in parts else np.zeros((0, width), "<u2")
@@ -355,8 +354,8 @@ def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int =
             if hi > lo:
                 dst.seek((first + lo) * size)
                 dst.write(block[lo:hi].tobytes())
-            if n in parts:
-                atomic.remove(parts[n])
+    for path in parts.values():
+        atomic.remove(path)
     return True
 
 
@@ -641,9 +640,8 @@ def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = 
     off too. `windows` (of every frame of the holder) go to cut.json. Returns the lines each frame came late by."""
     size, whole = width * 6, session.pass_lines(dpi)
     before = np.memmap(base / "pass.raw", dtype="<u2", mode="r").reshape(whole, width, 3)
-    copy(base / "pass.raw", out / "pass.raw")
     late = []
-    with open(out / "pass.raw", "r+b") as dst:
+    with atomic.changing(base / "pass.raw", out / "pass.raw", copy) as dst:
         for n, f in enumerate(chosen, 1):
             part = np.fromfile(out / f"part-{n}.raw", dtype="<u2").reshape(-1, width, 3)
             late.append(0 if placed else late_lines(part, before, f["first_line"]))

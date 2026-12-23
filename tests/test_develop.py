@@ -192,12 +192,15 @@ class ExportWithDetail(unittest.TestCase):
         words = develop.developed(self.data, WINDOW, 3600, False, self.gains, self.numbers, 1, s)
         with tempfile.TemporaryDirectory() as d:
             full = Path(d) / "full.jpg"
-            develop.save_jpeg(develop.to_8bit(words), full, 95)
+            develop.save_jpeg(develop.to_8bit(words), full, 95, 3600, "OpticFilm 135")
             insta = Path(d) / "insta.jpg"
             develop.save_jpeg(develop.instagram_image(words, "white"), insta, 92)
             with Image.open(full) as f, Image.open(insta) as i:
                 self.assertEqual(f.size, (words.shape[1], words.shape[0]))
                 self.assertIn("icc_profile", f.info)
+                self.assertEqual(tuple(map(round, f.info["dpi"])), (3600, 3600))
+                self.assertEqual([f.getexif()[tag] for tag in (0x010F, 0x0110, 0x011A, 0x0128)], ["Plustek", "OpticFilm 135", 3600, 2])
+                self.assertEqual(i.info["jfif_unit"], 0)  # a post has no resolution on the film
                 self.assertEqual(i.size, (1080, 1350))  # the frame is turned: a portrait, padded
 
 

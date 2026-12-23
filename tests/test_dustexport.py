@@ -137,9 +137,9 @@ class WithoutMarks(Bed):
                 space = "prophoto" if fmt == "tiff-prophoto" else "srgb"
                 s.with_pass(lambda samples, data: develop.export_frame(data, s.windows[0], s.dpi, s.mirror, s.gains, s.numbers, 1, settings, want, space=space))
             elif fmt == "jpeg":
-                develop.save_jpeg(develop.to_8bit(words), want, 95)
+                develop.save_jpeg(develop.to_8bit(words), want, 95, develop.pitch_dpi(s.dpi, s.width), s.scanner_name())
             else:
-                develop.save_jpeg(develop.instagram_image(words, "white"), want, 92)
+                develop.save_jpeg(develop.instagram_image(words, "white"), want, 92, scanner=s.scanner_name())
             self.assertEqual(got.read_bytes(), want.read_bytes(), fmt)
             self.assertEqual(s.export_dust, {"repaired": [], "unrepaired": []})
         self.lama.assert_not_called()

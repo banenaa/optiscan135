@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -50,6 +51,21 @@ def writing(path: Path, mode: str = "wb"):
     tmp = _beside(path)
     try:
         with open(tmp, mode) as fh:
+            yield fh
+        replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def changing(base: Path, path: Path, copy=shutil.copyfile):
+    """An open copy of the file `base` (made by `copy(base, tmp)`) that becomes `path` when the block ends without an
+    exception; otherwise it is removed."""
+    path = Path(path)
+    tmp = _beside(path)
+    try:
+        copy(base, tmp)
+        with open(tmp, "r+b") as fh:
             yield fh
         replace(tmp, path)
     finally:
