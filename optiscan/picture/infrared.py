@@ -481,17 +481,25 @@ def of_pass(lines, shift, per: int = 1, backward: bool = False):
     return np.repeat(one, per, axis=0) if per > 1 else one
 
 
+COLOUR_HOLDER = 0.1  # of the way from the darkest line of a colour part to its lightest: below it a line is the holder's
+
+
 def along_shift(infra, colour, reach: int = 400, least: float = 0.5, green: int = 0) -> int:
     """Lines by which the infrared picture `infra` (lines x width) lies after the colour picture `colour` (lines x
     width x 3) of the same stretch: infra[y + d] is the place of the picture's line y. `green`: how many lines later
     than the picture's the green ones stand in `colour` (frames.shift, for lines as the scanner sent them). Found from where the holder's bars
     stand in both (dark in each; the film is light in both), by the brightness of every line across. 0 when the
-    two do not agree better than `least` anywhere within `reach` lines (no bar in the stretch, or no film)."""
+    two do not agree better than `least` anywhere within `reach` lines (no bar in the stretch, or no film), or only at
+    the very end of the reach.
+    The infrared goes through any picture, so half way between its darkest and its lightest line tells film from
+    holder. In the colour an ordinary picture lies below that half (the lightest lines are the clear film between two
+    frames), and dense frames were laid up to 400 lines off (found and repaired by sipkewoudstra, issue 28)."""
     step = max(1, infra.shape[1] // 256)
     a = np.asarray(infra[:, ::step], np.float32).mean(1)
     b = np.asarray(colour[green:, ::step, 1], np.float32).mean(1)
     n = min(len(a), len(b))
-    a, b = a[:n] > (a.max() + a.min()) / 2, b[:n] > (b.max() + b.min()) / 2  # film or holder, line by line
+    a, b = a[:n], b[:n]
+    a, b = a > (a.max() + a.min()) / 2, b > b.min() + COLOUR_HOLDER * (b.max() - b.min())  # film or holder, line by line
     if n < 4 * reach or a.all() or b.all() or not a.any() or not b.any():
         return 0
     best, at = least, 0
@@ -500,7 +508,7 @@ def along_shift(infra, colour, reach: int = 400, least: float = 0.5, green: int 
         score = 2 * same - 1
         if score > best or (score == best and abs(d) < abs(at)):
             best, at = score, d
-    return at
+    return at if abs(at) < reach else 0
 
 
 ACROSS_REACH = 5.0  # pixels: an edge found farther than this from itself in the other picture is not believed

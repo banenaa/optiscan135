@@ -433,6 +433,17 @@ class AutoGrey(unittest.TestCase):
         n = develop.measure_auto([light, dark])
         self.assertLess(n["frames"][0]["shift"], n["frames"][1]["shift"])
 
+    def test_the_shadows_of_a_frame_made_darker_are_kept(self):
+        d = np.linspace(0.0, 1.0, 2001)
+        for shift in (-0.05, -0.24, -0.4):
+            out = develop.moved(d, shift)
+            self.assertEqual(out[0], 0.0)                                  # the film's base stays black
+            self.assertTrue((np.diff(out) > 0).all(), shift)               # nothing falls together (36 % of a frame did)
+            above = d >= develop.TOE * -shift
+            np.testing.assert_allclose(out[above], d[above] + shift, atol=1e-9)
+            self.assertLess(np.abs(np.diff(out, 2)).max(), 1e-5)           # no corner where the two meet
+        np.testing.assert_array_equal(develop.moved(d, 0.1), np.clip(d + 0.1, 0.0, 1.0))
+
     def test_the_purity_step_of_the_chain_is_undone(self):
         d = np.random.default_rng(1).uniform(0.0, 1.0, (4, 5, 3))
         u = develop.unpure(d)

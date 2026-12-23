@@ -119,10 +119,26 @@ def film_balance(low, high) -> np.ndarray:
     return np.stack([(a * green + b * foot) / span[0], green / span[1], (c * green + d * foot) / span[2]], axis=1)
 
 
+TOE = 3.0  # a frame made darker keeps its shadows below this many times its shift (moved)
+
+
+def moved(d: np.ndarray, shift: float) -> np.ndarray:
+    """The density `d` 0..1 with a frame's own `shift` added. A frame made lighter is moved as it is. One made darker
+    (much sky over a dark street) lost everything below the shift to one flat black: 36 % of an owner's frame, 13 % and 8 %
+    of two of the author's six (issue 15, 2026-12-23), and no slider brought it back. Its shadows are drawn together
+    instead: from the film's base, which stays black, a curve that joins the moved line at TOE times the shift
+    without a corner. Above that nothing differs from the plain shift."""
+    if shift >= 0:
+        return np.clip(d + shift, 0.0, 1.0)
+    s = -shift
+    slope = 1.0 - 2.0 / TOE  # at the base; a parabola from there to slope 1 at TOE * s
+    return np.clip(np.where(d < TOE * s, d * (slope + d / (TOE * TOE * s)), d - s), 0.0, 1.0)
+
+
 def auto_density(picture: np.ndarray, numbers: dict, shift: float = 0.0) -> np.ndarray:
     """Samples -> the density 0..1 of measure_auto's numbers, in green's measure, `shift` added (a frame's own)."""
     d = negative.bend(negative.density(picture, np.asarray(numbers["low"]), np.asarray(numbers["high"])), np.asarray(numbers["balance"]))
-    return np.clip(d + shift, 0.0, 1.0)
+    return moved(d, shift)
 
 
 def measure_auto(pictures, strip: dict | None = None) -> dict:
@@ -155,7 +171,7 @@ def measure_auto(pictures, strip: dict | None = None) -> dict:
     out["frames"] = []
     for d in ds:
         shift = float(np.log10(exposure_of([d]) / out["exposure"]) / chain.RANGE)
-        x = negative.linear(as_picture(np.clip(d + shift, 0.0, 1.0)), _LOW, _HIGH, chain.RANGE, _ONE, out["exposure"], 0.0)
+        x = negative.linear(as_picture(moved(d, shift)), _LOW, _HIGH, chain.RANGE, _ONE, out["exposure"], 0.0)
         black, white = negative.ends(x)
         out["frames"].append({"black": black, "white": white, "shift": shift,
                               "pivot": negative.middle(negative.finish(x, black, white, chain.SATURATION, 1.0))})

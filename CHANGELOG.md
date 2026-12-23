@@ -3,6 +3,19 @@
 What changed for the people who use the program. The newest version is at the top; the version of a copy is in
 Settings › General › About and in `optiscan --version`.
 
+## Not released yet
+
+From what owners of an OpticFilm 8200i and a 135i sent. Nothing of this has run on a scanner yet.
+
+- **OpticFilm 135i: the infrared lay beside the picture on dense frames**, so the marks fell beside the dust. Found by
+  sipkewoudstra, with the repair.
+- **Dark parts of a negative came out plain black** in frames the program makes darker (much sky over a dark street).
+  Their shadows are kept now: such frames look a little lighter in the dark places, on every scanner. The others are as before.
+- A white line at the end of a frame after the automatic crop, seen on an OpticFilm 8200i.
+- Frames cut beside the picture when the holder lay more than 0.85 mm off its usual place along the film.
+- Cmd+Q with a holder in the scanner and no scan open left the holder inside; the window now closes when it is out.
+- A picture too large for a TIFF (4 GB) is refused in words.
+
 ## 0.2.1 (2026-12-23)
 
 An owner ran an OpticFilm 135i on Windows 11 with this program (0.2.0 with changes of their own): preview, six frames
