@@ -90,7 +90,7 @@
     </section>
     <section>
       <h2>Repair</h2>
-      <div class="row"><button id="repair" class="big" title="Replace everything marked in this frame; then the repaired pieces are shown to check">Repair this frame</button></div>
+      <div class="row"><button id="repair" class="big" title="Replace everything marked in this frame; then the repaired pieces are shown to check">Repair this frame</button><button id="stop" class="big" hidden title="End the repair: the frame stays as it was, the marks too. Pressed again, Repair goes on from the pieces already made">Stop</button></div>
       <div id="bar" hidden><i></i></div>
       <div id="repair-note" class="text note"></div>
     </section>
@@ -307,20 +307,23 @@ async function redoInfrared() { if (!picture || (job && job.running)) return;
 
 // ---- the repair ----
 const lock = v => { $('repair').disabled = $('redo-ir').disabled = v; };
+const stoppable = v => { $('repair').hidden = v; $('stop').hidden = !v; $('stop').disabled = false; };
+async function stop() { $('stop').disabled = true; await fetch(API + 'stop', { method: 'POST' }).catch(() => { $('stop').disabled = false; }); }
 async function repair() { if (job && job.running) return; if (!marks.length) { note = 'Nothing is marked in this frame.'; draw(); return; }
   const n = frame; lock(true);  // before the answer: a second press starts nothing
   const a = await fetch(API + 'repair/' + n, { method: 'POST' }).then(r => r.json()).catch(() => ({ error: 'The editor did not answer.' }));
   if (a.error) { lock(false); note = a.error; draw(); return; }
   note = ''; job = { what: 'repair', frame: n, running: true, done: 0, total: 0, step: '', got: performance.now() }; follow(n); }
 // The repair of frame n to its end: one just started, or one found on its way when the page is loaded.
-async function follow(n) { lock(true); mended = []; mendedOf = n; mendedMarks = new Set(marks); draw();
+async function follow(n) { lock(true); stoppable(true); mended = []; mendedOf = n; mendedMarks = new Set(marks); draw();
   const clock = setInterval(tick, 100);
   while (job.running) { await new Promise(f => setTimeout(f, 400)); job = await get('repair'); job.got = performance.now();
     if (!mendedMarks.size && frame == n) mendedMarks = new Set(marks);  // found on its way: the marks came after it
     if (job.what == 'repair' && job.frame == n) (job.boxes || []).forEach((box, i) => { if (mended[i]) return;  // what a piece put in, as soon as it is there
       const q = mended[i] = { box, img: null }; load(`${API}piece/${n}.${i + 1}.png`).then(img => { q.img = img; soon(); }).catch(() => {}); });
     draw(); }
-  clearInterval(clock); lock(false);
+  clearInterval(clock); lock(false); stoppable(false);
+  if (job.stopped) { mended = []; note = 'The repair was stopped: the frame is as it was.'; draw(); return; }
   if (job.error) { mended = []; note = 'The repair failed: ' + job.error; draw(); return; }
   if (!info.repaired.includes(n)) info.repaired.push(n);
   const turn = opening; if (frame != n) return;  // another frame was opened meanwhile (or this one anew): its own opening shows the repair
@@ -364,7 +367,7 @@ document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => setKind(
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 $('erase').onclick = () => { erase = !erase; show(); };
 $('smaller').onclick = () => size(1 / 1.25); $('larger').onclick = () => size(1.25);
-$('undo').onclick = undo; $('repair').onclick = repair; $('redo-ir').onclick = redoInfrared;
+$('undo').onclick = undo; $('repair').onclick = repair; $('stop').onclick = stop; $('redo-ir').onclick = redoInfrared;
 $('back').onclick = () => go(-1); $('next').onclick = () => go(1); $('good').onclick = () => judge('good'); $('bad').onclick = () => judge('bad');
 hold('hide', v => hDown = v); hold('before', v => aDown = v);
 onkeydown = e => { if (e.metaKey || e.ctrlKey) return; alt = e.altKey; const k = e.key.toLowerCase(), steps = mode != 'whole';

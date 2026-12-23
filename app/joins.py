@@ -291,11 +291,62 @@ def infrared_parts(out: Path, passes: list, width: int) -> None:
         one.tofile(out / (INFRARED_PART % p["frame"]))
 
 
-def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI) -> dict:
+def infrared_by_dust(out: Path, count: int, width: int, dpi: int = frames.DPI, near: int | None = None, skip=()) -> dict:
+    """The infrared parts of `out` laid on their colour parts by the dust both show (infrared.dust_place), along and across:
+    INFRARED_PART is rewritten. {frame: what was found} for those where it was sure; the others are left as they are.
+    `near`: only within NEIGHBOUR lines of being so late, which leaves less to be mistaken for the place."""
+    seen = {}
+    for n in range(1, count + 1):
+        if n in skip:
+            continue
+        try:
+            one = np.fromfile(out / (INFRARED_PART % n), dtype="<u2").reshape(-1, width)
+            part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
+        except (OSError, ValueError):
+            continue
+        if near is None:
+            place = infrared.dust_place(one, part, frames.shift(dpi)[0])
+        else:
+            place = infrared.dust_place(infrared.moved_along(one, (near, 0.0)), part, frames.shift(dpi)[0], NEIGHBOUR)
+            if place:
+                place["late"] = (place["late"][0] + near, place["late"][1])
+        if place is None:
+            continue
+        infrared.moved_across(infrared.moved_along(one, place["late"]), place["shifts"]).tofile(out / (INFRARED_PART % n))
+        middle = round(place["late"][0] + place["late"][1] * len(one) / 2)
+        seen[n] = {"shifts": place["shifts"], "late": middle, "drift": place["late"][1], "by": "dust", "sure": place["sure"]}
+    return seen
+
+
+NEIGHBOUR = 40  # lines: how far the bars may put a frame from where the dust put the other frames of the run
+
+
+def infrared_place(out: Path, count: int, width: int, dpi: int = frames.DPI) -> dict:
+    """Every infrared part of `out` laid on its colour part: by the dust where it is sure (or sure near
+    the place of the other frames of the run), else by the holder's bars
+    (infrared_along, infrared_across). A holder without bars gives those nothing or something wrong: next to frames laid
+    by their dust such a frame is laid as the middle one of them. Returns {frame: lines it still lies late by}, and keeps
+    what was done in infrared.json of `out`."""
+    dust = infrared_by_dust(out, count, width, dpi)
+    if dust:
+        usual = round(float(np.median([d["late"] for d in dust.values()])))
+        dust.update(infrared_by_dust(out, count, width, dpi, near=usual, skip=set(dust)))
+    late = infrared_along(out, count, width, dpi, skip=dust)
+    if dust:
+        late = {n: d if abs(d - usual) <= NEIGHBOUR else usual for n, d in late.items()}
+    seen = {**infrared_across(out, count, width, late), **dust}
+    if seen:
+        atomic.write(out / "infrared.json", json.dumps({"frames": {n: seen[n] for n in sorted(seen)}}, indent=1))
+    return {**late, **{n: 0 for n in dust}}
+
+
+def infrared_along(out: Path, count: int, width: int, dpi: int = frames.DPI, skip=()) -> dict:
     """{frame: lines by which its infrared part lies after its colour part} for the frames of `out` that have both
     (infrared.along_shift: by the holder's bars; a pass the other way, or at another speed, lies a little off)."""
     late = {}
     for n in range(1, count + 1):
+        if n in skip:
+            continue
         try:
             one = np.memmap(out / (INFRARED_PART % n), dtype="<u2", mode="r").reshape(-1, width)
             part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
@@ -316,7 +367,9 @@ def infrared_across(out: Path, count: int, width: int, late: dict) -> dict:
             part = np.memmap(out / f"part-{n}.raw", dtype="<u2", mode="r").reshape(-1, width, 3)
         except (OSError, ValueError):
             continue
-        d = late.get(n, 0)
+        if n not in late:
+            continue
+        d = late[n]
         a, b = max(0, -d), min(len(part), len(one) - d)
         if b - a < 64:
             continue

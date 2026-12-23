@@ -59,6 +59,15 @@ EXPORT_ROWS, EXPORT_ROWS_MENDING, EXPORT_MENDED = 0.9, 0.1, 0.95
 
 
 class Exports:
+    @staticmethod
+    def unused(path: Path) -> Path:
+        """`path`, or with "-v2", "-v3"... before its ending when such a file is there: an export never writes over the one before."""
+        k, free = 1, path
+        while free.exists():
+            k += 1
+            free = path.with_name(f"{path.stem}-v{k}{path.suffix}")
+        return free
+
     def optisave(self, n: int) -> dict:
         """How large OptiSave writes frame n: {"scale" (1: at full size), "dpi" (of the file), "detail_dpi" (what the
         sharper axis of the frame holds, None when not measured), "why"}. A frame whose sharpness could not be measured,
@@ -146,7 +155,7 @@ class Exports:
                     s = self.look(self.settings(n))  # read once: an edit made while the frame is written does not part the picture from its key
                     label = self.labels[n - 1] if n <= len(self.labels) else n  # the number on the film
                     window = self.windows[n - 1]
-                    path = {id(j): j["folder"] / f"{j['stem']}-{label}.{j['ext']}" for j in jobs}
+                    path = {id(j): self.unused(j["folder"] / f"{j['stem']}-{label}.{j['ext']}") for j in jobs}
 
                     def done(job, p):
                         job["out"]["files"].append(str(p.relative_to(self.dir)) if p.is_relative_to(self.dir) else str(p))
