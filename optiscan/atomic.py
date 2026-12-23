@@ -10,7 +10,33 @@ from __future__ import annotations
 import contextlib
 import os
 import threading
+import time
 from pathlib import Path
+
+
+WAITS = (0.02, 0.05, 0.1, 0.2, 0.4, 0.8) if os.name == "nt" else ()  # seconds between the tries of `patiently`
+
+
+def patiently(step):
+    """What step() gives. Windows refuses to rename over a file or to remove it while anything has it open (the page being
+    sent it, a virus scanner), which is over in a moment: there it is tried again for a second and a half. Elsewhere an
+    open file is no hindrance and a refusal is meant."""
+    for wait in WAITS:
+        try:
+            return step()
+        except PermissionError:
+            time.sleep(wait)
+    return step()
+
+
+def replace(tmp: Path, path: Path) -> None:
+    """`tmp` renamed to `path`, over what is there."""
+    patiently(lambda: os.replace(tmp, path))
+
+
+def remove(path: Path, missing_ok: bool = False) -> None:
+    """The file `path` removed."""
+    patiently(lambda: Path(path).unlink(missing_ok=missing_ok))
 
 
 def _beside(path: Path) -> Path:
@@ -25,7 +51,7 @@ def writing(path: Path, mode: str = "wb"):
     try:
         with open(tmp, mode) as fh:
             yield fh
-        tmp.replace(path)
+        replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

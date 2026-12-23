@@ -162,7 +162,7 @@ class Ahead:
         for frame in self.made:
             (self.folder / str(frame) / "part-1.raw").replace(out / f"part-{frame}.raw")
             for n in self.numbers[frame]:
-                (out / f"frame-{n}-sensor.raw").unlink(missing_ok=True)
+                atomic.remove(out / f"frame-{n}-sensor.raw", missing_ok=True)
         if self.made:  # passes.json named every pass as whole for as long as the sensor files were needed
             about = jsonfile.read(out / "passes.json")
             about.pop("whole", None)

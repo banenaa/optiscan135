@@ -577,7 +577,7 @@ class Scan(Exports):
     def reset_cut(self) -> None:
         """Back to the frames found in the pass (_find); the settings stay with the frame numbers. The base kept of a
         film scanned by hand is found anew too: the way back from one that was taken of something else than film."""
-        (self.dir / CUT_FILE).unlink(missing_ok=True)
+        atomic.remove(self.dir / CUT_FILE, missing_ok=True)
         if self.by_hand and "base" in jsonfile.read(self.dir / "scan.json"):
             jsonfile.change(self.dir / "scan.json", "base")
 
@@ -828,7 +828,7 @@ class Scan(Exports):
                 except UNREADABLE:
                     self.gains = None
             if self.gains is None or self.gains.shape != (data.shape[1], 3):
-                self.gains = gains = stripes.gains(data, dpi, self.model.profile.across)
+                self.gains = gains = stripes.gains(data, dpi, frames.film_place(samples, dpi, data.shape[1], self.model.profile.across))
                 keep_file(kept, lambda fh: np.save(fh, gains))  # the streaks alone: the bad columns are added after, whatever the calibration
             self.gains = self._with_defects(self.gains)
             numbers, counted = list(range(1, len(self.windows) + 1)), threading.Lock()
@@ -985,7 +985,7 @@ class Scan(Exports):
                     except UNREADABLE:
                         gains = None
                 if gains is None or gains.shape != (width, 3):
-                    gains = stripes.gains(data, dpi, self.model.profile.across)
+                    gains = stripes.gains(data, dpi, frames.film_place(samples, dpi, width, self.model.profile.across))
                 numbers = strip_numbers(data, windows, dpi, self.mirror, gains, positive=self.positive)
             return {k: numbers[k] for k in ("auto", "low", "high", "balance", "exposure") if k in numbers}
         except Exception:  # an unreadable neighbour is no reason not to open this scan: its own numbers then

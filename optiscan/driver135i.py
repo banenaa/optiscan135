@@ -96,7 +96,7 @@ def narrowed_frame(source: Path, path: Path, p: dict, dpi: int) -> None:
     """frame-N.raw of the pass `p` of a run at `dpi` from its file of widened lines, which is removed."""
     narrowed(source, path, {"dpi": p.get("dpi", dpi), **({"reverse": True} if p.get("reverse") else {}),
                             **({"infrared": True} if p.get("infrared") else {})})
-    source.unlink()
+    atomic.remove(source)
 
 
 class AsWide(framescan.FramePasses):

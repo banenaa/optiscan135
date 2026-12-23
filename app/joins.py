@@ -231,22 +231,22 @@ def _join_passes(out: Path, passes: list, count: int, merge, recs: list, made: d
                 size = mine[0]["path"].stat().st_size // max(1, passes[mine[0]["number"] - 1]["lines"])
                 lines = np.fromfile(mine[0]["path"], dtype="u1").reshape(-1, size)
                 lines[::-1].tofile(out / f"part-{frame}.raw")
-                mine[0]["path"].unlink()
+                atomic.remove(mine[0]["path"])
             else:
-                mine[0]["path"].rename(out / f"part-{frame}.raw")
+                atomic.replace(mine[0]["path"], out / f"part-{frame}.raw")
             said.append({})
             continue
-        merged, entry, _ = merge.join_group(frame, mine, log=lambda text: None)
+        merged, entry = merge.join_group(frame, mine, log=lambda text: None)[:2]  # the third holds the first pass open: Windows would not remove it
         merged.astype("<u2").tofile(out / f"part-{frame}.raw")
         noise = entry["stats"].get("noise", {})
         said.append({"joined": 1 + sum(1 for p in entry["passes"] if p["used"]),
                      "noise": {c: round(v["ratio"], 3) for c, v in noise.items() if isinstance(v, dict) and v.get("ratio") is not None}})
         for r in mine:
-            r["path"].unlink()
+            atomic.remove(r["path"])
     for r in recs:
         if passes[r["number"] - 1].get("crossing"):
-            r["path"].unlink(missing_ok=True)  # the holder only passed there
-            (out / f"frame-{r['number']}-sensor.raw").unlink(missing_ok=True)  # kept by an ultra scan, not of a frame
+            atomic.remove(r["path"], missing_ok=True)  # the holder only passed there
+            atomic.remove(out / f"frame-{r['number']}-sensor.raw", missing_ok=True)  # kept by an ultra scan, not of a frame
     return said
 
 
@@ -356,7 +356,7 @@ def join_infrared(out: Path, base: Path | None, at: list, late: dict, dpi: int =
                 dst.seek((first + lo) * size)
                 dst.write(block[lo:hi].tobytes())
             if n in parts:
-                parts[n].unlink()
+                atomic.remove(parts[n])
     return True
 
 
@@ -383,7 +383,7 @@ def join_frames(out: Path, chosen: list, dpi: int = frames.DPI, width: int = fra
     atomic.write(out / CUT_FILE, json.dumps({"windows": [f["window"] for f in chosen]}))
     write_width(out, width, dpi)
     for n in range(1, len(chosen) + 1):
-        (out / f"part-{n}.raw").unlink()
+        atomic.remove(out / f"part-{n}.raw")
 
 
 def late_lines(part, before, at: int, reach: int = PLACE_REACH) -> int:
@@ -540,7 +540,7 @@ def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
     for n in range(1, len(passes) + 1):
         if n not in keep:
             for path in files(n):
-                path.unlink(missing_ok=True)
+                atomic.remove(path, missing_ok=True)
     develop_whole(out)  # frame-N.raw of the passes kept (the sensor files of the others are gone)
     keep = [n for n in keep if (out / f"frame-{n}.raw").exists()]
     if not colour <= set(keep):
@@ -549,7 +549,7 @@ def whole_frames(out: Path, passes: list, chosen: list) -> tuple | None:
         if new != n:
             for src, dst in zip(files(n), files(new)):
                 if src.exists():
-                    src.replace(dst)
+                    atomic.replace(src, dst)
     less = [{**passes[n - 1], "frame": place[passes[n - 1]["frame"]]} for n in keep]
     about.pop("whole", None)
     atomic.write(out / "passes.json", json.dumps({**about, "passes": less}, indent=1) + "\n")
@@ -654,7 +654,7 @@ def join_preview(out: Path, chosen: list, base: Path, windows: list, dpi: int = 
     atomic.write(out / CUT_FILE, json.dumps({"windows": windows}))
     write_width(out, width, dpi)
     for n in range(1, len(chosen) + 1):
-        (out / f"part-{n}.raw").unlink()
+        atomic.remove(out / f"part-{n}.raw")
     return late
 
 

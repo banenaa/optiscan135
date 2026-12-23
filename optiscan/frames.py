@@ -38,6 +38,7 @@ ACROSS = (942, 4432)
 THRESHOLD = 1500   # between the holder (about 620) and film
 SEARCH_LINES = 120  # how far from its place an edge is looked for; the bars are about 260 lines
 SEARCH_PIXELS = 60
+PLACE_PIXELS = 200    # and how far the holder's window itself may lie from where the model has it (film_place)
 
 # A pass at sensor speed 1 (optiscan/picture/wide.py) has lines of WIDTH * 2
 # pixels, 7200 per inch across, and says so in pass.json beside it. Positions
@@ -133,14 +134,35 @@ def _edges(level, first: int, last: int, reach: int) -> tuple[int, int]:
     return start, end
 
 
+def film_place(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None = None) -> tuple[int, int]:
+    """The pixels (of a line of WIDTH) between which the holder's window lies in this very pass. `film` is where the
+    model has it (models.Profile.across), and units differ by more than SEARCH_PIXELS: 978 to 4420 on two 135i, 870 to
+    4297 on a third (its owner, 2026-12-23), whose frames kept the profile's edges: 0.8 mm of the picture lost at one side
+    and as much of the holder's bar in it at the other. Told by the brightest of the windows at every pixel, so by
+    all the frames together: a frame dark at its edge does not move it. The 135's own place is taken as it is."""
+    if film is None or tuple(film) == ACROSS:
+        return ACROSS
+    lines, k, lag = line_count(samples, width), _across(width), shift(dpi)[GREEN]
+    inset, step = 300 * dpi // DPI, max(1, 64 * dpi // DPI)
+    spans = [range(first + inset, last - inset, step) for first, last in _windows(dpi) if last + lag < lines]
+
+    def level(p: int) -> float:
+        return max(sum(samples[((i + lag) * width + p * k) * 3 + GREEN] for i in span) / len(span) for span in spans)
+
+    if not spans:
+        return tuple(film)
+    return _edges(level, *film, PLACE_PIXELS)
+
+
 def find_windows(samples, dpi: int = DPI, width: int = WIDTH, film: tuple | None = None) -> list[tuple[int, int, int, int]]:
     """(first line, line after the last, first pixel, pixel after the last) of
     each window that lies within the data, lines counted after the colour shift.
     `film`: the pixels between which the film lies in the holder of the model
-    that made the pass (models.Profile.across); the 135's when not said."""
+    that made the pass (models.Profile.across), looked for around there
+    (film_place); the 135's when not said."""
     lines = line_count(samples, width)
     k = _across(width)
-    a, b = (v * k for v in film or ACROSS)
+    a, b = (v * k for v in film_place(samples, dpi, width, film))
     lag, reach = shift(dpi), SEARCH_LINES * dpi // DPI
     inset, step = 300 * dpi // DPI, max(1, 64 * dpi // DPI)
 

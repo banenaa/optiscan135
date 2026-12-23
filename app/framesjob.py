@@ -359,7 +359,7 @@ def put_together(job: FramesJob, scans: Path) -> dict:
                 del part
             chosen, placed = [{**f, "first_line": a} for f, a in zip(chosen, at)], True
         except (OSError, ValueError):
-            pass  # the frames stay where the arithmetic puts them
+            part = None  # let go: it is rewritten or removed below. The frames stay where the arithmetic puts them
     if job.half:  # each frame at 1800 dpi: its pairs of lines averaged, its place and window in those lines
         for n in range(1, len(chosen) + 1):
             wide.halve(out / f"part-{n}.raw", width)
